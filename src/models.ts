@@ -103,8 +103,12 @@ function template(team: Team): Template {
       if (!tinted.has(base)) {
         const t = base.clone();
         t.color.setHex(TEAM_TINT[team]);
-        t.metalness = 0; // Mixamo metal maps make boot soles mirror the sky
-        t.roughness = Math.max(t.roughness, 0.6);
+        // Mixamo's metal/roughness map marks the boot soles glossy, so face-up soles mirrored the
+        // blue sky. Cloth, leather and rubber read fine as fully matte non-metal.
+        t.metalness = 0;
+        t.metalnessMap = null;
+        t.roughnessMap = null;
+        t.roughness = 0.82;
         tinted.set(base, t);
       }
       m.material = tinted.get(base)!;

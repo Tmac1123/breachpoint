@@ -299,6 +299,7 @@ function frame() {
   const raw = clock.getDelta();
   const dt = Math.min(0.05, raw);
   tickLoading(dt);
+  map?.tick(dt);
   if (match) {
     if (!paused) {
       match.update(dt, input);

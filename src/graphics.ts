@@ -37,9 +37,11 @@ const GradeShader = {
   fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
     void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb;
       float l = dot(c, vec3(.2126,.7152,.0722));
-      c = mix(vec3(l), c, 0.94);
-      c = (c - .5) * 1.05 + .5;
-      c *= vec3(1.04, 1.0, .93);
+      c = mix(vec3(l), c, 0.96);
+      // gentle S-curve: deeper shade, brighter sunlit plaster, without crushing either end
+      c = mix(c, c * c * (3. - 2. * c), 0.28);
+      // split tone: cool shadows, warm sunlight
+      c += mix(vec3(-.012, .0, .022), vec3(.03, .012, -.03), smoothstep(.15, .75, l));
       float v = smoothstep(.95, .35, length(vUv - .5));
       c *= mix(.78, 1., v);
       gl_FragColor = vec4(clamp(c, 0., 1.), 1.); }`,
@@ -105,6 +107,7 @@ export class Graphics {
   preset: Preset = PRESETS.high;
   quality: Quality | null = null;
   autoRes = true;
+  private frameN = 0;
   scale = 1; // dynamic resolution factor 0.55..1
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
@@ -151,6 +154,10 @@ export class Graphics {
     const r = this.renderer;
     const shadows = p.shadowSize > 0;
     r.shadowMap.enabled = shadows;
+    // the sun never moves, so the shadow map only needs redrawing for moving people and props:
+    // below ultra it refreshes every other frame (render() drives it), which halves its cost
+    r.shadowMap.autoUpdate = q === 'ultra';
+    r.shadowMap.needsUpdate = true;
     this.sun.castShadow = shadows;
     const size = Math.min(p.shadowSize, r.capabilities.maxTextureSize);
     if (shadows && this.sun.shadow.mapSize.x !== size) {
@@ -233,6 +240,7 @@ export class Graphics {
   /** Render the world, then the first-person gun on top. */
   render(camera: THREE.Camera, overlay?: { scene: THREE.Scene; camera: THREE.Camera }) {
     const r = this.renderer;
+    if (!r.shadowMap.autoUpdate && (this.frameN++ & 1) === 0) r.shadowMap.needsUpdate = true;
     r.clear();
     if (this.composer && this.renderPass) {
       if (this.camera !== camera) {

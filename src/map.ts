@@ -53,6 +53,31 @@ export interface BuiltMap {
   nav: NavGrid;
   /** Materials keyed by surface, so textures can be swapped when quality changes. */
   materials: Partial<Record<SurfaceKey, THREE.MeshStandardMaterial[]>>;
+  /** Per-frame animation (water ripples). */
+  tick(dt: number): void;
+}
+
+/** Tileable ripple normals for water, drawn once on a canvas (sums of sines, so it wraps). */
+function rippleNormals(size = 256) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(size, size);
+  const waves = [[3, 1, 0.9, 0], [1, 4, 0.7, 1.3], [5, -2, 0.45, 2.1], [-2, 7, 0.3, 0.4], [9, 3, 0.18, 4.2]];
+  const T = Math.PI * 2 / size;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let dx = 0, dy = 0;
+    for (const [kx, ky, a, ph] of waves) {
+      const cph = Math.cos((kx * x + ky * y) * T + ph) * a;
+      dx += cph * kx; dy += cph * ky;
+    }
+    const n = new THREE.Vector3(-dx * 0.06, -dy * 0.06, 1).normalize();
+    const i = (y * size + x) * 4;
+    img.data[i] = (n.x * 0.5 + 0.5) * 255; img.data[i + 1] = (n.y * 0.5 + 0.5) * 255; img.data[i + 2] = (n.z * 0.5 + 0.5) * 255; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
 }
 
 const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 2.4, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2 };
@@ -92,6 +117,16 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     tile: texMat('red', { color: 0xd98a5f }),
   };
   for (const [k, hex] of Object.entries(def.tint ?? {}) as [MatKey, number][]) mats[k].color.multiply(new THREE.Color(hex));
+  // water: two ripple layers drifting in different directions read as a moving sea
+  const ripple = rippleNormals();
+  mats.water.normalMap = ripple;
+  mats.water.normalScale.set(0.6, 0.6);
+  ripple.repeat.set(60, 24);
+  let waterT = 0;
+  const tick = (dt: number) => {
+    waterT += dt;
+    ripple.offset.set(waterT * 0.012, waterT * 0.007);
+  };
 
   const buckets = new Map<MatKey, THREE.BufferGeometry[]>();
   const push = (m: MatKey, g: THREE.BufferGeometry) => {
@@ -436,7 +471,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
 
   placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP, layout: def.props });
   root.add(buildSkyline(def, mats));
-  return { group: root, world: phys, nav: new NavGrid(phys), materials: used };
+  return { group: root, world: phys, nav: new NavGrid(phys), materials: used, tick };
 }
 
 /** Swap in a new texture set (after a quality change) without rebuilding geometry. */

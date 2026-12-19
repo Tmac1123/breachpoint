@@ -126,7 +126,9 @@ export class ViewArms {
         if (!geo) continue;
         const mat = (m.material as THREE.MeshStandardMaterial).clone();
         mat.metalness = 0;
-        mat.roughness = Math.max(0.55, mat.roughness);
+        mat.metalnessMap = null;
+        mat.roughnessMap = null;
+        mat.roughness = 0.75;
         this.mats.push(mat);
         const sm = new THREE.SkinnedMesh(geo, mat);
         sm.bind(m.skeleton, m.bindMatrix);
