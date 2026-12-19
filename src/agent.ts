@@ -21,6 +21,23 @@ export class Agent {
   grounded = true;
   kills = 0;
   deaths = 0;
+  // match stats for the scoreboard, MVPs and the end-of-match rewards
+  assists = 0;
+  damageDealt = 0; // health damage, for ADR
+  headKills = 0;
+  mvps = 0;
+  score = 0; // deathmatch points
+  /** Health damage this agent dealt this round (or this life in respawn modes), by victim. */
+  roundDmg = new Map<Agent, { dmg: number; hits: number }>();
+  roundKills = 0;
+  bestRound = 0; // most kills in one round
+  /** Arms Race: rung on the weapon ladder. */
+  level = 0;
+  /** Respawn modes: seconds of spawn protection left, and seconds until respawn. */
+  shield = 0;
+  respawnT = 0;
+  /** Who blinded this agent last (for flash assists). */
+  blindBy: Agent | null = null;
   weapons: Record<WeaponId, WeaponState>;
   current: WeaponId = 'pistol';
   // economy and loadout (kept between rounds if you survive)

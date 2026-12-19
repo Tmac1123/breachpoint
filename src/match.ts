@@ -1,23 +1,34 @@
 import * as THREE from 'three';
-import { Agent, Team } from './agent';
-import { Bot, BotCtx, DIFFICULTY } from './bot';
+import { Agent, CROUCH_DROP, STAND_H, Team } from './agent';
+import { angleDiff, Bot, BotCtx, DIFFICULTY } from './bot';
 import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
-import { BuiltMap, LANES, SITES, SPAWNS, type Site } from './map';
+import { BuiltMap, HOLDS, LANES, SITES, SPAWNS, type Site } from './map';
 import { available, botBuy, buy, teamPlan, CATS, earn, ITEMS, ItemId, type ItemCat, KILL_REWARD, lossBonus, NADE_NAME, NADES, type NadeId, REWARD } from './economy';
 import type { Ambient } from './ambient';
-import { Grenades, GRAV, type Thrown } from './grenades';
+import { Grenades, GRAV, predictNade, type Thrown } from './grenades';
 import { GUNS, type GunId } from './weapons';
 import { rayBox, raySphere } from './physics';
 import { Player, RUN_SPEED } from './player';
 import { Sfx } from './audio';
+import { agentDef } from './agents';
+import { chatLine, type ChatEvent } from './chat';
+import { DM_POINTS, LADDER, modeInfo, type ModeInfo } from './modes';
+import { buildSoldier, type SoldierModel } from './models';
 
 import type { Settings } from './settings';
 export type { Settings };
 
 export const WIN_ROUNDS = 7;
 const ROUND_TIME = 115; // CS2: 1:55
+const WINGMAN_TIME = 90;
+const RESPAWN_TIME = 2.6;
+const SHIELD_TIME = 1.5;
+const KILLCAM_LEN = 3.2; // seconds of replay before the kill
+const KILLCAM_HOLD = 1.0; // then a moment on the kill
+const SNAP_HZ = 30;
+const SNAP_N = 5 * SNAP_HZ;
 const FREEZE_TIME = 12;
 const BUY_WINDOW = 20; // seconds into the live round you can still buy in spawn (CS2: 20)
 const BUY_RADIUS = 11;
@@ -41,6 +52,12 @@ const _bmin = new THREE.Vector3();
 const _bmax = new THREE.Vector3();
 
 type State = 'freeze' | 'live' | 'end' | 'over';
+
+/** What the kill feed shows besides the killer, weapon and victim. */
+export interface KillFlags { head: boolean; blind: boolean; smoke: boolean; noscope: boolean; air: boolean; assister: Agent | null; flashAssist: boolean }
+
+/** One killcam: positions of everyone over the last few seconds, replayed from behind the killer. */
+interface Killcam { killer: Agent; weapon: string; hp: number; frames: Float32Array[]; t: number; len: number; done: boolean; died: boolean }
 
 interface Charge {
   state: 'carried' | 'dropped' | 'planted' | 'defused' | 'exploded';
@@ -88,6 +105,32 @@ export class Match {
   score = { attack: 0, defend: 0 };
   round = 0;
   onOver: (won: boolean) => void = () => {};
+  mode: ModeInfo;
+  winRounds: number;
+  /** Who planted / defused this round (for the MVP). */
+  private planter: Agent | null = null;
+  private defuser: Agent | null = null;
+  /** Round MVP, shown in the round banner. */
+  lastMvp: { a: Agent; why: string } | null = null;
+  private shotNoscope = false;
+  private chatQ: { t: number; a: Agent; text: string }[] = [];
+  private chatCD = 0;
+  // killcam
+  private snaps: Float32Array[] = [];
+  private snapAcc = 0;
+  private kc: Killcam | null = null;
+  private kcCam = new THREE.PerspectiveCamera(70, 1, 0.05, 500);
+  private ghost: SoldierModel | null = null;
+  // practice
+  private lastThrow: { type: NadeId; pos: THREE.Vector3; vel: THREE.Vector3 } | null = null;
+  private dummiesOn = true;
+  private path: THREE.InstancedMesh;
+  private pathBuf = new Float32Array(3 * 400);
+  private landMark: THREE.Mesh;
+  /** Deathmatch: the gun you last picked keeps coming back on respawn. */
+  private dmPick: GunId | null = null;
+  /** How the match ended, for the results screen. */
+  result = { won: false, reason: '' };
   private spotted = new Set<Agent>();
   private spotT = 0;
   private specIdx = 0;
@@ -116,7 +159,11 @@ export class Match {
     public settings: Settings,
     aspect: number,
   ) {
-    this.player = new Player(aspect);
+    this.mode = modeInfo(settings.mode);
+    this.winRounds = this.mode.win ?? WIN_ROUNDS;
+    const side = this.mode.id === 'practice' ? 'attack' : settings.side;
+    const look = agentDef(side === 'attack' ? settings.agentA : settings.agentD, side);
+    this.player = new Player(aspect, side, look.tint);
     this.player.setKnifeSkin(settings.knifeSkin);
     this.applySettings(settings);
     this.nades = new Grenades(scene, fx.particles);
@@ -124,10 +171,31 @@ export class Match {
     fx.onTink = () => this.sfx.tink();
     this.nades.onBounce = (n) => this.sfx.bounce(this.player.camera, n.pos, n.type === 'molotov');
     this.agents.push(this.player);
-    const diff = DIFFICULTY[settings.difficulty];
-    const n = settings.teamSize;
-    for (let i = 0; i < n - 1; i++) this.addBot(new Bot(NAMES_A[i], 'attack', diff));
-    for (let i = 0; i < n; i++) this.addBot(new Bot(NAMES_D[i], 'defend', diff));
+    const diff = DIFFICULTY[settings.difficulty] ?? DIFFICULTY.normal;
+    const n = this.mode.team ?? settings.teamSize;
+    const other = side === 'attack' ? 'defend' : 'attack';
+    const names = (t: Team) => (t === 'attack' ? NAMES_A : NAMES_D);
+    for (let i = 0; i < n - 1; i++) this.addBot(new Bot(names(side)[i], side, diff));
+    if (this.mode.id === 'practice') {
+      // target dummies at the defenders' spots
+      for (let i = 0; i < 5; i++) { const b = new Bot(NAMES_D[i], 'defend', diff); b.passive = true; this.addBot(b); }
+    } else for (let i = 0; i < n; i++) this.addBot(new Bot(names(other)[i], other, diff));
+    this.hud.notice('');
+    this.ghost = buildSoldier(side, look);
+    this.ghost.root.visible = false;
+    scene.add(this.ghost.root);
+    // practice: the grenade path preview and where it lands
+    // a dotted arc: small beads every few steps, drawn over walls so you can line throws up
+    this.path = new THREE.InstancedMesh(new THREE.SphereGeometry(0.045, 8, 6), new THREE.MeshBasicMaterial({ color: 0x7fe0ff, transparent: true, opacity: 0.9, depthTest: false }), 140);
+    this.path.frustumCulled = false;
+    this.path.count = 0;
+    this.path.renderOrder = 5;
+    this.path.visible = false;
+    this.landMark = new THREE.Mesh(new THREE.RingGeometry(0.25, 0.36, 32), new THREE.MeshBasicMaterial({ color: 0x7fe0ff, transparent: true, opacity: 0.9, depthTest: false, side: THREE.DoubleSide }));
+    this.landMark.rotation.x = -Math.PI / 2;
+    this.landMark.renderOrder = 5;
+    this.landMark.visible = false;
+    scene.add(this.path, this.landMark);
     const self = this;
     this.ctx = {
       world: map.world,
@@ -144,9 +212,11 @@ export class Match {
       objective: (b) => this.objectiveFor(b),
     };
     scene.add(this.chargeObj);
-    this.zoneObj.position.set(SPAWNS.attack[0][0], 0.025, SPAWNS.attack[0][1]);
+    this.zoneObj.position.set(SPAWNS[side][0][0], 0.025, SPAWNS[side][0][1]);
     scene.add(this.zoneObj);
-    this.startRound();
+    if (this.mode.respawn || this.mode.id === 'practice') this.startFree();
+    else this.startRound();
+    if (this.mode.id !== 'practice') this.sayLater(1.5 + Math.random() * 2, 'matchStart', 0.8);
   }
 
   private addBot(b: Bot) {
@@ -171,6 +241,11 @@ export class Match {
 
   dispose() {
     for (const b of this.bots) this.scene.remove(b.model.root);
+    if (this.ghost) this.scene.remove(this.ghost.root);
+    this.scene.remove(this.path, this.landMark);
+    this.hud.killcam(null);
+    this.hud.practice(null);
+    this.hud.damageReport(null);
     this.scene.remove(this.chargeObj);
     this.scene.remove(this.zoneObj);
   }
@@ -179,12 +254,15 @@ export class Match {
   canShop() {
     const p = this.player;
     if (!p.alive) return false;
+    if (this.mode.id === 'practice' || this.mode.id === 'deathmatch') return this.state !== 'over';
+    if (this.mode.id === 'armsrace') return false;
     if (this.state === 'freeze') return true;
-    return this.state === 'live' && this.roundClock < BUY_WINDOW && Math.hypot(p.pos.x - SPAWNS.attack[0][0], p.pos.z - SPAWNS.attack[0][1]) < BUY_RADIUS;
+    return this.state === 'live' && this.roundClock < BUY_WINDOW && Math.hypot(p.pos.x - SPAWNS[p.team][0][0], p.pos.z - SPAWNS[p.team][0][1]) < BUY_RADIUS;
   }
 
   /** Seconds of buy time left this round (freeze time counts). */
   buyTimeLeft() {
+    if (this.mode.id === 'practice' || this.mode.id === 'deathmatch') return 99;
     return this.state === 'freeze' ? this.stateT + BUY_WINDOW : this.state === 'live' ? BUY_WINDOW - this.roundClock : 0;
   }
 
@@ -198,12 +276,19 @@ export class Match {
     const ok = buy(this.player, id);
     if (ok) {
       this.sfx.buy();
-      if (id in GUNS) this.player.switchTo(GUNS[id as GunId].id, true);
+      if (id in GUNS) { this.player.switchTo(GUNS[id as GunId].id, true); if (GUNS[id as GunId].id === 'rifle') this.dmPick = id as GunId; }
     } else this.sfx.click();
     return ok;
   }
 
   private objectiveFor(b: Bot): { x: number; z: number; r: number } | null {
+    if (this.mode.respawn) {
+      // respawn modes: go find the nearest enemy
+      let best: Agent | null = null, bd = Infinity;
+      for (const a of this.agents) if (a.team !== b.team && a.alive) { const d = a.pos.distanceToSquared(b.pos); if (d < bd) { bd = d; best = a; } }
+      return best ? { x: best.pos.x, z: best.pos.z, r: 2 } : null;
+    }
+    if (this.mode.id === 'practice') return null;
     const c = this.charge;
     if (b.team === 'attack') {
       if (c.state === 'carried' && c.carrier === b) return this.roundClock > 5 ? { x: c.site.x, z: c.site.z, r: 2.2 } : null;
@@ -265,6 +350,8 @@ export class Match {
           c.pos.set(a.pos.x, 0, a.pos.z);
           c.timer = CHARGE_TIME; c.progress = 0; c.worker = null; c.beepT = 0;
           earn(a, REWARD.plant);
+          this.planter = a;
+          if (a.isPlayer) this.onEvent('plant');
           this.plantedThisRound = true;
           this.sfx.planted();
           this.hud.notice(`Charge planted at site ${site!.id}`);
@@ -292,6 +379,8 @@ export class Match {
         if (c.progress >= (defuser.kit ? KIT_DEFUSE_TIME : DEFUSE_TIME)) {
           c.state = 'defused';
           earn(defuser, REWARD.defuse);
+          this.defuser = defuser;
+          if (defuser.isPlayer) this.onEvent('defuse');
           this.endRound('defend', 'Charge defused');
         }
       } else { c.worker = null; c.progress = 0; }
@@ -305,7 +394,7 @@ export class Match {
     this.hud.progress(working ? (c.state === 'planted' ? 'Defusing' : 'Planting') : null, c.progress / total);
     let hint = '';
     if (p.alive && this.state === 'live') {
-      if (p.carrying) hint = this.inSite(p) ? 'Hold E to plant the charge' : 'You carry the charge: plant it at site A or B';
+      if (p.carrying) hint = this.inSite(p) ? 'Hold E to plant the charge' : SITES.length > 1 ? 'You carry the charge: plant it at site A or B' : 'You carry the charge: plant it at the site';
       else if (c.state === 'planted' && p.team === 'defend' && p.pos.distanceTo(c.pos) < 1.4) hint = p.kit ? 'Hold E to defuse (kit: 5 s)' : 'Hold E to defuse';
     }
     this.hud.hint(hint);
@@ -323,7 +412,7 @@ export class Match {
       const d = a.pos.distanceTo(c.pos);
       if (d < 14) {
         a.health -= 220 * (1 - d / 14);
-        if (a.health <= 0) { a.health = 0; a.alive = false; a.deaths++; a.loseLoadout(); if (a.isPlayer) this.specIdx = 0; }
+        if (a.health <= 0) { a.health = 0; a.alive = false; a.deaths++; a.loseLoadout(); if (a.isPlayer) { this.specIdx = 0; this.showDamageReport(null, 'The charge'); } }
       }
     }
     this.endRound('attack', 'Charge detonated');
@@ -332,27 +421,32 @@ export class Match {
   startRound() {
     this.round++;
     this.plantedThisRound = false;
+    this.planter = this.defuser = null;
+    this.endKillcam();
+    this.hud.damageReport(null);
+    for (const a of this.agents) { a.roundDmg.clear(); a.roundKills = 0; }
     this.state = 'freeze';
     this.stateT = FREEZE_TIME;
     this.roundClock = 0;
-    this.timeLeft = ROUND_TIME;
+    this.timeLeft = this.mode.id === 'wingman' ? WINGMAN_TIME : ROUND_TIME;
     this.fx.clearDecals();
     this.ambient?.reset();
     this.nades.clear();
     this.fx.setFire(null);
     this.hud.clearFeed();
-    const aSpawns = shuffle(SPAWNS.attack.slice(1));
-    const dSpawns = shuffle(SPAWNS.defend.slice());
-    const [px, pz] = SPAWNS.attack[0];
-    this.player.respawn(px, pz, -Math.PI / 2);
+    const pt = this.player.team;
+    const aSpawns = shuffle(SPAWNS.attack.slice(pt === 'attack' ? 1 : 0));
+    const dSpawns = shuffle(SPAWNS.defend.slice(pt === 'defend' ? 1 : 0));
+    const [px, pz] = SPAWNS[pt][0];
+    this.player.respawn(px, pz, pt === 'attack' ? -Math.PI / 2 : Math.PI / 2);
     for (const team of ['attack', 'defend'] as const) {
       const mates = this.bots.filter((b) => b.team === team);
       const them = team === 'attack' ? 'defend' : 'attack';
-      const plan = teamPlan(mates, this.round === 1, this.score[them] === WIN_ROUNDS - 1);
+      const plan = teamPlan(mates, this.round === 1, this.score[them] === this.winRounds - 1);
       for (const b of mates) botBuy(b, plan);
     }
     // attackers push one site together, with one player on another route
-    const site = SITES[Math.random() < 0.5 ? 0 : 1];
+    const site = SITES[Math.floor(Math.random() * SITES.length)];
     const toSite = LANES.map((l) => Math.min(...l.map(([x, z]) => Math.hypot(x - site.x, z - site.z))) < site.r + 4);
     const mainL = shuffle(LANES.map((_, i) => i).filter((i) => toSite[i]));
     const otherL = shuffle(LANES.map((_, i) => i).filter((i) => !toSite[i]));
@@ -385,7 +479,7 @@ export class Match {
     this.openBuy(this.round === 1);
     this.hud.message(`Round ${this.round}`, 'Buy time');
     this.hud.spectate(null);
-    if (carrier.isPlayer) this.hud.notice('You carry the charge: plant it at site A or B');
+    if (carrier.isPlayer) this.hud.notice(SITES.length > 1 ? 'You carry the charge: plant it at site A or B' : 'You carry the charge: plant it at the site');
   }
 
   /** Resolve one shot from any agent. Hitscan against map boxes and enemy hitboxes. */
@@ -412,6 +506,7 @@ export class Match {
     if (a instanceof Bot) spread = spread * a.diff.spreadMul + 0.004;
 
     // visuals and sound (once per trigger pull)
+    this.shotNoscope = !!def.scope && a instanceof Player && !a.scoped;
     if (a instanceof Player) {
       a.onFired();
       if (def.scope) a.scoped = false;
@@ -475,9 +570,12 @@ export class Match {
       }
     }
     for (const [victim, d0] of dmg) if (victim.alive) this.damage(a, victim, d0.amount, d0.head);
+    this.shotNoscope = false;
   }
 
   private damage(from: Agent, to: Agent, amount: number, head: boolean, weapon = from.weapon.def.name, armorPierce = false) {
+    if (to.shield > 0 && from !== to) return; // spawn protection (respawn modes)
+    const before = Math.max(0, to.health);
     if (armorPierce) { to.health -= amount; amount = 0; }
     if (to.armor > 0 && (!head || to.helmet)) {
       const absorbed = amount * 0.5;
@@ -486,6 +584,14 @@ export class Match {
     }
     to.health -= amount;
     const killedNow = to.health <= 0;
+    // stats: health damage only (overkill doesn't count), like CS's ADR
+    const dealt = before - Math.max(0, to.health);
+    if (from !== to && from.team !== to.team && dealt > 0) {
+      from.damageDealt += dealt;
+      const r = from.roundDmg.get(to) ?? { dmg: 0, hits: 0 };
+      r.dmg += dealt; r.hits++;
+      from.roundDmg.set(to, r);
+    }
     if (from.isPlayer && from !== to) {
       this.hud.hit(head, killedNow);
       this.sfx.hit(head);
@@ -498,14 +604,67 @@ export class Match {
     }
     if (to.isPlayer && from === to) this.hud.hurt();
     if (to instanceof Bot && from !== to) to.onHurt(from);
-    if (killedNow) {
-      to.alive = false;
-      to.health = 0;
-      to.deaths++;
-      if (from !== to && from.team !== to.team) { from.kills++; earn(from, killReward(weapon)); }
-      to.loseLoadout();
-      this.hud.kill(from, to, head, weapon);
-      if (to.isPlayer) this.specIdx = 0;
+    if (killedNow) this.kill(from, to, head, weapon);
+  }
+
+  /** Bookkeeping for a death: score, money, assists, the kill feed, killcam and chat. */
+  private kill(from: Agent, to: Agent, head: boolean, weapon: string) {
+    to.alive = false;
+    to.health = 0;
+    to.deaths++;
+    const enemy = from !== to && from.team !== to.team;
+    const gun = Object.values(GUNS).some((d) => d.name === weapon);
+    const flags: KillFlags = {
+      head: head && from !== to,
+      blind: enemy && from.blind > 0.4,
+      smoke: enemy && gun && this.nades.blocks(from.eye(_o), to.chest(_h)),
+      noscope: enemy && this.shotNoscope,
+      air: enemy && gun && !from.grounded,
+      assister: null, flashAssist: false,
+    };
+    if (enemy) {
+      from.kills++;
+      from.roundKills++;
+      from.bestRound = Math.max(from.bestRound, from.roundKills);
+      if (head) from.headKills++;
+      if (this.mode.id === 'classic' || this.mode.id === 'wingman') earn(from, killReward(weapon));
+      if (this.mode.id === 'deathmatch') from.score += DM_POINTS.kill + (head ? DM_POINTS.head : 0) + (weapon === 'Knife' ? DM_POINTS.knife : 0);
+      if (this.mode.respawn) this.score[from.team]++;
+      // assists: 41+ damage to the victim this life, or the flash that blinded them
+      for (const x of this.agents) {
+        if (x === from || x.team === to.team) continue;
+        const d = x.roundDmg.get(to);
+        if (d && d.dmg >= 41) { x.assists++; flags.assister ??= x; }
+      }
+      const fb = to.blindBy;
+      if (!flags.assister && fb && to.blind > 0 && fb !== from && fb.team !== to.team) { fb.assists++; flags.assister = fb; flags.flashAssist = true; }
+      if (from.isPlayer) {
+        if (weapon === 'Knife') this.onEvent('knife');
+        if (!gun && weapon !== 'Knife') this.onEvent('nade');
+        if (flags.noscope) this.onEvent('noscope');
+        if (flags.blind) this.onEvent('blindkill');
+        if (flags.smoke) this.onEvent('smokekill');
+        if (from.roundKills >= 5 && !this.mode.respawn) this.onEvent('ace');
+      }
+    }
+    to.loseLoadout();
+    to.blindBy = null;
+    this.hud.kill(from, to, weapon, flags);
+    if (this.mode.respawn) to.respawnT = RESPAWN_TIME;
+    if (this.mode.id === 'practice' && !to.isPlayer) to.respawnT = 2.5;
+    if (this.mode.id === 'practice' && to.isPlayer) to.respawnT = 2;
+    if (this.mode.id === 'armsrace') this.arKill(from, to, weapon);
+    if (to.isPlayer) {
+      this.specIdx = 0;
+      this.showDamageReport(from !== to ? from : null, weapon);
+      if (enemy && this.settings.killcam && this.mode.id !== 'practice') this.startKillcam(from, weapon);
+    }
+    // chat
+    if (to.isPlayer && enemy && from instanceof Bot) this.sayLater(0.8 + Math.random(), 'killYou', 0.3, from);
+    else if (from.isPlayer && enemy && to instanceof Bot) {
+      this.sayLater(0.6 + Math.random(), 'diedToYou', 0.15, to);
+      const mate = this.bots.find((b) => b.team === from.team && b.alive);
+      if (mate) this.sayLater(1 + Math.random(), 'teamKill', 0.08, mate);
     }
   }
 
@@ -533,12 +692,30 @@ export class Match {
     }
     const won = winner === this.player.team;
     this.sfx.roundEnd(won);
-    const over = this.score[winner] >= WIN_ROUNDS;
-    this.hud.message(`${winner === 'attack' ? 'Breach' : 'Hold'} wins the round`, `${reason}. Breach ${this.score.attack}, Hold ${this.score.defend}`, winner);
-    if (over) {
-      this.state = 'over';
-      setTimeout(() => this.onOver(won), 2500);
+    // round MVP: whoever won it with the charge, else the most kills (then damage) on the winning side
+    let mvp: Agent | null = null, why = '';
+    if (reason === 'Charge detonated' && this.planter?.team === winner) { mvp = this.planter; why = 'for planting the charge'; }
+    else if (reason === 'Charge defused' && this.defuser) { mvp = this.defuser; why = 'for defusing the charge'; }
+    else {
+      const dmgOf = (a: Agent) => [...a.roundDmg.values()].reduce((t, d) => t + d.dmg, 0);
+      for (const a of this.agents) if (a.team === winner && a.roundKills > 0 && (!mvp || a.roundKills > mvp.roundKills || (a.roundKills === mvp.roundKills && dmgOf(a) > dmgOf(mvp)))) mvp = a;
+      why = 'for most eliminations';
     }
+    if (mvp) mvp.mvps++;
+    this.lastMvp = mvp ? { a: mvp, why } : null;
+    // last one standing: won a round as the only one alive on your team, with more than one teammate
+    const p = this.player;
+    if (won && p.alive && this.agents.filter((a) => a.team === p.team).length > 1 && this.aliveCount(p.team) === 1) this.onEvent('clutch');
+    const over = this.score[winner] >= this.winRounds;
+    const mvpLine = mvp ? ` MVP: ${mvp.isPlayer ? 'You' : mvp.name}, ${why}.` : '';
+    this.hud.message(`${winner === 'attack' ? 'Breach' : 'Hold'} wins the round`, `${reason}. Breach ${this.score.attack}, Hold ${this.score.defend}.${mvpLine}`, winner);
+    // chat
+    const talker = (t: Team) => { const l = this.bots.filter((b) => b.team === t); return l[Math.floor(Math.random() * l.length)]; };
+    if (!over) {
+      this.sayLater(1 + Math.random(), 'wonRound', 0.25, talker(winner));
+      this.sayLater(1.5 + Math.random(), 'lostRound', 0.15, talker(loser));
+    }
+    if (over) this.finish(won, reason);
   }
 
   update(dt: number, input: Input) {
@@ -568,7 +745,9 @@ export class Match {
       }
     }
     // state machine
-    if (this.state === 'freeze') {
+    if (this.mode.respawn) this.updateFree(dt);
+    else if (this.mode.id === 'practice') this.updatePractice(dt, input);
+    else if (this.state === 'freeze') {
       this.stateT -= dt;
       this.hud.message(`Round ${this.round}`, `Starts in ${Math.ceil(this.stateT)}. Press B to buy`);
       if (this.stateT <= 0) {
@@ -591,6 +770,7 @@ export class Match {
     const frozen = this.state === 'freeze';
     if (p.alive) {
       p.update(dt, input, this.map.world, frozen, () => this.sfx.reload());
+      if (this.mode.id === 'armsrace') this.arHold(p);
       if (p.fireRequest && this.state !== 'over') this.fire(p);
       if (p.knifeRequest) this.knife(p, p.knifeRequest === 'heavy');
       if (p.throwRequest) {
@@ -601,14 +781,19 @@ export class Match {
       }
       else if (input.mouseClicked && p.weapon.ammo === 0 && p.weapon.reloading <= 0) this.sfx.click();
       this.hud.spectate(null);
+    } else if (this.kc) {
+      this.updateKillcam(dt, input);
     } else {
       this.spectate(input);
     }
 
     for (const b of this.bots) b.update(dt, this.ctx);
+    for (const a of this.agents) a.shield = Math.max(0, a.shield - dt);
+    this.record(dt);
+    this.tickChat(dt);
     this.footsteps(dt);
     this.updateNades(dt);
-    if (this.state === 'live') this.updateCharge(dt, input);
+    if (this.state === 'live' && !this.mode.respawn && this.mode.id !== 'practice') this.updateCharge(dt, input);
     else { this.hud.progress(null, 0); this.hud.hint(''); }
     if (this.buyOpen && !this.canShop()) this.buyOpen = false;
 
@@ -629,13 +814,15 @@ export class Match {
     // HUD
     const viewer = p.alive ? p : this.spectateTarget() ?? p;
     this.hud.setStats(viewer);
-    const planted = this.charge.state === 'planted';
+    const planted = this.charge.state === 'planted' && !this.mode.respawn;
     this.hud.setRound(planted ? this.charge.timer : this.timeLeft, this.score.attack, this.score.defend, this.agents, planted);
+    this.hud.modeLine(this.modeLine());
+    this.hud.inspect(p.alive && p.inspecting ? this.skinLabels[p.hand === 'knife' ? 'knife' : p.weapon.def.gun] ?? null : null);
     this.hud.setLoadout(p, viewer);
     this.hud.buyMenu(this.buyOpen ? p : null, this.buyCat, this.buyCur, this.buyTimeLeft());
     const shop = this.canShop();
-    this.hud.buyZone(shop && !this.buyOpen ? this.buyTimeLeft() : null);
-    this.zoneObj.visible = this.state === 'freeze' || (this.state === 'live' && this.roundClock < BUY_WINDOW);
+    this.hud.buyZone(shop && !this.buyOpen && !this.mode.respawn && this.mode.id !== 'practice' ? this.buyTimeLeft() : null);
+    this.zoneObj.visible = !this.mode.respawn && this.mode.id !== 'practice' && (this.state === 'freeze' || (this.state === 'live' && this.roundClock < BUY_WINDOW));
     const w = p.weapon.def;
     const sp = p.speed();
     this.hud.scope(p.alive && p.scoped);
@@ -647,7 +834,369 @@ export class Match {
       this.settings.xRecoil ? -Math.tan(p.recoilYaw * 0.4) * this.pxPerTan() : 0,
       this.settings.xRecoil ? -Math.tan(p.recoilPitch * 0.4) * this.pxPerTan() : 0);
     this.hud.drawRadar(viewer.pos.x, viewer.pos.z, viewer.yaw, this.agents, this.spotted, p.team);
-    this.hud.scoreboard(input.down('Tab'), this.agents);
+    this.hud.scoreboard(input.down('Tab'), this.agents, { mode: this.mode.id, rounds: Math.max(1, this.round - (this.state === 'live' || this.state === 'freeze' ? 1 : 0)), score: this.score, map: '' });
+  }
+
+  // ------------------------------------------------------------------ modes
+
+  /** Item labels shown while inspecting (F), by gun or 'knife': set by the game from the inventory. */
+  skinLabels: Partial<Record<string, string>> = {};
+  /** Things the player did this match (for achievements). */
+  events = new Set<string>();
+  private lastGun: GunId = 'glock';
+  private onEvent(id: string) { this.events.add(id); }
+
+  private finish(won: boolean, reason: string) {
+    if (this.state === 'over') return;
+    this.state = 'over';
+    this.result = { won, reason };
+    this.endKillcam();
+    this.hud.practice(null);
+    for (const b of this.bots) this.sayLater(0.6 + Math.random() * 2, b.team === this.player.team ? (won ? 'matchWon' : 'matchLost') : (won ? 'matchLost' : 'matchWon'), 0.35, b);
+    setTimeout(() => this.onOver(won), 2500);
+  }
+
+  /** Respawn modes and practice: one long round. */
+  private startFree() {
+    this.round = 1;
+    this.state = this.mode.respawn ? 'freeze' : 'live';
+    this.stateT = 3;
+    this.roundClock = 0;
+    this.timeLeft = this.mode.time ?? Infinity;
+    this.charge.state = 'exploded';
+    this.charge.carrier = null;
+    this.fx.clearDecals();
+    this.ambient?.reset();
+    this.nades.clear();
+    this.hud.clearFeed();
+    this.hud.spectate(null);
+    if (this.mode.id === 'practice') {
+      const [px, pz] = SPAWNS.attack[0];
+      this.player.respawn(px, pz, -Math.PI / 2);
+      this.player.money = 16000;
+      this.bots.forEach((b, i) => this.placeDummy(b, i));
+      this.hud.message('Practice', 'Buy anything with B. Grenades and ammo never run out.');
+      this.hud.practice(this.practiceText());
+      return;
+    }
+    for (const a of this.agents) this.respawnAgent(a);
+    this.hud.message(this.mode.name, this.mode.blurb);
+  }
+
+  private practiceText() {
+    const k = (id: string) => (this.settings.binds[id as keyof Settings['binds']] ?? [])[0]?.replace(/^Key|^Digit/, '') ?? '?';
+    return [
+      ['B', 'Buy anything, free'],
+      [k('rethrow'), 'Throw your last grenade again'],
+      [k('dummies'), `Target bots ${this.dummiesOn ? 'on' : 'off'}`],
+      ['Hold a grenade', 'See where it will land (right click for a short throw)'],
+    ];
+  }
+
+  private placeDummy(b: Bot, i: number) {
+    const h = HOLDS[i % HOLDS.length];
+    b.respawn(h.p[0], h.p[1], Math.atan2(-h.look[0], -h.look[1]));
+    b.plan(i);
+    b.model.root.visible = true;
+    if (!this.dummiesOn) { b.alive = false; b.model.root.visible = false; }
+  }
+
+  private updatePractice(dt: number, input: Input) {
+    const p = this.player;
+    this.state = 'live';
+    p.money = 16000;
+    for (const w of Object.values(p.weapons)) w.reserve = w.def.reserve;
+    if (input.pressed.has('KeyN') && this.lastThrow && p.alive) {
+      const t = this.lastThrow;
+      this.nades.throw(p, t.type, t.pos.clone(), t.vel.clone());
+      this.sfx.throwNade();
+    }
+    if (input.pressed.has('KeyJ')) {
+      this.dummiesOn = !this.dummiesOn;
+      this.bots.forEach((b, i) => this.placeDummy(b, i));
+      this.hud.notice(this.dummiesOn ? 'Target bots on' : 'Target bots off');
+      this.hud.practice(this.practiceText());
+    }
+    this.bots.forEach((b, i) => {
+      if (b.alive || !this.dummiesOn) return;
+      b.respawnT -= dt;
+      if (b.respawnT <= 0) this.placeDummy(b, i);
+    });
+    if (!p.alive) {
+      p.respawnT -= dt;
+      if (p.respawnT <= 0) { const [x, z] = SPAWNS.attack[0]; p.respawn(x, z, -Math.PI / 2); this.hud.damageReport(null); }
+    }
+    // where the grenade in hand would land
+    const show = p.alive && p.hand === 'nade' && p.nades[p.nadeSel] > 0;
+    this.path.visible = this.landMark.visible = show;
+    if (show) {
+      p.aimDir(_d);
+      const far = !input.down('Mouse2');
+      _h.copy(_d).multiplyScalar(far ? 17 : 7).add(_n.set(0, far ? 1.5 : 1.2, 0)).addScaledVector(p.vel, 0.8);
+      p.eye(_o);
+      p.forward(_m);
+      _p.copy(_o).addScaledVector(_m, 0.45).add(_n.set(0, -0.15, 0));
+      if (!this.map.world.clear(_o, _p)) _p.copy(_o);
+      const n = predictNade(this.map.world, p.nadeSel, _p, _h, this.pathBuf);
+      const mtx = new THREE.Matrix4();
+      let k = 0;
+      for (let j = 3; j < n && k < 140; j += 3, k++) this.path.setMatrixAt(k, mtx.makeTranslation(this.pathBuf[j * 3], this.pathBuf[j * 3 + 1], this.pathBuf[j * 3 + 2]));
+      this.path.count = k;
+      this.path.instanceMatrix.needsUpdate = true;
+      const i = (n - 1) * 3;
+      this.landMark.position.set(this.pathBuf[i], this.pathBuf[i + 1] + 0.03, this.pathBuf[i + 2]);
+    }
+  }
+
+  private updateFree(dt: number) {
+    if (this.state === 'freeze') {
+      this.stateT -= dt;
+      this.hud.message(this.mode.name, `Starts in ${Math.ceil(this.stateT)}`);
+      if (this.stateT <= 0) { this.state = 'live'; this.hud.message('', ''); this.sfx.roundStart(); }
+      return;
+    }
+    if (this.state !== 'live') return;
+    this.roundClock += dt;
+    this.timeLeft -= dt;
+    for (const a of this.agents) {
+      if (a.alive) continue;
+      a.respawnT -= dt;
+      if (a.respawnT <= 0 && !(a.isPlayer && this.kc)) this.respawnAgent(a);
+    }
+    if (this.timeLeft <= 0) {
+      const p = this.player;
+      const key = (a: Agent) => (this.mode.id === 'armsrace' ? a.level * 1000 + a.kills : a.score);
+      const best = this.agents.reduce((m, a) => (key(a) > key(m) ? a : m), p);
+      this.finish(best === p || key(best) === key(p), 'Time is up');
+    }
+  }
+
+  /** A spot away from enemies, ideally out of their sight. */
+  private respawnSpot(a: Agent): [number, number, number] {
+    const cands: [number, number][] = [...SPAWNS.attack, ...SPAWNS.defend, ...HOLDS.map((h) => h.p), ...LANES.flat()];
+    let best = cands[0], bestScore = -Infinity;
+    for (let k = 0; k < 14; k++) {
+      const c = cands[Math.floor(Math.random() * cands.length)];
+      let near = Infinity, seen = false;
+      _o.set(c[0], 1.9, c[1]);
+      for (const e of this.agents) {
+        if (e === a || !e.alive || e.team === a.team) continue;
+        const d = Math.hypot(e.pos.x - c[0], e.pos.z - c[1]);
+        near = Math.min(near, d);
+        if (d < 34 && this.map.world.clear(_o, e.chest(_h))) seen = true;
+      }
+      const score = Math.min(near, 40) - (seen ? 60 : 0) + Math.random() * 5;
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    const jx = (Math.random() - 0.5) * 1.2, jz = (Math.random() - 0.5) * 1.2;
+    return [best[0] + jx, best[1] + jz, Math.atan2(best[0], best[1])];
+  }
+
+  private respawnAgent(a: Agent) {
+    const [x, z, yaw] = this.respawnSpot(a);
+    a.respawn(x, z, yaw);
+    if (a instanceof Bot) a.plan(Math.floor(Math.random() * 10));
+    a.shield = SHIELD_TIME;
+    a.armor = 100;
+    a.helmet = true;
+    for (const o of this.agents) o.roundDmg.delete(a);
+    if (this.mode.id === 'armsrace') this.arGive(a);
+    else if (a instanceof Bot) {
+      const pool: GunId[] = ['ak47', 'ak47', 'm4', 'm4', 'scar', 'awm', 'mp9', 'mp5', 'm870', 'deagle'];
+      const g = pool[Math.floor(Math.random() * pool.length)];
+      a.give(g);
+      a.current = GUNS[g].id;
+    } else if (this.dmPick) { a.give(this.dmPick); this.player.switchTo('rifle', true); }
+    else this.player.switchTo('pistol', true);
+    if (a.isPlayer) { this.hud.damageReport(null); this.player.money = 16000; }
+  }
+
+  private arGive(a: Agent) {
+    const g = LADDER[Math.min(a.level, LADDER.length - 1)];
+    a.nades = { flash: 0, smoke: 0, he: 0, molotov: 0 };
+    if (g === 'knife') {
+      a.hasRifle = false;
+      a.weapons.pistol.ammo = 0;
+      a.weapons.pistol.reserve = 0;
+      if (a instanceof Bot) a.knifeOnly = true;
+      if (a.isPlayer) this.player.equip('knife');
+      return;
+    }
+    if (a instanceof Bot) a.knifeOnly = false;
+    a.give(g);
+    const slot = GUNS[g].id;
+    if (slot === 'pistol') a.hasRifle = false;
+    a.current = slot;
+    if (a.isPlayer) this.player.switchTo(slot, true);
+  }
+
+  private arKill(from: Agent, to: Agent, weapon: string) {
+    if (from === to || from.team === to.team) return;
+    const final = LADDER[from.level] === 'knife';
+    if (weapon === 'Knife' && to.level > 0) {
+      to.level--; // a knife kill knocks the victim down a level
+      if (to.isPlayer) this.hud.notice('Knifed: you lost a level');
+    }
+    if (final) {
+      if (weapon !== 'Knife') return;
+      from.level = LADDER.length;
+      this.finish(from.isPlayer, `${from.isPlayer ? 'You' : from.name} got the final knife kill`);
+      return;
+    }
+    from.level++;
+    if (from.alive) this.arGive(from);
+    if (from.isPlayer) {
+      const g = LADDER[from.level];
+      this.hud.notice(`Level ${from.level + 1} of ${LADDER.length}: ${g === 'knife' ? 'Knife (final)' : GUNS[g].name}`);
+      this.sfx.buy();
+    }
+  }
+
+  /** Arms Race: the gun of your level, or the knife. */
+  private arHold(p: Player) {
+    const g = LADDER[Math.min(p.level, LADDER.length - 1)];
+    if (g === 'knife') { if (p.hand !== 'knife') p.equip('knife'); return; }
+    const slot = GUNS[g].id;
+    if (p.hand === 'gun' && p.current !== slot) p.switchTo(slot, true);
+    if (p.hand === 'nade') p.switchTo(slot, true);
+  }
+
+  private modeLine(): string | null {
+    const p = this.player;
+    const others = this.agents.filter((a) => a !== p);
+    if (this.mode.id === 'deathmatch') {
+      const lead = others.reduce<Agent | null>((m, a) => (!m || a.score > m.score ? a : m), null);
+      return `Your score ${p.score}` + (lead ? `, best bot ${lead.name} ${lead.score}` : '');
+    }
+    if (this.mode.id === 'armsrace') {
+      const g = LADDER[Math.min(p.level, LADDER.length - 1)];
+      const lead = others.reduce<Agent | null>((m, a) => (!m || a.level > m.level ? a : m), null);
+      return `Level ${Math.min(p.level + 1, LADDER.length)} of ${LADDER.length}: ${g === 'knife' ? 'Knife' : GUNS[g].name}` + (lead ? `. Leader bot: ${lead.name}, level ${lead.level + 1}` : '');
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------------ chat
+
+  private sayLater(delay: number, ev: ChatEvent, chance: number, who?: Agent) {
+    if (!this.settings.botChat || Math.random() > chance) return;
+    const a = who ?? this.bots[Math.floor(Math.random() * this.bots.length)];
+    if (!a || a.isPlayer || (a as Bot).passive) return;
+    this.chatQ.push({ t: delay, a, text: chatLine(ev) });
+  }
+
+  private tickChat(dt: number) {
+    this.chatCD -= dt;
+    for (const q of this.chatQ) q.t -= dt;
+    const i = this.chatQ.findIndex((q) => q.t <= 0);
+    if (i >= 0 && this.chatCD <= 0) {
+      const q = this.chatQ.splice(i, 1)[0];
+      this.hud.chat(q.a.name, q.a.team, q.text, q.a.alive);
+      this.chatCD = 1.1;
+    }
+    this.chatQ = this.chatQ.filter((q) => q.t > -5);
+  }
+
+  // ------------------------------------------------------------------ after death
+
+  private showDamageReport(killer: Agent | null, weapon: string) {
+    const p = this.player;
+    const rows = this.agents.filter((e) => e.team !== p.team).map((e) => {
+      const g = p.roundDmg.get(e), t = e.roundDmg.get(p);
+      return { name: e.name, team: e.team, given: g ? Math.round(g.dmg) : 0, givenHits: g?.hits ?? 0, taken: t ? Math.round(t.dmg) : 0, takenHits: t?.hits ?? 0 };
+    }).filter((r) => r.givenHits || r.takenHits);
+    this.hud.damageReport({ killer: killer ? killer.name : null, team: killer?.team ?? null, weapon, hp: killer ? Math.max(0, Math.ceil(killer.health)) : 0, rows });
+  }
+
+  private record(dt: number) {
+    if (this.player.alive) this.lastGun = this.player.weapon.def.gun;
+    this.snapAcc += dt;
+    if (this.snapAcc < 1 / SNAP_HZ || this.kc) return;
+    this.snapAcc = 0;
+    this.snap();
+  }
+
+  private snap() {
+    const f = this.snaps.length >= SNAP_N ? this.snaps.shift()! : new Float32Array(this.agents.length * 7);
+    this.agents.forEach((a, i) => {
+      const o = i * 7;
+      f[o] = a.pos.x; f[o + 1] = a.pos.y; f[o + 2] = a.pos.z; f[o + 3] = a.yaw; f[o + 4] = a.pitch; f[o + 5] = a.crouch; f[o + 6] = a.alive || a.isPlayer ? 1 : 0;
+    });
+    this.snaps.push(f);
+  }
+
+  private startKillcam(killer: Agent, weapon: string) {
+    this.snap();
+    const n = Math.min(this.snaps.length, Math.round((this.mode.respawn ? 2 : KILLCAM_LEN) * SNAP_HZ));
+    if (n < 4 || !this.ghost) return;
+    this.kc = { killer, weapon, hp: Math.max(0, Math.ceil(killer.health)), frames: this.snaps.slice(-n).map((f) => f.slice()), t: 0, len: (n - 1) / SNAP_HZ, done: false, died: false };
+    this.ghost.reset();
+    this.hud.killcam({ killer: killer.name, team: killer.team, weapon, hp: this.kc.hp });
+  }
+
+  private updateKillcam(dt: number, input: Input) {
+    const k = this.kc!;
+    k.t += dt;
+    this.hud.spectate(null);
+    if (input.pressed.has('Space') || k.t > k.len + (this.mode.respawn ? 0.5 : KILLCAM_HOLD)) { this.endKillcam(); return; }
+    const t = Math.min(k.t, k.len) * SNAP_HZ;
+    const i0 = Math.min(Math.floor(t), k.frames.length - 1), i1 = Math.min(i0 + 1, k.frames.length - 1);
+    const A = k.frames[i0], B = k.frames[i1];
+    const vx = (B[0] - A[0]) * SNAP_HZ, vz = (B[2] - A[2]) * SNAP_HZ;
+    if (k.t >= k.len && !k.died) { k.died = true; this.ghost!.die(); }
+    this.ghost!.update(dt, { vx, vz, yaw: A[3], pitch: A[4], crouch: A[5], weapon: this.lastGun, sinceShot: 10, reloading: false });
+  }
+
+  private endKillcam() {
+    if (!this.kc) return;
+    this.kc = null;
+    this.hud.killcam(null);
+    if (this.ghost) this.ghost.root.visible = false;
+  }
+
+  private restore: [THREE.Object3D, boolean, number, number, number, number][] = [];
+  /** The camera to draw with (the killcam has its own), with everyone posed for the replay. */
+  view(): { camera: THREE.PerspectiveCamera; vm: boolean } {
+    const k = this.kc;
+    if (!k) return { camera: this.player.camera, vm: this.player.alive };
+    const t = Math.min(k.t, k.len) * SNAP_HZ;
+    const i0 = Math.min(Math.floor(t), k.frames.length - 1), i1 = Math.min(i0 + 1, k.frames.length - 1), u = t - i0;
+    const A = k.frames[i0], B = k.frames[i1];
+    const lerp = (i: number, o: number) => A[i * 7 + o] + (B[i * 7 + o] - A[i * 7 + o]) * u;
+    const yawAt = (i: number) => A[i * 7 + 3] + angleDiff(B[i * 7 + 3], A[i * 7 + 3]) * u;
+    this.restore.length = 0;
+    this.agents.forEach((a, i) => {
+      const root = a.isPlayer ? this.ghost!.root : (a as Bot).model.root;
+      this.restore.push([root, root.visible, root.position.x, root.position.y, root.position.z, root.rotation.y]);
+      root.visible = A[i * 7 + 6] > 0.5;
+      root.position.set(lerp(i, 0), lerp(i, 1), lerp(i, 2));
+      root.rotation.set(0, yawAt(i), 0);
+    });
+    // over the killer's shoulder, looking where they aimed
+    const ki = this.agents.indexOf(k.killer);
+    const yaw = yawAt(ki), pitch = lerp(ki, 4), crouch = lerp(ki, 5);
+    _o.set(lerp(ki, 0), lerp(ki, 1) + STAND_H - CROUCH_DROP * crouch - 0.15, lerp(ki, 2));
+    const cp = Math.cos(pitch);
+    _d.set(-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp);
+    _n.set(Math.cos(yaw), 0, -Math.sin(yaw)); // right
+    _p.copy(_o).addScaledVector(_n, 0.45).add(_m.set(0, 0.3, 0));
+    _h.set(-Math.sin(yaw), 0, -Math.cos(yaw)).multiplyScalar(-1);
+    const back = this.map.world.ray(_p, _h, 2.2);
+    _p.addScaledVector(_h, back === Infinity ? 2.2 : Math.max(0.2, back - 0.25));
+    const cam = this.kcCam;
+    cam.aspect = innerWidth / innerHeight;
+    cam.fov = this.player.baseFov;
+    cam.updateProjectionMatrix();
+    cam.position.copy(_p);
+    cam.lookAt(_m.copy(_o).addScaledVector(_d, 12));
+    return { camera: cam, vm: false };
+  }
+
+  /** Put everyone back after drawing the killcam. */
+  afterRender() {
+    for (const [o, vis, x, y, z, ry] of this.restore) { o.visible = vis; o.position.set(x, y, z); o.rotation.y = ry; }
+    this.restore.length = 0;
+    if (this.ghost && !this.kc) this.ghost.root.visible = false;
   }
 
   /** Line of sight for people (walls and smoke). Bullets ignore smoke. */
@@ -691,12 +1240,13 @@ export class Match {
   /** Launch a grenade from an agent's eyes with the given velocity. */
   private throwNade(a: Agent, type: NadeId, vel: THREE.Vector3) {
     if (a.nades[type] <= 0 || !a.alive) return;
-    a.nades[type]--;
+    if (!(this.mode.id === 'practice' && a.isPlayer)) a.nades[type]--;
     a.eye(_o);
     a.forward(_d);
     _p.copy(_o).addScaledVector(_d, 0.45).add(_n.set(0, -0.15, 0));
     if (!this.map.world.clear(_o, _p)) _p.copy(_o);
     this.nades.throw(a, type, _p, vel);
+    if (a.isPlayer) this.lastThrow = { type, pos: _p.clone(), vel: vel.clone() };
     if (a.isPlayer) this.sfx.throwNade();
     else this.sfx.throwNade(this.player.camera, _p);
   }
@@ -782,6 +1332,7 @@ export class Match {
         // bots throw for their team and look away; a player's flash still catches teammates
         if (a.team === n.owner.team && a !== n.owner) dur *= n.owner.isPlayer ? 0.5 : 0;
         if (dur < 0.25) continue;
+        if (dur > a.blind) a.blindBy = n.owner;
         a.blind = Math.max(a.blind, dur);
         a.blindMax = a.blind;
         if (a instanceof Bot) a.target = null;

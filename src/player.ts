@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { Agent, RADIUS, STAND_H } from './agent';
+import { Agent, RADIUS, STAND_H, type Team } from './agent';
 import { Input } from './input';
 import { World } from './physics';
-import type { WeaponId } from './weapons';
+import { GUNS, type GunId, type WeaponId } from './weapons';
+import type { Item } from './profile';
+import { knifeFinishTexture } from './skinart';
 import { NADES, type NadeId } from './economy';
 import { knifeTex, type KnifeSkin } from './skins';
 import { karambitModel, knifeModel } from './models';
@@ -10,6 +12,8 @@ import { ViewArms } from './viewarms';
 import { spriteTex } from './textures';
 
 export const RUN_SPEED = 5.6;
+/** Speed multiplier with the knife out (a sprint). */
+export const KNIFE_SPRINT = 1.3;
 export const BASE_FOV = 74;
 /** CS2's m_yaw: 0.022 degrees of turn per mouse count at sensitivity 1. */
 export const YAW_PER_COUNT = (0.022 * Math.PI) / 180;
@@ -22,10 +26,10 @@ const AIR_ACCEL = 10;
 const GRAVITY = 18;
 const JUMP_VEL = 6.0;
 
-function buildViewmodels() {
+function buildViewmodels(team: Team, tint?: [number, number, number]) {
   const blade = karambitModel() ?? knifeModel();
   const knifeMats = blade.userData.mats as THREE.MeshStandardMaterial[] | undefined;
-  const arms = new ViewArms(blade);
+  const arms = new ViewArms(blade, team, tint);
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex('flash'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   flash.scale.setScalar(0.22);
   flash.visible = false;
@@ -40,7 +44,7 @@ export class Player extends Agent {
   camera: THREE.PerspectiveCamera;
   vmScene = new THREE.Scene();
   vmCamera: THREE.PerspectiveCamera;
-  private vm = buildViewmodels();
+  private vm: ReturnType<typeof buildViewmodels>;
   private vmRoot = new THREE.Group();
   vmSun = new THREE.DirectionalLight(0xffe4bd, 2.6);
   recoilPitch = 0;
@@ -88,14 +92,16 @@ export class Player extends Agent {
   private lookDX = 0;
   /** Weapon inspect (F), 1 → 0. */
   private inspectT = 0;
+  get inspecting() { return this.inspectT > 0.05 && this.inspectT < 0.95; }
   /** Landing dip and air lift for the viewmodel. */
   private landK = 0;
   private wasGrounded = true;
   private rollSway = 0;
   private lookDY = 0;
 
-  constructor(aspect: number) {
-    super('You', 'attack', true);
+  constructor(aspect: number, team: Team = 'attack', tint?: [number, number, number]) {
+    super('You', team, true);
+    this.vm = buildViewmodels(team, tint);
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.05, 500);
     this.vmCamera = new THREE.PerspectiveCamera(VM_FOV, aspect, 0.01, 10);
     this.vmScene.add(new THREE.HemisphereLight(0xdbe8ff, 0x6b5d4c, 0.6));
@@ -152,6 +158,18 @@ export class Player extends Agent {
     m[0].map = knifeTex(skin, 'blade');
     m[1].map = knifeTex(skin, 'handle');
     for (const x of m) x.needsUpdate = true;
+  }
+
+  /** Inventory finishes: guns by id, and the knife blade (null: back to the knife finish picked in Loadout). */
+  setSkins(items: Partial<Record<GunId | 'knife', Item>>, knifeSkin: KnifeSkin) {
+    for (const g of Object.keys(GUNS) as GunId[]) this.vm.arms.setSkin(g, items[g] ?? null);
+    const m = this.vm.knifeMats;
+    const k = items.knife;
+    if (!m || !k) return;
+    const base = knifeTex(knifeSkin === 'standard' ? 'standard' : knifeSkin, 'blade');
+    const apply = () => { m[0].map = knifeFinishTexture(k, base.image ?? null); m[0].needsUpdate = true; };
+    if (base.image && (base.image as { width?: number }).width) apply();
+    else setTimeout(() => this.setSkins(items, knifeSkin), 300);
   }
 
   switchTo(id: WeaponId, force = false) {
@@ -275,7 +293,8 @@ export class Player extends Agent {
       this.crouch += (target - this.crouch) * Math.min(1, dt * 12);
     }
     const walking = input.down('ShiftLeft');
-    const handSpeed = this.hand === 'knife' ? 1.06 : this.hand === 'nade' ? 1 : w.def.speed ?? 1;
+    // knife out: sprint (about 30% faster than running with a rifle, a bit faster than empty-handed CS)
+    const handSpeed = this.hand === 'knife' ? KNIFE_SPRINT : this.hand === 'nade' ? 1 : w.def.speed ?? 1;
     const max = (this.crouch > 0.5 ? CROUCH_SPEED : walking ? WALK_SPEED : RUN_SPEED) * handSpeed * (this.scoped ? 0.6 : 1);
     const len = Math.hypot(fx, fz);
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
@@ -301,7 +320,8 @@ export class Player extends Agent {
       this.vel.x += wx * AIR_ACCEL * dt;
       this.vel.z += wz * AIR_ACCEL * dt;
       const hs = Math.hypot(this.vel.x, this.vel.z);
-      if (hs > RUN_SPEED) { this.vel.x *= RUN_SPEED / hs; this.vel.z *= RUN_SPEED / hs; }
+      const cap = RUN_SPEED * Math.max(1, this.hand === 'knife' ? KNIFE_SPRINT : 1);
+      if (hs > cap) { this.vel.x *= cap / hs; this.vel.z *= cap / hs; }
     }
     this.vel.y -= GRAVITY * dt;
     const d = new THREE.Vector3(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt);
@@ -338,7 +358,9 @@ export class Player extends Agent {
 
   updateCamera(dt: number) {
     this.eye(this.camera.position);
-    const fov = this.scoped ? this.weapon.def.scope ?? this.baseFov : this.baseFov;
+    // sprinting with the knife widens the view a touch so the speed reads
+    const sprint = this.hand === 'knife' && this.grounded ? THREE.MathUtils.clamp((Math.hypot(this.vel.x, this.vel.z) - RUN_SPEED) / (RUN_SPEED * (KNIFE_SPRINT - 1)), 0, 1) : 0;
+    const fov = this.scoped ? this.weapon.def.scope ?? this.baseFov : this.baseFov + sprint * 4;
     if (Math.abs(this.camera.fov - fov) > 0.01) {
       this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 22);
       this.camera.updateProjectionMatrix();

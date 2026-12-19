@@ -441,6 +441,9 @@ export class Sfx {
   hit(head: boolean) { this.beep(head ? 1800 : 1100, 0.06, 0.12, 'triangle'); }
   hurt() { this.beep(180, 0.15, 0.25, 'sawtooth'); }
   click() { this.beep(900, 0.03, 0.08); }
+  /** Case reel: a tick as each item passes the marker, and a chime for what you got. */
+  reelTick() { this.beep(2400, 0.015, 0.05, 'square'); }
+  reveal(level: number) { [0, 1, 2].slice(0, 1 + Math.min(2, level)).forEach((k) => setTimeout(() => this.beep(660 * Math.pow(1.26, k + level), 0.18, 0.12, 'triangle'), k * 110)); }
   reload() { this.beep(500, 0.05, 0.1); setTimeout(() => this.beep(700, 0.05, 0.1), 180); }
   roundStart() { this.beep(660, 0.12, 0.12, 'triangle'); setTimeout(() => this.beep(990, 0.18, 0.12, 'triangle'), 140); }
   roundEnd(win: boolean) {

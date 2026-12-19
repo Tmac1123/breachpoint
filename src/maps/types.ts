@@ -66,6 +66,8 @@ export interface MapDef {
   ambience?: { fountain?: XZ; bell?: [number, number, number]; horn?: [number, number, number] };
   /** Map-select and loading screen accent. */
   accent: string;
+  /** Small one-site map for Wingman (2 vs 2). */
+  wingman?: boolean;
 }
 
 /** Facade type re-exported for props. */

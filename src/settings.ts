@@ -12,7 +12,7 @@ export type ActionId =
   | 'forward' | 'back' | 'left' | 'right' | 'jump' | 'crouch' | 'walk'
   | 'fire' | 'alt' | 'reload' | 'inspect' | 'use'
   | 'primary' | 'secondary' | 'knife' | 'grenade' | 'lastinv' | 'invnext' | 'invprev'
-  | 'buy' | 'scores';
+  | 'buy' | 'scores' | 'rethrow' | 'dummies';
 
 /** Each action has a canonical key: the game code checks that key, the binds decide which keys press it. */
 export const ACTIONS: { id: ActionId; name: string; canon: string; cs: string; def: string[] }[] = [
@@ -37,13 +37,23 @@ export const ACTIONS: { id: ActionId; name: string; canon: string; cs: string; d
   { id: 'invprev', name: 'Previous weapon', canon: 'WheelUp', cs: 'invprev', def: ['WheelUp'] },
   { id: 'buy', name: 'Buy menu', canon: 'KeyB', cs: 'buymenu', def: ['KeyB'] },
   { id: 'scores', name: 'Scoreboard', canon: 'Tab', cs: '+showscores', def: ['Tab'] },
+  { id: 'rethrow', name: 'Practice: rethrow grenade', canon: 'KeyN', cs: 'sv_rethrow_last_grenade', def: ['KeyN'] },
+  { id: 'dummies', name: 'Practice: bots on/off', canon: 'KeyJ', cs: 'bot_kick', def: ['KeyJ'] },
 ];
+
+export type ModeId = 'classic' | 'wingman' | 'deathmatch' | 'armsrace' | 'practice';
 
 export interface Settings {
   difficulty: DifficultyId;
   teamSize: number;
   knifeSkin: KnifeSkin;
   map: string;
+  mode: ModeId;
+  side: 'attack' | 'defend';
+  agentA: string;
+  agentD: string;
+  killcam: boolean;
+  botChat: boolean;
   // mouse (CS2 units: 0.022 degrees per mouse count at sensitivity 1)
   sensitivity: number;
   zoomRatio: number;
@@ -120,6 +130,7 @@ export const defaultBinds = () => Object.fromEntries(ACTIONS.map((a) => [a.id, [
 
 export const DEFAULTS: Settings = {
   difficulty: 'normal', teamSize: 5, knifeSkin: 'standard', map: 'sunhold',
+  mode: 'classic', side: 'attack', agentA: 'dustline', agentD: 'sentinel', killcam: true, botChat: true,
   sensitivity: 1.25, zoomRatio: 1, invertY: false, rawInput: true, binds: defaultBinds(),
   xStyle: 'dynamic', xLength: 8, xThickness: 2, xGap: 4, xOutline: 1, xDot: false, xT: false,
   xR: 50, xG: 250, xB: 50, xA: 255, xRecoil: false, xSniperWidth: 1,

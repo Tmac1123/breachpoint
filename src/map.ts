@@ -7,12 +7,13 @@ import type { SurfaceSet } from './textures';
 import type { SurfaceKey } from './texgen';
 
 import { SUNHOLD } from './maps/sunhold';
+import { CISTERN } from './maps/cistern';
 import { TIDEMARK } from './maps/tidemark';
 import type { Facade, Kit, MapDef, MatKey, Site } from './maps/types';
 export type { Site, MapDef } from './maps/types';
 
 /** Every playable map, in menu order. */
-export const MAPS: MapDef[] = [SUNHOLD, TIDEMARK];
+export const MAPS: MapDef[] = [SUNHOLD, TIDEMARK, CISTERN];
 
 // The live map's data. These are module bindings, so importers always see the current map.
 export let CURRENT: MapDef = SUNHOLD;

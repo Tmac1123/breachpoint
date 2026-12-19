@@ -16,7 +16,22 @@ const ICON = {
   knife: svgUrl('0 0 120 40', '<path d="M4 22c18-9 46-14 70-13l6 3v7l-6 2C52 21 26 24 4 22z"/><rect x="80" y="12" width="6" height="12" rx="1"/><rect x="86" y="14" width="30" height="8" rx="3"/>'),
   charge: svgUrl('0 0 60 40', '<rect x="4" y="10" width="52" height="24" rx="3"/><rect x="10" y="4" width="14" height="8" rx="1"/><rect x="38" y="15" width="12" height="7" rx="1" fill="#d8453a"/>'),
   headshot: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="9" r="6.5" fill="none" stroke="#f2f2f2" stroke-width="2"/><circle cx="10" cy="9" r="2"/><path d="M10 0v4M10 14v6M0 9h4M16 9h4" stroke="#f2f2f2" stroke-width="2"/></svg>',
+  // kill feed extras (our own simple marks)
+  blind: '<svg viewBox="0 0 24 20" aria-hidden="true"><path d="M2 10c3-5 7-7 10-7s7 2 10 7c-3 5-7 7-10 7S5 15 2 10z" fill="none" stroke="#ffe680" stroke-width="2"/><circle cx="12" cy="10" r="3" fill="#ffe680"/><path d="M3 2l18 16" stroke="#ffe680" stroke-width="2.2"/></svg>',
+  smoke: '<svg viewBox="0 0 24 20" aria-hidden="true"><path d="M6 16a4 4 0 0 1 0-8 5 5 0 0 1 9-2 4 4 0 0 1 4 4 3 3 0 0 1-1 6z" fill="#cfd6dc"/></svg>',
+  noscope: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="#f2f2f2" stroke-width="2"/><path d="M10 3v14M3 10h14" stroke="#f2f2f2" stroke-width="1.4"/><path d="M2 2l16 16" stroke="#ff7a6a" stroke-width="2.4"/></svg>',
+  air: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l6 7h-4v5H8V9H4z" fill="#9fe2ff"/><path d="M5 18h10" stroke="#9fe2ff" stroke-width="2"/></svg>',
+  flashAssist: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 1L4 11h5l-1 8 8-11h-5z" fill="#ffe680"/></svg>',
 };
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+/** An element under #hud, made on first use. */
+function hudEl(id: string, tag = 'div') {
+  let e = document.getElementById(id);
+  if (!e) { e = document.createElement(tag); e.id = id; document.getElementById('hud')!.append(e); }
+  return e;
+}
+export interface DamageReport { killer: string | null; team: string | null; weapon: string; hp: number; rows: { name: string; team: string; given: number; givenHits: number; taken: number; takenHits: number }[] }
+export interface BoardInfo { mode: string; rounds: number; score: { attack: number; defend: number }; map: string }
 /** Kill-feed picture for a weapon's display name. */
 function weaponIcon(name: string): string | undefined {
   if (name === 'Knife') return ICON.knife;
@@ -89,7 +104,7 @@ export class Hud {
 
   setRound(time: number, scoreA: number, scoreD: number, agents: Agent[], planted = false) {
     const t = Math.max(0, Math.ceil(time));
-    this.timer.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    this.timer.textContent = Number.isFinite(time) ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : '\u221e';
     this.timer.classList.toggle('low', t <= 10 && !planted);
     this.timer.classList.toggle('planted', planted);
     this.sA.textContent = String(scoreA);
@@ -297,21 +312,38 @@ export class Hud {
     }
   }
 
-  kill(killer: Agent, victim: Agent, head: boolean, weapon = '') {
+  kill(killer: Agent, victim: Agent, weapon: string, f: { head: boolean; blind: boolean; smoke: boolean; noscope: boolean; air: boolean; assister: Agent | null; flashAssist: boolean }) {
     const row = document.createElement('div');
     const name = (a: Agent) => { const e = document.createElement('span'); e.className = a.team; e.textContent = a.isPlayer ? 'You' : a.name; return e; };
+    const mark = (svg: string, title: string) => { const h = document.createElement('span'); h.className = 'mk'; h.innerHTML = svg; h.title = title; return h; };
     // the weapon as a silhouette, like CS; fall back to its name
     const src = weaponIcon(weapon);
     let w: HTMLElement;
     if (src) { const im = document.createElement('img'); im.src = src; im.alt = weapon; w = im; }
     else { w = document.createElement('span'); w.className = 'w'; w.textContent = weapon; }
-    const parts: Node[] = killer === victim ? [w, name(victim)] : [name(killer), w];
-    if (head && killer !== victim) { const h = document.createElement('span'); h.innerHTML = ICON.headshot; h.title = 'Headshot'; parts.push(h.firstChild!); }
-    if (killer !== victim) parts.push(name(victim));
+    const parts: Node[] = [];
+    if (killer === victim) parts.push(w, name(victim));
+    else {
+      if (f.blind) parts.push(mark(ICON.blind, 'Killer was flashed'));
+      parts.push(name(killer));
+      if (f.assister) {
+        const plus = document.createElement('i'); plus.textContent = '+';
+        parts.push(plus);
+        if (f.flashAssist) parts.push(mark(ICON.flashAssist, 'Flash assist'));
+        parts.push(name(f.assister));
+      }
+      parts.push(w);
+      if (f.noscope) parts.push(mark(ICON.noscope, 'No scope'));
+      if (f.air) parts.push(mark(ICON.air, 'In the air'));
+      if (f.smoke) parts.push(mark(ICON.smoke, 'Through smoke'));
+      if (f.head) parts.push(mark(ICON.headshot, 'Headshot'));
+      parts.push(name(victim));
+    }
     row.append(...parts);
-    if (killer.isPlayer || victim.isPlayer) row.classList.add('mine');
+    if (killer.isPlayer || victim.isPlayer || f.assister?.isPlayer) row.classList.add('mine');
+    if (victim.isPlayer) row.classList.add('died');
     this.feed.prepend(row);
-    while (this.feed.children.length > 5) this.feed.lastChild!.remove();
+    while (this.feed.children.length > 6) this.feed.lastChild!.remove();
     setTimeout(() => row.remove(), 7000);
   }
 
@@ -322,16 +354,88 @@ export class Hud {
     if (name) this.spec.textContent = `Spectating ${name} · click to switch`;
   }
 
-  scoreboard(on: boolean, agents: Agent[]) {
+  private boardT = 0;
+  scoreboard(on: boolean, agents: Agent[], info: BoardInfo) {
     this.board.style.display = on ? 'block' : 'none';
-    if (!on) return;
+    if (!on) { this.boardT = 0; return; }
+    const now = performance.now();
+    if (now - this.boardT < 250) return; // a few refreshes a second is plenty
+    this.boardT = now;
+    const me = agents.find((a) => a.isPlayer)!;
+    const respawn = info.mode === 'deathmatch' || info.mode === 'armsrace';
+    const extra = info.mode === 'deathmatch' ? 'Score' : info.mode === 'armsrace' ? 'Level' : 'MVP';
+    const cell = (a: Agent) => info.mode === 'deathmatch' ? String(a.score) : info.mode === 'armsrace' ? String(a.level + 1) : a.mvps ? `<span class="star">\u2605</span>${a.mvps > 1 ? a.mvps : ''}` : '';
     const rows = (team: string) => agents
       .filter((a) => a.team === team)
-      .sort((a, b) => b.kills - a.kills)
-      .map((a) => `<tr class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}"><td>${a.name}</td><td>${a.kills}</td><td>${a.deaths}</td></tr>`)
+      .sort((a, b) => (info.mode === 'deathmatch' ? b.score - a.score : info.mode === 'armsrace' ? b.level - a.level : 0) || b.kills - a.kills || b.damageDealt - a.damageDealt)
+      .map((a) => {
+        const hs = a.kills ? Math.round((a.headKills / a.kills) * 100) : 0;
+        const adr = respawn ? Math.round(a.damageDealt) : Math.round(a.damageDealt / info.rounds);
+        const money = team === me.team && !respawn ? `$${a.money}` : '';
+        return `<tr class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}"><td class="nm">${a.isPlayer ? 'You' : esc(a.name)}</td><td class="mo">${money}</td><td>${a.kills}</td><td>${a.assists}</td><td>${a.deaths}</td><td>${hs}%</td><td>${adr}</td><td>${cell(a)}</td></tr>`;
+      })
       .join('');
-    this.board.innerHTML = `<table><thead><tr><th>Breach</th><th>K</th><th>D</th></tr></thead><tbody>${rows('attack')}</tbody></table>`
-      + `<table class="def"><thead><tr><th>Hold</th><th>K</th><th>D</th></tr></thead><tbody>${rows('defend')}</tbody></table>`;
+    const head = (team: string, label: string, score: number) => `<thead><tr><th class="nm"><b>${score}</b> ${label}</th><th></th><th>K</th><th>A</th><th>D</th><th>HS%</th><th>${respawn ? 'DMG' : 'ADR'}</th><th>${extra}</th></tr></thead>`;
+    const t = (team: 'attack' | 'defend') => `<table class="${team === 'defend' ? 'def' : 'att'}">${head(team, team === 'attack' ? 'Breach' : 'Hold', info.score[team])}<tbody>${rows(team)}</tbody></table>`;
+    const order: ('attack' | 'defend')[] = me.team === 'attack' ? ['attack', 'defend'] : ['defend', 'attack'];
+    const title = { classic: 'Classic', wingman: 'Wingman', deathmatch: 'Deathmatch', armsrace: 'Arms Race', practice: 'Practice' }[info.mode] ?? '';
+    this.board.innerHTML = `<p class="bt">${title}${respawn ? '' : ` \u2014 round ${info.rounds}`}</p>` + order.map(t).join('');
+  }
+
+  /** Damage given and taken this round, shown when you die (like CS's damage report). */
+  damageReport(r: DamageReport | null) {
+    const el = hudEl('dmgrep');
+    el.style.display = r ? 'block' : 'none';
+    if (!r) return;
+    const by = r.killer ? `Killed by <b class="${r.team}">${esc(r.killer)}</b> with ${esc(r.weapon)}${r.hp ? `, ${r.hp} HP left` : ''}` : `Killed by ${esc(r.weapon)}`;
+    const rows = r.rows.map((x) => `<tr><td class="${x.team}">${esc(x.name)}</td><td>${x.given ? `${x.given} in ${x.givenHits}` : '\u2013'}</td><td>${x.taken ? `${x.taken} in ${x.takenHits}` : '\u2013'}</td></tr>`).join('');
+    el.innerHTML = `<p>${by}</p>` + (rows ? `<table><thead><tr><th>Enemy</th><th>Given</th><th>Taken</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="sm">No damage traded this round.</p>');
+  }
+
+  killcam(k: { killer: string; team: string; weapon: string; hp: number } | null) {
+    const el = hudEl('kcam');
+    el.style.display = k ? 'block' : 'none';
+    document.getElementById('hud')!.classList.toggle('kc', !!k);
+    if (k) el.innerHTML = `<b>Killcam</b><span><i class="${k.team}">${esc(k.killer)}</i> \u2014 ${esc(k.weapon)}, ${k.hp} HP left</span><small>Space to skip</small>`;
+  }
+
+  private pracKey = '';
+  practice(rows: string[][] | null) {
+    const el = hudEl('prac');
+    el.style.display = rows ? 'block' : 'none';
+    const key = JSON.stringify(rows);
+    if (!rows || key === this.pracKey) return;
+    this.pracKey = key;
+    el.innerHTML = '<b>Practice</b>' + rows.map(([k, t]) => `<div><kbd>${esc(k)}</kbd><span>${esc(t)}</span></div>`).join('');
+  }
+
+  private modeKey = '';
+  modeLine(text: string | null) {
+    if (text === this.modeKey) return;
+    this.modeKey = text ?? '';
+    const el = hudEl('modeline');
+    el.style.display = text ? 'block' : 'none';
+    el.textContent = text ?? '';
+  }
+
+  private insKey = '';
+  /** Weapon name, finish and wear while inspecting (F). */
+  inspect(label: string | null) {
+    if ((label ?? '') === this.insKey) return;
+    this.insKey = label ?? '';
+    const el = hudEl('inspect');
+    el.classList.toggle('on', !!label);
+    if (label) el.innerHTML = label;
+  }
+
+  /** A chat line from a bot. */
+  chat(name: string, team: string, text: string, alive: boolean) {
+    const el = hudEl('chat');
+    const row = document.createElement('div');
+    row.innerHTML = `${alive ? '' : '<i>*dead* </i>'}<b class="${team}">${esc(name)}</b>: ${esc(text)}`;
+    el.append(row);
+    while (el.children.length > 5) el.firstChild!.remove();
+    setTimeout(() => row.remove(), 9000);
   }
 
   /** Radar centered on the viewer, rotated so up is forward. */

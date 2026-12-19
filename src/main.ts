@@ -11,10 +11,19 @@ import { applySurfaces, buildMap, BuiltMap, MAPS } from './map';
 import { drawPlan, nextTip } from './ui';
 import { loadSurfaces, type SurfaceSet } from './textures';
 import { loadModels } from './assets';
-import { Match, WIN_ROUNDS } from './match';
+import { Match } from './match';
 import { loadSettings, saveSettings, keyLabel, ACTIONS, type Settings } from './settings';
 import { SettingsUI, type ChangeKind } from './settingsui';
 import { setPlayerContrast } from './models';
+import { awardMatch, checkAchievements, FIN, FINISHES, makeSkin, levelOf, loadProfile, RARITY, rarityOf, XP_PER_LEVEL, type Item, type MatchResult } from './profile';
+import { InventoryUI, fullName, inspectLabel, wearLine } from './inventoryui';
+import { paintBadge, paintProfile } from './profileui';
+import { MODES, modeInfo } from './modes';
+import { AGENTS } from './agents';
+import { drawAgent, drawItem } from './preview';
+import { stickerCanvas } from './skinart';
+import type { GunId } from './weapons';
+import type { ModeId } from './settings';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -32,25 +41,53 @@ const setRadio = (name: string, v: string) => document.querySelectorAll<HTMLInpu
 
 // knife finishes
 $('knifeSkin').innerHTML = KNIFE_SKINS.map((k) => `<label><input type="radio" name="knifeSkin" value="${k.id}" /><i style="background:linear-gradient(135deg,${k.sw[0]} 0 55%,${k.sw[1]} 55%)"></i><span><b>${k.name}</b><small>${k.blurb}</small></span></label>`).join('');
+// ---- profile: level, points, inventory (kept in this browser)
+const profile = loadProfile();
+const paintTop = () => paintBadge($('badge'), profile);
+paintTop();
+
+// mode cards
+$('modes').innerHTML = MODES.map((m) => `<button class="modec" role="radio" data-mode="${m.id}" aria-checked="false"><b>${m.name}</b><span>${m.blurb}</span></button>`).join('');
+const modeCards = [...document.querySelectorAll<HTMLButtonElement>('.modec')];
+/** Which maps a mode can use: Wingman only on Wingman maps, Classic only on full maps. */
+const mapsFor = (mode: ModeId) => MAPS.filter((m) => (mode === 'wingman' ? m.wingman : mode === 'classic' ? !m.wingman : true));
+
 // map cards: plan drawings made from each map's own layout data
 $('maps').innerHTML = MAPS.map((m) => `<button class="mapc" role="radio" data-map="${m.id}" aria-checked="false"><canvas width="440" height="275" aria-hidden="true"></canvas><b>${m.name}<i>Selected</i></b><span>${m.blurb}</span></button>`).join('');
 const mapCards = [...document.querySelectorAll<HTMLButtonElement>('.mapc')];
 function paintCards() {
+  const ok = mapsFor(settings.mode);
+  if (!ok.some((m) => m.id === settings.map)) { settings.map = ok[0].id; saveSettings(settings); if (!loading) prepareWorld(); }
+  for (const c of modeCards) c.setAttribute('aria-checked', String(c.dataset.mode === settings.mode));
   for (const c of mapCards) {
     const def = MAPS.find((m) => m.id === c.dataset.map)!;
+    c.hidden = !ok.includes(def);
     c.setAttribute('aria-checked', String(def.id === settings.map));
     drawPlan(c.querySelector('canvas')!, def);
   }
-  playBtn.textContent = `Play ${mapDef().name}`;
+  $('fsTeam').hidden = !!modeInfo(settings.mode).team;
+  $('fsSide').hidden = settings.mode === 'practice';
+  playBtn.textContent = `Play ${modeInfo(settings.mode).name} on ${mapDef().name}`;
 }
+for (const c of modeCards) c.addEventListener('click', () => {
+  settings.mode = c.dataset.mode as ModeId;
+  saveSettings(settings);
+  paintCards();
+});
 
 setRadio('difficulty', settings.difficulty);
 setRadio('teamSize', String(settings.teamSize));
+setRadio('side', settings.side);
+setRadio('killcam', settings.killcam ? '1' : '0');
+setRadio('botChat', settings.botChat ? '1' : '0');
 setRadio('knifeSkin', KNIFE_SKINS.some((k) => k.id === settings.knifeSkin) ? settings.knifeSkin : 'standard');
 
 function readSettings() {
   settings.difficulty = (radio('difficulty') || settings.difficulty) as Settings['difficulty'];
   settings.teamSize = Number(radio('teamSize') || settings.teamSize);
+  settings.side = (radio('side') || settings.side) as Settings['side'];
+  if (radio('killcam')) settings.killcam = radio('killcam') === '1';
+  if (radio('botChat')) settings.botChat = radio('botChat') === '1';
   settings.knifeSkin = (radio('knifeSkin') || settings.knifeSkin) as KnifeSkin;
   saveSettings(settings);
 }
@@ -62,6 +99,9 @@ function openTab(name: string) {
   for (const t of tabs) t.setAttribute('aria-selected', String(t.dataset.tab === name));
   document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.id === `tab-${name}`));
   if (name === 'play') paintCards();
+  if (name === 'inventory') inventory.render();
+  if (name === 'profile') paintProfile($('tab-profile'), profile);
+  if (name === 'loadout') paintLoadout();
 }
 for (const t of tabs) t.addEventListener('click', () => openTab(t.dataset.tab!));
 
@@ -78,6 +118,35 @@ const sfx = new Sfx();
 sfx.setEq(settings.eq);
 sfx.ambienceLevel = settings.ambience;
 const input = new Input(host);
+const inventory = new InventoryUI($('tab-inventory'), profile, sfx, () => paintTop());
+
+/** Loadout: agent picker per side, and what's equipped. */
+function paintLoadout() {
+  const sideRow = (team: 'attack' | 'defend') => `<div class="agrow"><p class="lbl">${team === 'attack' ? 'Breach' : 'Hold'}</p><div class="agcards">${AGENTS.filter((a) => a.team === team).map((a) => {
+    const on = (team === 'attack' ? settings.agentA : settings.agentD) === a.id;
+    return `<button class="agc" data-agent="${a.id}" data-team="${team}" aria-pressed="${on}" style="--band:#${a.band.toString(16).padStart(6, '0')}"><canvas width="200" height="260"></canvas><b>${a.name}</b><small>${a.blurb}</small></button>`;
+  }).join('')}</div></div>`;
+  $('agents').innerHTML = sideRow('attack') + sideRow('defend');
+  const cards = [...document.querySelectorAll<HTMLButtonElement>('.agc')];
+  for (const c of cards) c.addEventListener('click', () => {
+    if (c.dataset.team === 'attack') settings.agentA = c.dataset.agent!; else settings.agentD = c.dataset.agent!;
+    saveSettings(settings);
+    for (const o of cards) if (o.dataset.team === c.dataset.team) o.setAttribute('aria-pressed', String(o === c));
+  });
+  loadModels().then(() => { let i = 0; const next = () => { const c = cards[i++]; if (!c) return; drawAgent(c.querySelector('canvas')!, c.dataset.agent!, c.dataset.team as 'attack' | 'defend'); requestAnimationFrame(next); }; next(); });
+  const eq = Object.entries(profile.equipped).map(([, uid]) => profile.items.find((i) => i.uid === uid)).filter((i): i is Item => !!i);
+  $('eqlist').innerHTML = eq.length ? eq.map((it) => `<div style="--rc:${RARITY[rarityOf(it)].color}"><b>${fullName(it)}</b><small>${wearLine(it)}</small></div>`).join('') : '<p class="empty">Nothing equipped yet: stock finishes on everything.</p>';
+}
+
+/** Equipped inventory items, by gun or 'knife'. */
+function equippedItems() {
+  const out: Partial<Record<GunId | 'knife', Item>> = {};
+  for (const [g, uid] of Object.entries(profile.equipped)) {
+    const it = profile.items.find((i) => i.uid === uid);
+    if (it && FIN[it.def]) out[g as GunId] = it;
+  }
+  return out;
+}
 input.setBinds(settings.binds);
 input.rawInput = settings.rawInput;
 function videoOpts() {
@@ -278,6 +347,7 @@ function show(id: string, on: boolean) { $(id).classList.toggle('on', on); }
 
 async function startMatch() {
   readSettings();
+  paintCards(); // makes sure the map suits the mode
   if (loading) await loading;
   await prepareWorld();
   if (!map || !fx || !hud) return;
@@ -292,15 +362,16 @@ async function startMatch() {
   ambient?.reset();
   sfx.startAmbience();
   const p = match.player;
+  const eqd = equippedItems();
+  p.setSkins(eqd, settings.knifeSkin);
+  for (const [g, it] of Object.entries(eqd)) match.skinLabels[g] = inspectLabel(it!);
   p.vmScene.environment = scene.environment;
   p.vmScene.environmentIntensity = scene.environmentIntensity;
   p.vmSun.position.copy(SUN_DIR);
   gfx.warmup(p.camera, p.vmScene);
   match.onOver = (won) => {
     input.unlock();
-    $('overTitle').textContent = won ? 'Victory' : 'Defeat';
-    $('overScore').innerHTML = `<span class="a">${match!.score.attack}</span> to <span class="d">${match!.score.defend}</span>`;
-    $('overMap').textContent = `Breach against Hold on ${mapDef().name}. First to ${WIN_ROUNDS} rounds.`;
+    showResults(match!, won);
     show('over', true);
     h.show(false);
   };
@@ -313,6 +384,47 @@ async function startMatch() {
     $('hint').textContent = 'Your browser blocked mouse capture. Click the game to try again.';
     pause();
   }
+}
+
+/** Results: the score, your line, then XP, level, points, a drop and new achievements. */
+function showResults(m: Match, won: boolean) {
+  const p = m.player;
+  const mode = m.mode;
+  const mine = m.score[p.team], theirs = m.score[p.team === 'attack' ? 'defend' : 'attack'];
+  let score = `${mine} to ${theirs}`;
+  if (mode.id === 'deathmatch') {
+    const rank = 1 + m.agents.filter((a) => a.score > p.score).length;
+    score = `#${rank} of ${m.agents.length}, ${p.score} points`;
+  } else if (mode.id === 'armsrace') score = `Level ${Math.min(p.level + 1, 11)} of 11`;
+  $('overTitle').textContent = won ? 'Victory' : 'Defeat';
+  $('overScore').innerHTML = mode.respawn ? score : `<span class="${p.team === 'attack' ? 'a' : 'd'}">${mine}</span> to <span class="${p.team === 'attack' ? 'd' : 'a'}">${theirs}</span>`;
+  $('overMap').textContent = `${mode.name} on ${mapDef().name}. ${m.result.reason}.`;
+  const rounds = mode.respawn ? Math.max(1, Math.round(m.roundClock / 30)) : Math.max(1, m.round);
+  const adr = mode.respawn ? Math.round(p.damageDealt) : Math.round(p.damageDealt / rounds);
+  const hs = p.kills ? Math.round((p.headKills / p.kills) * 100) : 0;
+  $('overStats').innerHTML = `<dl class="mystats"><div><dt>Kills</dt><dd>${p.kills}</dd></div><div><dt>Assists</dt><dd>${p.assists}</dd></div><div><dt>Deaths</dt><dd>${p.deaths}</dd></div><div><dt>${mode.respawn ? 'Damage' : 'ADR'}</dt><dd>${adr}</dd></div><div><dt>HS%</dt><dd>${hs}</dd></div><div><dt>MVPs</dt><dd>${p.mvps}</dd></div></dl>`;
+  const r: MatchResult = {
+    won, kills: p.kills, deaths: p.deaths, assists: p.assists, mvps: p.mvps, damage: p.damageDealt, rounds, headshots: p.headKills,
+    mode: mode.id, map: mapDef().id, score: mode.respawn ? score : `${mine}-${theirs}`, bestRound: p.bestRound, events: [...m.events], flawless: !mode.respawn && theirs === 0,
+  };
+  const lvl0 = levelOf(profile.xp);
+  const rw = awardMatch(profile, r);
+  const ach = checkAchievements(profile, r);
+  const lvl1 = levelOf(profile.xp);
+  const el = $('overReward');
+  el.innerHTML = `<div class="xp"><div class="lines">${rw.lines.filter(([, v]) => v > 0).map(([k, v]) => `<span>${k}</span><b>+${v}</b>`).join('')}<span class="tot">Total XP</span><b class="tot">+${rw.xp}</b></div>
+    <div class="lvbar"><span class="lvl">${lvl1.level}</span><i><b style="width:${(lvl0.level === lvl1.level ? lvl0.into : 0) / XP_PER_LEVEL * 100}%"></b></i><small>${rw.levelAfter > rw.levelBefore ? `Level up! Now level ${rw.levelAfter}, +200 bonus points` : `${XP_PER_LEVEL - lvl1.into} XP to level ${lvl1.level + 1}`}</small></div>
+    <p class="pts">+${rw.points} points <small>(${profile.points.toLocaleString()} total, spend them on cases in Inventory)</small></p></div>
+    ${rw.drop ? `<div class="drop" style="--rc:${RARITY[rarityOf(rw.drop)].color}"><canvas width="240" height="120"></canvas><div><small>Match drop</small><b>${fullName(rw.drop)}</b></div></div>` : ''}
+    ${ach.length ? `<div class="newach"><small>Achievement${ach.length > 1 ? 's' : ''} unlocked</small>${ach.map((a) => `<b>${a.name}</b>`).join('')}</div>` : ''}`;
+  requestAnimationFrame(() => { const b = el.querySelector<HTMLElement>('.lvbar i b'); if (b) b.style.width = `${(lvl1.into / XP_PER_LEVEL) * 100}%`; });
+  const dc = el.querySelector<HTMLCanvasElement>('.drop canvas');
+  if (dc && rw.drop) {
+    if (rw.drop.kind === 'skin') drawItem(dc, rw.drop);
+    else if (rw.drop.kind === 'sticker') dc.getContext('2d')!.drawImage(stickerCanvas(rw.drop.def, 120), 60, 0);
+    else { const g = dc.getContext('2d')!; g.fillStyle = rw.drop.def === 'capsule' ? '#7a4dd8' : rw.drop.def === 'market' ? '#c2772b' : '#2a7d9c'; g.fillRect(70, 20, 100, 80); g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(70, 52, 100, 8); }
+  }
+  paintTop();
 }
 
 function pause() {
@@ -401,7 +513,9 @@ function frame() {
     }
     hud?.frame(dt);
     const p = match.player;
-    gfx.render(p.camera, p.alive ? { scene: p.vmScene, camera: p.vmCamera } : undefined);
+    const view = match.view();
+    gfx.render(view.camera, view.vm ? { scene: p.vmScene, camera: p.vmCamera } : undefined);
+    match.afterRender();
   } else {
     // slow street-level dollies along the attack lanes into each site, like a match intro
     menuT += dt;
@@ -427,4 +541,4 @@ function frame() {
 frame();
 
 // handle for automated smoke tests and debugging in the console
-(window as unknown as Record<string, unknown>).__bp = { setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };
+(window as unknown as Record<string, unknown>).__bp = { profile, openTab, makeSkin, FINISHES, settings, setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };

@@ -238,9 +238,27 @@ export class SoldierModel {
   private shootW = 0;
   private lastShot = 99;
 
-  constructor(team: Team) {
+  constructor(team: Team, look?: { tint: [number, number, number]; band: number }) {
     const t = template(team);
     const body = SkeletonUtils.clone(t.scene);
+    // an agent outfit: re-dye this soldier's own copies of the materials
+    if (look) {
+      const done = new Map<THREE.Material, THREE.Material>();
+      body.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const base = m.material as THREE.MeshStandardMaterial;
+        if (!done.has(base)) {
+          const c = base.clone();
+          if (base === mats(team).accent) { c.color.setHex(look.band); c.emissive.setHex(look.band); }
+          else if (!SOLDIER_MATS.has(base)) { done.set(base, base); return; } // guns keep their own look
+          else c.color.multiply(new THREE.Color(...look.tint));
+          if (SOLDIER_MATS.has(base)) SOLDIER_MATS.add(c);
+          done.set(base, c);
+        }
+        m.material = done.get(base)!;
+      });
+    }
     body.rotation.y = Math.PI; // model faces +Z, game forward is -Z
     body.scale.setScalar(SOLDIER_SCALE);
     this.root.add(body);
@@ -364,8 +382,8 @@ export class SoldierModel {
   }
 }
 
-export function buildSoldier(team: Team) {
-  return new SoldierModel(team);
+export function buildSoldier(team: Team, look?: { tint: [number, number, number]; band: number }) {
+  return new SoldierModel(team, look);
 }
 
 /** First-person arms + guns (gun from the model registry, neon accent kept). */

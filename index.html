@@ -348,6 +348,196 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 #menu.ingame .rail nav,#menu.ingame .rail .foot{display:none}
 #menu.ingame #backgame{display:block}
 @media(max-width:980px){.setcols.withprev{grid-template-columns:1fr}.xprev{position:static}.srow{grid-template-columns:1fr}.sctl{justify-self:stretch}.bindrow{grid-template-columns:1fr 1fr 1fr}}
+
+/* ---- profile badge (top bar) */
+.tab{white-space:nowrap}
+.badge .pts{white-space:nowrap}
+@media(max-width:1560px){.rail nav{margin-left:18px}.tab{padding:0 10px;letter-spacing:.04em;font-size:14px}.badge .xp{min-width:100px}.badge{gap:8px}}
+@media(max-width:1280px){.badge .xp small{display:none}}
+.rail .foot{display:none}
+.badge{margin-left:auto;display:flex;align-items:center;gap:12px;font:600 13px Barlow,system-ui;color:#c9cfd6}
+.badge .lvl,.lvbar .lvl,.bigbadge>span{display:grid;place-items:center;width:34px;height:34px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:linear-gradient(#e8b85c,#a8762a);color:#0f1c2e;font:700 16px 'Chakra Petch'}
+.badge .xp{display:flex;flex-direction:column;gap:4px;min-width:150px}
+.badge .xp i,.lvbar i,.bigbadge i{display:block;height:5px;background:rgba(255,255,255,.14);border-radius:3px;overflow:hidden}
+.badge .xp b,.lvbar i b,.bigbadge i b{display:block;height:100%;background:linear-gradient(90deg,#e8b85c,#ffd98a)}
+.lvbar i b{transition:width 1.4s cubic-bezier(.2,.7,.2,1) .3s}
+.badge .pts{font:700 15px 'Chakra Petch';color:#ffd98a;padding:5px 10px;background:rgba(232,184,92,.1);border-radius:3px}
+
+/* ---- play: modes */
+.modes{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:14px}
+.modec{all:unset;cursor:pointer;padding:10px 12px;border-radius:3px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06)}
+.modec b{display:block;font:700 16px 'Chakra Petch';letter-spacing:.03em}
+.modec span{display:block;font-size:12.5px;line-height:1.3;color:var(--dust);margin-top:3px}
+.modec[aria-checked=true]{border-color:var(--sun);box-shadow:inset 0 0 0 1px var(--sun);background:rgba(232,184,92,.07)}
+.modec:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.mapc[hidden],fieldset[hidden]{display:none}
+@media(max-width:900px){.modes{grid-template-columns:repeat(2,1fr)}}
+
+/* ---- wide panes (inventory, profile, loadout) */
+.pane.wide{width:min(1220px,100%);max-height:calc(100vh - 64px - 56px);overflow:auto;align-self:flex-start}
+.pane .lbl{font:600 13px Barlow,system-ui;color:var(--dust);margin:14px 0 6px}
+.empty{color:var(--dust);font-size:14px}
+.subtabs{display:flex;gap:4px;margin:10px 0 16px;border-bottom:1px solid rgba(255,255,255,.08)}
+.subtabs button{all:unset;cursor:pointer;padding:9px 14px;font:600 14px 'Chakra Petch';letter-spacing:.05em;text-transform:uppercase;color:#a9b0ba;border-bottom:2px solid transparent}
+.subtabs button[aria-selected=true]{color:#fff;border-bottom-color:var(--sun)}
+.chips{display:flex;gap:6px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.chips button{all:unset;cursor:pointer;padding:5px 12px;border-radius:20px;font:600 13px Barlow,system-ui;background:rgba(255,255,255,.06);color:#c9cfd6}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--harbour)}
+.chips .count{margin-left:auto;font-size:13px;color:var(--dust)}
+.invsplit{display:grid;grid-template-columns:1fr 380px;gap:18px;align-items:start}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.icard{all:unset;cursor:pointer;position:relative;display:flex;flex-direction:column;padding:8px 8px 10px;border-radius:3px;background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.02));border-bottom:3px solid var(--rc);min-height:128px}
+.icard:hover{background:rgba(255,255,255,.08)}
+.icard.sel{box-shadow:inset 0 0 0 1px var(--sun);background:rgba(232,184,92,.08)}
+.icard.off{opacity:.35}
+.icard:focus-visible{outline:2px solid var(--ink)}
+.icard canvas{width:100%;aspect-ratio:2/1}
+.icard canvas.stk{width:64px;height:64px;aspect-ratio:auto;align-self:center;margin:4px 0}
+.icard b{font:600 13px/1.25 Barlow,system-ui;margin-top:4px}
+.icard small{font-size:12px;color:var(--dust)}
+.icard em{position:absolute;top:6px;right:6px;font:700 10px 'Chakra Petch';letter-spacing:.08em;text-transform:uppercase;font-style:normal;background:var(--sun);color:#0f1c2e;padding:1px 5px;border-radius:2px}
+.crate{display:block;width:64px;height:44px;margin:12px auto 6px;border-radius:3px;background:linear-gradient(180deg,var(--cc) 0 42%,rgba(0,0,0,.35) 42% 50%,var(--cc) 50%);box-shadow:inset 0 0 0 2px rgba(255,255,255,.2),0 6px 14px rgba(0,0,0,.4);position:relative}
+.crate.big{width:150px;height:100px;margin:18px auto}
+.detail{position:sticky;top:0;background:rgba(0,0,0,.25);border-radius:3px;padding:16px}
+.detail h3,.won h3{font:700 19px 'Chakra Petch';margin:0 0 6px}
+.detail .rar,.won .rar{font:700 12px 'Chakra Petch';letter-spacing:.08em;text-transform:uppercase;margin:0}
+.detail canvas.big{width:100%;aspect-ratio:2/1;cursor:grab;background:radial-gradient(ellipse at 50% 60%,rgba(255,255,255,.07),transparent 70%)}
+.detail canvas.bigstk{display:block;margin:10px auto}
+.detail dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:13px;margin:8px 0}
+.detail dt{color:var(--dust)}.detail dd{margin:0}
+.wearbar{position:relative;height:6px;border-radius:3px;background:linear-gradient(90deg,#4caf7d 0 7%,#8bc34a 7% 15%,#e2c044 15% 38%,#e88a3a 38% 45%,#d9534f 45%);margin:6px 0 4px}
+.wearbar i{position:absolute;top:-4px;width:2px;height:14px;background:#fff;box-shadow:0 0 3px #000}
+.slots{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.slot{all:unset;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 2px;border-radius:3px;background:rgba(255,255,255,.05);min-height:66px;justify-content:center;text-align:center}
+.slot canvas{width:44px;height:44px}.slot small{font-size:11px;color:var(--dust);line-height:1.2}
+.detail .btns,.won .btns,.case .btns{flex-direction:row;flex-wrap:wrap;margin-top:12px}
+.detail .btns button{padding:10px 16px;font-size:14px}
+.stkpick{display:flex;flex-wrap:wrap;gap:6px}
+.stkpick button{all:unset;cursor:pointer;border-radius:3px;background:rgba(255,255,255,.06);padding:4px}
+.stkpick button:hover{background:rgba(255,255,255,.14)}
+.stkpick canvas{width:56px;height:56px;display:block}
+.cases{display:grid;gap:14px}
+.case{background:rgba(0,0,0,.22);border-radius:3px;padding:14px 16px}
+.case header{display:flex;gap:14px;align-items:center}
+.case header .crate{margin:0}
+.case h3{font:700 18px 'Chakra Petch';margin:0}.case header p{margin:0;color:var(--dust);font-size:14px}
+.case .btns button{padding:9px 16px;font-size:14px}
+.contents{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.ctile{display:flex;flex-direction:column;align-items:center;width:88px;padding:4px;border-bottom:2px solid var(--rc);background:rgba(255,255,255,.03);border-radius:2px}
+.contents .ctile{border-left:0;border-right:0;border-top:0}
+.ctile.wide{width:112px}.ctile canvas{width:100%;height:auto}
+.ctile small{font-size:10.5px;line-height:1.2;text-align:center;color:#c9cfd6;margin-top:2px}
+.ctile .gold{font-size:36px;color:#e4ae39;line-height:56px}
+.tuhead{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.tuhead b{font:700 20px 'Chakra Petch'}
+.tuhead .sign{margin-left:auto;background:var(--sun);color:var(--harbour);padding:10px 18px}
+.tuhead button{padding:10px 14px;font-size:14px}
+.odds{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.odds span{font-size:13px;padding:4px 9px;border-left:3px solid var(--rc);background:rgba(255,255,255,.04)}
+.odds b{margin-left:6px;color:var(--sun)}
+
+/* ---- case opening */
+.reelov{position:fixed;inset:0;z-index:30;background:rgba(5,8,12,.95);backdrop-filter:blur(8px);display:grid;place-items:center;padding:16px}
+.reelbox{width:min(980px,100%);text-align:center}
+.reelbox h3{font:700 22px 'Chakra Petch';margin:0 0 14px}
+.reel{position:relative;overflow:hidden;height:148px;background:rgba(255,255,255,.03);border-top:1px solid rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08);-webkit-mask:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+.strip{display:flex;gap:8px;padding:12px 0;will-change:transform}
+.rc{flex:none;width:140px;display:flex;flex-direction:column;align-items:center;background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(0,0,0,.2));border-bottom:4px solid var(--rc);border-radius:2px}
+.rc canvas{width:128px;height:96px}
+.rc small{font-size:11px;line-height:1.2;color:#dfe3e8;padding:0 6px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+.marker{position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--sun);box-shadow:0 0 10px var(--sun)}
+.reelov.done .reel{opacity:.35;transition:opacity .4s}
+.won{margin-top:18px}
+.won canvas{width:min(480px,90vw);aspect-ratio:2/1;background:radial-gradient(ellipse at 50% 55%,color-mix(in srgb,var(--rc) 35%,transparent),transparent 70%)}
+.won p{color:var(--dust);margin:2px 0}
+.won .btns{justify-content:center}
+.won .btns button:first-child{background:var(--sun);color:var(--harbour)}
+
+/* ---- loadout */
+.agents{display:grid;gap:10px;margin-bottom:22px}
+.agcards{display:grid;grid-template-columns:repeat(4,minmax(0,200px));gap:8px}
+.agc{all:unset;cursor:pointer;display:flex;flex-direction:column;padding:8px;border-radius:3px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06);border-bottom:3px solid var(--band)}
+.agc[aria-pressed=true]{border-color:var(--sun);box-shadow:inset 0 0 0 1px var(--sun);background:rgba(232,184,92,.07)}
+.agc canvas{width:100%;aspect-ratio:200/260;background:radial-gradient(ellipse at 50% 70%,rgba(255,255,255,.07),transparent 70%)}
+.agc b{font:700 15px 'Chakra Petch';margin-top:4px}.agc small{font-size:12px;color:var(--dust)}
+.agc:focus-visible{outline:2px solid var(--ink)}
+.eqlist{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}
+.eqlist div{padding:6px 12px;border-left:3px solid var(--rc);background:rgba(255,255,255,.04)}
+.eqlist b{display:block;font-size:14px}.eqlist small{font-size:12px;color:var(--dust)}
+#tab-loadout h2{margin-top:6px}
+
+/* ---- profile */
+.prof{display:grid;grid-template-columns:320px 1fr;gap:20px;align-items:center;margin:12px 0 10px}
+.bigbadge{display:flex;gap:14px;align-items:center}
+.bigbadge>span{width:72px;height:72px;font-size:30px}
+.bigbadge div{flex:1;display:flex;flex-direction:column;gap:6px}
+.bigbadge b{font:700 20px 'Chakra Petch'}.bigbadge small{color:var(--dust);font-size:13px}
+.totals{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0}
+.totals div,.mystats div{background:rgba(255,255,255,.04);padding:8px 12px;border-radius:3px}
+.totals dt,.mystats dt{font-size:12px;color:var(--dust)}.totals dd,.mystats dd{margin:0;font:700 22px 'Chakra Petch'}
+.totals small{font:600 13px Barlow;color:var(--dust)}
+.sect{font:700 18px 'Chakra Petch';margin:20px 0 10px}.sect small{font:500 13px Barlow;color:var(--dust);margin-left:8px}
+.achs{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px}
+.ach{padding:8px 12px;border-radius:3px;background:rgba(255,255,255,.03);opacity:.5;border-left:3px solid rgba(255,255,255,.15)}
+.ach.on{opacity:1;border-left-color:var(--sun);background:rgba(232,184,92,.07)}
+.ach b{display:block;font-size:14px}.ach small{font-size:12px;color:var(--dust);line-height:1.3;display:block}
+.hist{width:100%;border-collapse:collapse;font-size:13px}
+.hist th{text-align:left;color:var(--dust);font-weight:600;padding:4px 8px;border-bottom:1px solid rgba(255,255,255,.1)}
+.hist td{padding:5px 8px;border-bottom:1px solid rgba(255,255,255,.05)}
+.hist .w{color:#9fe28a;font-weight:700}.hist .l{color:#ff8a7a;font-weight:700}
+@media(max-width:900px){.invsplit,.prof{grid-template-columns:1fr}.agcards{grid-template-columns:repeat(2,1fr)}}
+
+/* ---- results */
+.mini.results{width:min(560px,100%);max-height:calc(100vh - 32px);overflow:auto;padding-bottom:0}
+.mini.results h2{font-size:34px}
+.mini.results .btns{position:sticky;bottom:0;flex-direction:row;padding:14px 0 18px;margin-top:10px;background:linear-gradient(transparent,rgba(10,13,18,.96) 30%)}
+.mini.results .btns button{flex:1}
+.mystats{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:16px 0 8px}
+.mystats dd{font-size:20px}
+#overReward .xp{background:rgba(0,0,0,.22);border-radius:3px;padding:12px 14px;margin-top:8px}
+#overReward .lines{display:grid;grid-template-columns:1fr auto;gap:2px 16px;font-size:14px}
+#overReward .lines b{color:#ffd98a}
+#overReward .tot{font-weight:700;border-top:1px solid rgba(255,255,255,.12);padding-top:4px;margin-top:2px;color:var(--ink)}
+.lvbar{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:center;margin-top:12px}
+.lvbar small{grid-column:2;color:var(--dust);font-size:13px}
+#overReward .pts{margin:10px 0 0;color:#ffd98a;font:700 16px 'Chakra Petch'}#overReward .pts small{font:500 13px Barlow;color:var(--dust)}
+.drop{display:flex;gap:12px;align-items:center;margin-top:10px;background:linear-gradient(90deg,color-mix(in srgb,var(--rc) 22%,transparent),transparent);border-left:3px solid var(--rc);padding:6px 10px}
+.drop canvas{width:160px;aspect-ratio:2/1}.drop small{display:block;color:var(--dust);font-size:12px}.drop b{font-size:15px}
+.newach{margin-top:10px;padding:8px 12px;border-left:3px solid var(--sun);background:rgba(232,184,92,.08)}
+.newach small{display:block;color:var(--dust);font-size:12px}.newach b{display:block}
+
+/* ---- in-game extras: damage report, killcam, practice keys, mode line, inspect, chat, kill feed marks */
+#feed .mk{display:inline-flex;vertical-align:middle;margin:0 2px}#feed .mk svg{width:18px;height:16px}
+#feed div{display:flex;align-items:center;gap:6px}
+#feed div.died{background:rgba(120,20,20,.6)}
+#feed div > i{font-style:normal;opacity:.8}
+#dmgrep{display:none;position:absolute;left:16px;bottom:120px;background:rgba(10,13,18,.82);border-left:3px solid #d8453a;padding:10px 14px;font-size:14px;min-width:270px}
+#dmgrep p{margin:0 0 6px}#dmgrep .sm{opacity:.7;margin:0}
+#dmgrep table{border-collapse:collapse;width:100%}
+#dmgrep th{text-align:left;font-weight:600;opacity:.65;font-size:12px;padding:2px 8px 2px 0}
+#dmgrep td{padding:2px 8px 2px 0}
+#dmgrep .attack,#kcam .attack,#chat .attack{color:#7fa8ff}#dmgrep .defend,#kcam .defend,#chat .defend{color:#ffab6e}
+#kcam{display:none;position:absolute;top:70px;left:50%;transform:translateX(-50%);text-align:center;background:rgba(10,13,18,.75);padding:8px 18px;border-radius:3px}
+#kcam b{display:block;font:700 13px 'Chakra Petch';letter-spacing:.2em;text-transform:uppercase;color:#ff7a6a}
+#kcam i{font-style:normal;font-weight:700}#kcam small{display:block;opacity:.6;font-size:12px}
+#hud.kc #cross,#hud.kc #ammobox,#hud.kc #slots,#hud.kc #hpbox,#hud.kc #dmg,#hud.kc #notice{visibility:hidden}
+#prac{display:none;position:absolute;left:16px;top:300px;background:rgba(10,13,18,.7);padding:10px 12px;font-size:13px;max-width:260px;border-left:3px solid #7fe0ff}
+#prac b{display:block;font:700 13px 'Chakra Petch';letter-spacing:.12em;text-transform:uppercase;color:#7fe0ff;margin-bottom:4px}
+#prac div{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:baseline;margin:3px 0}
+#prac kbd{font:700 11px 'Chakra Petch';background:rgba(255,255,255,.15);padding:1px 5px;border-radius:2px;white-space:nowrap}
+#modeline{display:none;position:absolute;top:64px;left:50%;transform:translateX(-50%);font:600 14px Barlow,system-ui;background:rgba(10,13,18,.6);padding:3px 12px;border-radius:3px;white-space:nowrap}
+#inspect{position:absolute;left:50%;bottom:150px;transform:translate(-50%,10px);text-align:center;opacity:0;transition:opacity .25s,transform .25s;background:rgba(10,13,18,.6);padding:8px 16px;border-radius:3px}
+#inspect.on{opacity:1;transform:translate(-50%,0)}
+#inspect b{display:block;font:700 17px 'Chakra Petch'}#inspect span{font-size:13px;opacity:.8}
+#chat{position:absolute;left:16px;bottom:200px;display:flex;flex-direction:column;gap:2px;font-size:14px;max-width:420px}
+#chat div{background:rgba(10,13,18,.45);padding:2px 8px;border-radius:2px}#chat i{font-style:normal;opacity:.6}
+#board .bt{margin:0 0 8px;font:700 14px 'Chakra Petch';letter-spacing:.1em;text-transform:uppercase;opacity:.75}
+#board{min-width:min(720px,94vw)}
+#board th b{font:700 20px 'Chakra Petch';margin-right:6px}
+#board td,#board th{text-align:right}#board .nm{text-align:left}
+#board .mo{color:#9fe28a}#board .star{color:#ffd27a}
+#board tbody tr:nth-child(odd){background:rgba(255,255,255,.03)}
+#board tr.me{background:rgba(232,184,92,.12)!important}
 </style>
 </head>
 <body>
@@ -377,31 +567,44 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 <div class="overlay on" id="menu">
   <aside class="rail">
     <h1 class="logo" aria-label="Breachpoint"><span>Breach</span><span>point</span></h1>
-    <p class="sub">Five-a-side tactical rounds. First team to 7 wins.</p>
+    <p class="sub">Tactical rounds against bots. Five modes, three maps.</p>
+    <div class="badge" id="badge"></div>
     <nav role="tablist" aria-label="Menu">
-      <button class="tab" role="tab" aria-selected="true" data-tab="play">Play vs AI<small>Bots fill both teams</small></button>
+      <button class="tab" role="tab" aria-selected="true" data-tab="play">Play vs AI<small>Modes, maps, bots</small></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="inventory">Inventory<small>Finishes, cases, stickers</small></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="loadout">Loadout<small>Agents and knife</small></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="profile">Profile<small>Level, achievements, history</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="friends">Play with friends<small>Coming in a later build</small></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="loadout">Loadout<small>Knife finish</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="settings">Settings<small>Graphics, mouse, sound</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="controls">Controls</button>
     </nav>
     <button id="backgame">Back to game</button>
-    <p class="foot">You play Breach: get the charge to site A or B and plant it. Hold stops you.</p>
+    <p class="foot">Breach plants the charge at a site. Hold stops them.</p>
   </aside>
   <main class="stage">
     <section class="pane on" id="tab-play" role="tabpanel">
-      <h2>Pick a map</h2>
-      <p class="lead">Both maps are original. Sites are marked in orange, your spawn in blue.</p>
+      <div class="modes" id="modes" role="radiogroup" aria-label="Mode"></div>
+      <p class="lead" id="mapLead">All maps are original. Sites are marked in orange, your spawn in blue.</p>
       <div class="maps" id="maps" role="radiogroup" aria-label="Map"></div>
       <div class="opts">
         <fieldset><legend>Bot skill</legend><div class="seg" id="difficulty">
           <label><input type="radio" name="difficulty" value="easy" /><span>Easy</span></label>
           <label><input type="radio" name="difficulty" value="normal" /><span>Normal</span></label>
-          <label><input type="radio" name="difficulty" value="hard" /><span>Hard</span></label></div></fieldset>
-        <fieldset><legend>Team size</legend><div class="seg" id="teamSize">
+          <label><input type="radio" name="difficulty" value="hard" /><span>Hard</span></label>
+          <label><input type="radio" name="difficulty" value="expert" /><span>Expert</span></label></div></fieldset>
+        <fieldset id="fsTeam"><legend>Team size</legend><div class="seg" id="teamSize">
           <label><input type="radio" name="teamSize" value="1" /><span>1 vs 1</span></label>
           <label><input type="radio" name="teamSize" value="3" /><span>3 vs 3</span></label>
           <label><input type="radio" name="teamSize" value="5" /><span>5 vs 5</span></label></div></fieldset>
+        <fieldset id="fsSide"><legend>Your side</legend><div class="seg" id="side">
+          <label><input type="radio" name="side" value="attack" /><span>Breach</span></label>
+          <label><input type="radio" name="side" value="defend" /><span>Hold</span></label></div></fieldset>
+        <fieldset><legend>Killcam</legend><div class="seg">
+          <label><input type="radio" name="killcam" value="1" /><span>On</span></label>
+          <label><input type="radio" name="killcam" value="0" /><span>Off</span></label></div></fieldset>
+        <fieldset><legend>Bot chat</legend><div class="seg">
+          <label><input type="radio" name="botChat" value="1" /><span>On</span></label>
+          <label><input type="radio" name="botChat" value="0" /><span>Off</span></label></div></fieldset>
       </div>
       <div class="go"><p id="hint"></p><button id="play">Play Sunhold</button></div>
     </section>
@@ -409,9 +612,17 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
       <h2>Play with friends</h2>
       <p class="lead">Host a match, send your friends a short code, and bots fill any empty slots. This mode is the next big build, so it isn't playable yet.</p>
     </section>
-    <section class="pane" id="tab-loadout" role="tabpanel">
-      <h2>Knife finish</h2>
-      <p class="lead">Shows on your karambit in first person and on your character.</p>
+    <section class="pane wide" id="tab-inventory" role="tabpanel"></section>
+    <section class="pane wide" id="tab-profile" role="tabpanel"></section>
+    <section class="pane wide" id="tab-loadout" role="tabpanel">
+      <h2>Agents</h2>
+      <p class="lead">Who you play as on each side. Shows on your sleeves and gloves, and on your body in the killcam.</p>
+      <div class="agents" id="agents"></div>
+      <h2>Equipped finishes</h2>
+      <p class="lead">Equip weapon and knife finishes in Inventory. Press F in a match to inspect.</p>
+      <div class="eqlist" id="eqlist"></div>
+      <h2>Stock knife look</h2>
+      <p class="lead">Used when no knife finish from a case is equipped.</p>
       <div class="knives" id="knifeSkin" role="radiogroup" aria-label="Knife finish"></div>
     </section>
     <section class="pane" id="tab-settings" role="tabpanel">
@@ -461,10 +672,12 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 </div>
 
 <div class="overlay" id="over">
-  <div class="mini">
+  <div class="mini results">
     <h2 id="overTitle">Victory</h2>
     <p id="overScore"></p>
     <p id="overMap"></p>
+    <div id="overStats"></div>
+    <div id="overReward"></div>
     <div class="btns"><button id="again">Play again</button><button class="ghost" id="toMenu">Back to menu</button></div>
   </div>
 </div>

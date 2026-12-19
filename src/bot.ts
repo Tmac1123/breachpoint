@@ -5,7 +5,7 @@ import { World } from './physics';
 import { buildSoldier, SoldierModel, type SoldierState } from './models';
 import type { NadeId } from './economy';
 
-export type DifficultyId = 'easy' | 'normal' | 'hard';
+export type DifficultyId = 'easy' | 'normal' | 'hard' | 'expert';
 
 export interface Difficulty {
   reaction: number; // seconds before first shot after spotting
@@ -21,6 +21,7 @@ export const DIFFICULTY: Record<DifficultyId, Difficulty> = {
   easy: { reaction: 0.7, aimError: 0.12, settle: 1.2, turnSpeed: 3.5, spreadMul: 3, fov: 1.6, headChance: 0.1 },
   normal: { reaction: 0.42, aimError: 0.07, settle: 2, turnSpeed: 6, spreadMul: 1.8, fov: 2.0, headChance: 0.25 },
   hard: { reaction: 0.24, aimError: 0.035, settle: 3.2, turnSpeed: 10, spreadMul: 1.1, fov: 2.2, headChance: 0.45 },
+  expert: { reaction: 0.17, aimError: 0.022, settle: 4.5, turnSpeed: 14, spreadMul: 0.95, fov: 2.4, headChance: 0.6 },
 };
 
 /** What a bot needs from the match. */
@@ -84,10 +85,15 @@ export class Bot extends Agent {
   private knifeCD = 0;
   private utility = 0; // site grenades thrown this round (attackers)
 
-  constructor(name: string, team: Team, diff: Difficulty) {
+  /** Practice dummy: never moves or shoots. */
+  passive = false;
+  /** Arms Race final level: run at the target with the knife. */
+  knifeOnly = false;
+
+  constructor(name: string, team: Team, diff: Difficulty, look?: { tint: [number, number, number]; band: number }) {
     super(name, team);
     this.diff = diff;
-    this.model = buildSoldier(team);
+    this.model = buildSoldier(team, look);
   }
 
   /** Called at round start with this bot's plan. */
@@ -167,6 +173,14 @@ export class Bot extends Agent {
       if (this.deadT > 6) m.root.visible = false;
       return;
     }
+    if (this.passive) {
+      // practice dummy: stands its ground, falls when shot
+      this.vel.set(0, 0, 0);
+      m.root.position.copy(this.pos);
+      m.root.rotation.set(0, this.yaw, 0);
+      m.update(dt, this.animState());
+      return;
+    }
     for (const w of Object.values(this.weapons)) w.update(dt);
     this.sinceShot += dt;
     this.repath -= dt;
@@ -239,7 +253,11 @@ export class Bot extends Agent {
         move.set(Math.cos(this.yaw) * this.strafe, 0, -Math.sin(this.yaw) * this.strafe);
         speed = 2.6;
       }
-      if (this.diff === DIFFICULTY.hard && shooting && this.pos.distanceTo(t.pos) > 15) wantCrouch = 1;
+      if (this.knifeOnly) {
+        move.set(t.pos.x - this.pos.x, 0, t.pos.z - this.pos.z).normalize();
+        speed = RUN * 1.25;
+      }
+      if ((this.diff === DIFFICULTY.hard || this.diff === DIFFICULTY.expert) && shooting && this.pos.distanceTo(t.pos) > 15) wantCrouch = 1;
 
       const w = this.weapon;
       if (w.ammo === 0 && w.reloading <= 0) {

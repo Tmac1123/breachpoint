@@ -376,3 +376,42 @@ export class Grenades {
     this.fires = this.fires.filter((f) => f.t > 0);
   }
 }
+
+/**
+ * Where a grenade thrown from pos with vel will go (same physics as Grenades.update, fixed
+ * steps). Fills `out` with points and returns the count. Used by practice mode's throw preview.
+ */
+export function predictNade(world: World, type: NadeId, pos: THREE.Vector3, vel: THREE.Vector3, out: Float32Array): number {
+  const p = pos.clone(), v = vel.clone();
+  const dt = 1 / 60, steps = 4, h = dt / steps;
+  let n = 0, t = 0, still = 0;
+  const max = out.length / 3;
+  const push = () => { if (n < max) { out[n * 3] = p.x; out[n * 3 + 1] = p.y; out[n * 3 + 2] = p.z; n++; } };
+  push();
+  while (n < max) {
+    t += dt;
+    let done = false;
+    for (let i = 0; i < steps && !done; i++) {
+      v.y -= GRAV * h;
+      p.x += v.x * h;
+      if (world.overlap(p.x, p.y - NR, p.z, NR, NR * 2)) { p.x -= v.x * h; v.x *= -0.45; v.y *= 0.85; v.z *= 0.85; }
+      p.z += v.z * h;
+      if (world.overlap(p.x, p.y - NR, p.z, NR, NR * 2)) { p.z -= v.z * h; v.z *= -0.45; v.x *= 0.85; v.y *= 0.85; }
+      p.y += v.y * h;
+      let floor = false;
+      if (p.y < NR || world.overlap(p.x, p.y - NR, p.z, NR, NR * 2)) {
+        p.y -= v.y * h;
+        if (v.y < 0) { floor = true; v.y = Math.abs(v.y) < 1.2 ? 0 : -v.y * 0.32; v.x *= 0.62; v.z *= 0.62; }
+        else v.y *= -0.3;
+      }
+      if (p.y < NR) p.y = NR;
+      if (floor && type === 'molotov') done = true;
+    }
+    if (v.y === 0) { const k = Math.max(0, 1 - dt * 3.5); v.x *= k; v.z *= k; }
+    still = Math.hypot(v.x, v.y, v.z) < 0.25 ? still + dt : 0;
+    push();
+    const fuse = NADE_FUSE[type];
+    if (done || (type === 'smoke' ? still > 0.3 || t > fuse + 2 : t >= fuse)) break;
+  }
+  return n;
+}

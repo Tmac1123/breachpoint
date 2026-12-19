@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { dressGun } from './skinart';
+import type { Item } from './profile';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { models } from './assets';
 import type { NadeId } from './economy';
@@ -101,7 +103,7 @@ export class ViewArms {
   private reloadT = 0;
   private reloadDur = 1;
 
-  constructor(knifeModel: THREE.Object3D, team: 'attack' | 'defend' = 'attack') {
+  constructor(knifeModel: THREE.Object3D, team: 'attack' | 'defend' = 'attack', tint: [number, number, number] = [1, 1, 1]) {
     this.body = SkeletonUtils.clone((team === 'attack' ? models().soldierAttack : models().soldier).scene);
     this.root.add(this.body);
     this.body.traverse((o) => {
@@ -121,7 +123,7 @@ export class ViewArms {
         mat.roughnessMap = null;
         mat.roughness = 0.75;
         // the outfit texture is near black; lift it so gloves and sleeves read in first person
-        mat.color.setScalar(1.9);
+        mat.color.setRGB(1.9 * (0.4 + 0.6 * tint[0]), 1.9 * (0.4 + 0.6 * tint[1]), 1.9 * (0.4 + 0.6 * tint[2]));
         this.mats.push(mat);
         const sm = new THREE.SkinnedMesh(geo, mat);
         sm.bind(m.skeleton, m.bindMatrix);
@@ -264,6 +266,9 @@ export class ViewArms {
 
   private insK = 0;
   private insW = 0;
+  /** Put an inventory item's finish and stickers on a first-person gun (null: stock look). */
+  setSkin(id: GunId, it: Item | null) { dressGun(this.guns[id].children[0], it); }
+
   /** Weapon inspect pose, 0..1 (turns the item about its own grip to show its side). */
   inspect(k: number, wobble: number) { this.insK = k; this.insW = wobble; }
 
