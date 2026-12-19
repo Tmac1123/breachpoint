@@ -373,6 +373,34 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 .mapc[hidden],fieldset[hidden]{display:none}
 @media(max-width:900px){.modes{grid-template-columns:repeat(2,1fr)}}
 
+/* ---- play pane: always fits the window; the options scroll if they must, Start stays pinned */
+#tab-play.on{display:flex;flex-direction:column;width:min(900px,100%);max-height:calc(100vh - 64px - 56px);padding:0}
+#tab-play .pbody{overflow:auto;min-height:0;padding:20px 24px 4px}
+#tab-play .go{flex:none;padding:12px 24px;border-top:1px solid rgba(255,255,255,.08);background:rgba(6,8,12,.6)}
+#tab-play .opts{gap:12px 22px;margin-bottom:12px}
+#tab-play .seg span{padding:7px 12px;font-size:14px}
+#tab-play .maps{margin-bottom:14px}
+@media(max-height:900px){
+  .stage{padding:16px 24px}
+  #tab-play.on{max-height:calc(100vh - 64px - 32px)}
+  #tab-play .pbody{padding:14px 18px 2px}
+  #tab-play .go{padding:10px 18px}
+  .modes{margin-bottom:10px}
+  .modec{padding:8px 10px}
+  .modec span{display:none}
+  #mapLead{display:none}
+  .maps{gap:10px}
+  .mapc{padding:6px}
+  .mapc b{font-size:17px;margin:6px 2px 0}
+  .mapc span{display:none}
+  #play{padding:11px 28px;font-size:17px}
+}
+@media(max-height:640px){
+  .mapc canvas{aspect-ratio:16/8;object-fit:cover}
+  #tab-play .opts legend{margin-bottom:3px;font-size:13px}
+  #tab-play .seg span{padding:5px 10px;font-size:13px}
+}
+
 /* ---- wide panes (inventory, profile, loadout) */
 .pane.wide{width:min(1220px,100%);max-height:calc(100vh - 64px - 56px);overflow:auto;align-self:flex-start}
 .pane .lbl{font:600 13px Barlow,system-ui;color:var(--dust);margin:14px 0 6px}
@@ -583,6 +611,7 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
   </aside>
   <main class="stage">
     <section class="pane on" id="tab-play" role="tabpanel">
+      <div class="pbody">
       <div class="modes" id="modes" role="radiogroup" aria-label="Mode"></div>
       <p class="lead" id="mapLead">All maps are original. Sites are marked in orange, your spawn in blue.</p>
       <div class="maps" id="maps" role="radiogroup" aria-label="Map"></div>
@@ -605,6 +634,7 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
         <fieldset><legend>Bot chat</legend><div class="seg">
           <label><input type="radio" name="botChat" value="1" /><span>On</span></label>
           <label><input type="radio" name="botChat" value="0" /><span>Off</span></label></div></fieldset>
+      </div>
       </div>
       <div class="go"><p id="hint"></p><button id="play">Play Sunhold</button></div>
     </section>

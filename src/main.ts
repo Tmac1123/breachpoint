@@ -47,7 +47,7 @@ const paintTop = () => paintBadge($('badge'), profile);
 paintTop();
 
 // mode cards
-$('modes').innerHTML = MODES.map((m) => `<button class="modec" role="radio" data-mode="${m.id}" aria-checked="false"><b>${m.name}</b><span>${m.blurb}</span></button>`).join('');
+$('modes').innerHTML = MODES.map((m) => `<button class="modec" role="radio" data-mode="${m.id}" aria-checked="false" title="${m.blurb}"><b>${m.name}</b><span>${m.blurb}</span></button>`).join('');
 const modeCards = [...document.querySelectorAll<HTMLButtonElement>('.modec')];
 /** Which maps a mode can use: Wingman only on Wingman maps, Classic only on full maps. */
 const mapsFor = (mode: ModeId) => MAPS.filter((m) => (mode === 'wingman' ? m.wingman : mode === 'classic' ? !m.wingman : true));
