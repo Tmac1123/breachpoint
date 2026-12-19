@@ -27,8 +27,9 @@ export interface Settings {
 
 export const WIN_ROUNDS = 7;
 const ROUND_TIME = 105;
-const FREEZE_TIME = 7;
+const FREEZE_TIME = 12;
 const BUY_WINDOW = 15; // seconds into the live round you can still buy in spawn
+const BUY_RADIUS = 11;
 const PLANT_TIME = 3.2;
 const DEFUSE_TIME = 5;
 const KIT_DEFUSE_TIME = 2.5;
@@ -102,6 +103,9 @@ export class Match {
   private ctx: BotCtx;
   charge: Charge = { state: 'carried', carrier: null, pos: new THREE.Vector3(), site: SITES[0], timer: 0, progress: 0, worker: null, beepT: 0 };
   private chargeObj = chargeMesh();
+  /** Outline of the buy zone on the ground, shown during buy time. */
+  private zoneObj = buyZoneMesh();
+  private buyCur = { x: 0, y: 0 };
   private lossStreak = { attack: 0, defend: 0 };
   buyOpen = false;
   buyCat: ItemCat | null = null;
@@ -143,6 +147,8 @@ export class Match {
       objective: (b) => this.objectiveFor(b),
     };
     scene.add(this.chargeObj);
+    this.zoneObj.position.set(SPAWNS.attack[0][0], 0.04, SPAWNS.attack[0][1]);
+    scene.add(this.zoneObj);
     this.startRound();
   }
 
@@ -155,6 +161,7 @@ export class Match {
   dispose() {
     for (const b of this.bots) this.scene.remove(b.model.root);
     this.scene.remove(this.chargeObj);
+    this.scene.remove(this.zoneObj);
   }
 
   /** Can the player open the buy menu right now? */
@@ -162,7 +169,17 @@ export class Match {
     const p = this.player;
     if (!p.alive) return false;
     if (this.state === 'freeze') return true;
-    return this.state === 'live' && this.roundClock < BUY_WINDOW && Math.hypot(p.pos.x - SPAWNS.attack[0][0], p.pos.z - SPAWNS.attack[0][1]) < 11;
+    return this.state === 'live' && this.roundClock < BUY_WINDOW && Math.hypot(p.pos.x - SPAWNS.attack[0][0], p.pos.z - SPAWNS.attack[0][1]) < BUY_RADIUS;
+  }
+
+  /** Seconds of buy time left this round (freeze time counts). */
+  buyTimeLeft() {
+    return this.state === 'freeze' ? this.stateT + BUY_WINDOW : this.state === 'live' ? BUY_WINDOW - this.roundClock : 0;
+  }
+
+  private openBuy(open: boolean) {
+    this.buyOpen = open;
+    if (open) this.buyCur = { x: innerWidth / 2, y: innerHeight / 2 };
   }
 
   playerBuy(id: ItemId) {
@@ -344,8 +361,9 @@ export class Match {
     const c = this.charge;
     c.state = 'carried'; c.carrier = carrier; c.progress = 0; c.worker = null; c.timer = 0;
     c.site = site;
-    this.buyOpen = false;
-    this.hud.message(`Round ${this.round}`, 'Get ready');
+    // first round: open the shop so new players see where buying happens
+    this.openBuy(this.round === 1);
+    this.hud.message(`Round ${this.round}`, 'Buy time');
     this.hud.spectate(null);
     if (carrier.isPlayer) this.hud.notice('You carry the charge: plant it at site A or B');
   }
@@ -495,9 +513,16 @@ export class Match {
   update(dt: number, input: Input) {
     const p = this.player;
     // buy menu: B toggles, number keys buy (and don't switch weapons while it's open)
-    if (input.pressed.has('KeyB')) this.buyOpen = !this.buyOpen && this.canShop();
+    if (input.pressed.has('KeyB')) this.openBuy(!this.buyOpen && this.canShop());
     if (!this.buyOpen) this.buyCat = null;
     else {
+      // the mouse drives the menu cursor instead of the view, and clicks buy instead of firing
+      const c = this.buyCur;
+      c.x = Math.min(innerWidth - 2, Math.max(0, c.x + input.dx));
+      c.y = Math.min(innerHeight - 2, Math.max(0, c.y + input.dy));
+      input.dx = 0; input.dy = 0;
+      if (input.mouseClicked && this.hud.buyHovered) this.playerBuy(this.hud.buyHovered);
+      input.mouseClicked = false; input.mouseDown = false;
       // two levels: digit picks a category, then a digit buys an item in it; Backspace goes back
       if (input.pressed.has('Backspace') || input.pressed.has('Escape')) { input.pressed.delete('Backspace'); this.buyCat = null; }
       for (let i = 1; i <= 9; i++) {
@@ -514,7 +539,7 @@ export class Match {
     // state machine
     if (this.state === 'freeze') {
       this.stateT -= dt;
-      this.hud.message(`Round ${this.round}`, `Starts in ${Math.ceil(this.stateT)}`);
+      this.hud.message(`Round ${this.round}`, `Starts in ${Math.ceil(this.stateT)}. Press B to buy`);
       if (this.stateT <= 0) {
         this.state = 'live';
         this.hud.message('', '');
@@ -575,7 +600,10 @@ export class Match {
     const planted = this.charge.state === 'planted';
     this.hud.setRound(planted ? this.charge.timer : this.timeLeft, this.score.attack, this.score.defend, this.agents, planted);
     this.hud.setLoadout(p, viewer);
-    this.hud.buyMenu(this.buyOpen ? p : null, this.buyCat);
+    this.hud.buyMenu(this.buyOpen ? p : null, this.buyCat, this.buyCur, this.buyTimeLeft());
+    const shop = this.canShop();
+    this.hud.buyZone(shop && !this.buyOpen ? this.buyTimeLeft() : null);
+    this.zoneObj.visible = this.state === 'freeze' || (this.state === 'live' && this.roundClock < BUY_WINDOW);
     const w = p.weapon.def;
     const sp = p.speed();
     this.hud.scope(p.alive && p.scoped);
@@ -763,4 +791,14 @@ export class Match {
     cam.lookAt(_o.addScaledVector(_d, 4));
     this.hud.spectate(t.name);
   }
+}
+
+/** Buy-zone outline: a thin green ring with a faint fill, laid on the ground. */
+function buyZoneMesh() {
+  const g = new THREE.Group();
+  const mat = (o: number) => new THREE.MeshBasicMaterial({ color: 0x7fe07a, transparent: true, opacity: o, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(BUY_RADIUS - 0.22, BUY_RADIUS, 120), mat(0.8));
+  const fill = new THREE.Mesh(new THREE.CircleGeometry(BUY_RADIUS - 0.18, 120), mat(0.06));
+  for (const m of [ring, fill]) { m.rotation.x = -Math.PI / 2; m.renderOrder = 2; g.add(m); }
+  return g;
 }

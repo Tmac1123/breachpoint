@@ -1,5 +1,6 @@
 import { Agent } from './agent';
-import { available, canBuy, CATS, ITEMS, type ItemCat, NADE_MAX, type NadeId, NADES, owns, price } from './economy';
+import { available, canBuy, CATS, ITEMS, type ItemCat, type ItemId, NADE_MAX, type NadeId, NADES, owns, price } from './economy';
+import { itemThumbs } from './thumbs';
 
 const NADE_SHORT: Record<NadeId, string> = { flash: 'Flash', smoke: 'Smoke', he: 'HE', molotov: 'Molotov' };
 import { MAP } from './map';
@@ -122,31 +123,68 @@ export class Hud {
   }
 
   private buyKey = '';
-  buyMenu(a: Agent | null, cat: ItemCat | null = null) {
-    const el = $('buy');
-    if (!a) { if (this.buyKey) { el.style.display = 'none'; this.buyKey = ''; } return; }
-    const key = `${cat}|${a.money}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${a.armor}|${a.helmet}|${a.kit}|${NADES.map((n) => a.nades[n]).join()}`;
-    if (key === this.buyKey) return;
-    this.buyKey = key;
-    el.style.display = 'block';
-    let body: string, foot: string;
-    if (!cat) {
-      body = CATS.map((c, i) => {
-        const n = ITEMS.filter((it) => it.cat === c.id && canBuy(a, it.id)).length;
-        return `<div class="it cat${n ? '' : ' poor'}"><kbd>${i + 1}</kbd><div>${c.name}<small>${n ? `${n} you can buy` : 'Nothing affordable'}</small></div><b>›</b></div>`;
-      }).join('');
-      foot = 'Pick a category. B closes. Dying loses what you bought.';
-    } else {
-      const list = ITEMS.filter((it) => it.cat === cat && available(a, it.id));
-      body = list.map((it, i) => {
-        const own = owns(a, it.id), ok = canBuy(a, it.id);
-        const nade = (NADES as string[]).includes(it.id) ? ` (${a.nades[it.id as NadeId]}/${NADE_MAX[it.id as NadeId]})` : '';
-        return `<div class="it${own ? ' owned' : ok ? '' : ' poor'}"><kbd>${i + 1}</kbd><div>${it.name}${nade}<small>${own ? 'Owned' : it.desc}</small></div><b>$${price(a, it.id)}</b></div>`;
-      }).join('');
-      foot = 'Number buys. Backspace goes back. B closes.';
+  private buyHover: ItemId | null = null;
+  /**
+   * The buy menu: one column per category, a picture card per item. Mouse moves a cursor
+   * (the pointer stays locked) and clicks buy; digits pick a column, then an item.
+   */
+  buyMenu(a: Agent | null, cat: ItemCat | null = null, cur: { x: number; y: number } | null = null, timeLeft = 0) {
+    const el = $('buy'), cursor = $('bcur');
+    if (!a) {
+      if (this.buyKey) { el.style.display = 'none'; cursor.style.display = 'none'; this.buyKey = ''; this.buyHover = null; }
+      return;
     }
-    const title = cat ? CATS.find((c) => c.id === cat)!.name : 'Buy';
-    el.innerHTML = `<h3>${title} <span>$${a.money}</span></h3>${body}<p>${foot}</p>`;
+    const key = `${cat}|${a.money}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${a.armor}|${a.helmet}|${a.kit}|${NADES.map((n) => a.nades[n]).join()}`;
+    const fresh = key !== this.buyKey;
+    if (fresh) {
+      this.buyKey = key;
+      this.buyHover = null;
+      el.style.display = 'flex';
+      const pics = itemThumbs();
+      const cols = CATS.map((c, ci) => {
+        const list = ITEMS.filter((it) => it.cat === c.id && available(a, it.id));
+        const cards = list.map((it, i) => {
+          const own = owns(a, it.id), ok = canBuy(a, it.id);
+          const nade = (NADES as string[]).includes(it.id) && a.nades[it.id as NadeId] ? `<em>${a.nades[it.id as NadeId]}/${NADE_MAX[it.id as NadeId]}</em>` : '';
+          const pic = pics[it.id] ? `<img src="${pics[it.id]}" alt="">` : '';
+          return `<div class="card${own ? ' owned' : ok ? '' : ' poor'}" data-id="${it.id}"><kbd>${i + 1}</kbd>${pic}<span class="nm">${it.name}${nade}</span><span class="pr">${own ? 'Owned' : '$' + price(a, it.id)}</span></div>`;
+        }).join('');
+        return `<section class="${cat === c.id ? 'sel' : ''}"><h4><kbd>${ci + 1}</kbd>${c.name}</h4>${cards}</section>`;
+      }).join('');
+      el.innerHTML = `<header><h3>Buy</h3><span class="cash">$${a.money.toLocaleString('en-US')}</span><span class="bt" id="buyt"></span><span class="cl"><kbd>B</kbd> Close</span></header><div class="cols${cat ? ' picking' : ''}">${cols}</div><footer id="buyinfo"></footer>`;
+    }
+    $('buyt').textContent = `Buy time ${Math.max(0, Math.ceil(timeLeft))} s`;
+    if (cur) {
+      cursor.style.display = 'block';
+      cursor.style.transform = `translate(${cur.x}px,${cur.y}px)`;
+      // the HUD ignores real pointer events, so hit-test the cards by their boxes
+      let hit: HTMLElement | null = null;
+      for (const c of el.querySelectorAll<HTMLElement>('.card')) {
+        const r = c.getBoundingClientRect();
+        if (cur.x >= r.left && cur.x <= r.right && cur.y >= r.top && cur.y <= r.bottom) { hit = c; break; }
+      }
+      const id = (hit?.dataset.id ?? null) as ItemId | null;
+      if (fresh || id !== this.buyHover) {
+        el.querySelector('.card.hov')?.classList.remove('hov');
+        hit?.classList.add('hov');
+        this.buyHover = id;
+        const it = id ? ITEMS.find((i) => i.id === id) : null;
+        $('buyinfo').textContent = it ? `${it.name}: ${it.desc}` : cat ? 'Press a number to buy from this column. Backspace goes back.' : 'Click an item, or press a column number then an item number. Dying loses what you bought.';
+      }
+    }
+  }
+  /** The item under the buy cursor, if any. */
+  get buyHovered() { return this.buyHover; }
+
+  /** Buy-zone badge under the money: shows while you can shop. */
+  private zoneNow = '';
+  buyZone(secondsLeft: number | null) {
+    const t = secondsLeft === null ? '' : String(Math.ceil(secondsLeft));
+    if (t === this.zoneNow) return;
+    this.zoneNow = t;
+    const el = $('buyzone');
+    el.style.display = t ? 'flex' : 'none';
+    if (t) el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h3l2.4 10.2a1 1 0 0 0 1 .8h8.2a1 1 0 0 0 1-.8L20.5 8H7.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="10" cy="19" r="1.6"/><circle cx="17" cy="19" r="1.6"/></svg><span><kbd>B</kbd> Buy</span><b>${t}s</b>`;
   }
 
   private blindNow = -1;

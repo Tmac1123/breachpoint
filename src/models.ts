@@ -109,6 +109,9 @@ function template(team: Team): Template {
         t.metalnessMap = null;
         t.roughnessMap = null;
         t.roughness = 0.82;
+        // its normal map also bends the sole normals up into the sky light (blue soles at
+        // some angles), and at bot distance it adds nothing
+        t.normalMap = null;
         tinted.set(base, t);
       }
       m.material = tinted.get(base)!;
