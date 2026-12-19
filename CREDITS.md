@@ -27,3 +27,8 @@ Soldier gear (helmet, goggles, vest, belt, boots), the town, textures, sky and s
 
 ## Extra Mixamo animations
 - Rifle 8-way locomotion pack, pistol idle, Stabbing, Throw (Mixamo, Adobe). Packed into `soldier.glb` with `tools/mixamo-asset.mjs`.
+
+## Sound
+- Gunshots and gun handling: **The Free Firearm Sound Library** by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney, CC0 (mirror: github.com/buddingmonkey/FreeFirearmsSFXLibrary). Cut with `tools/sfx-prep.py`.
+- Footsteps, impacts, knife, cloth: **Kenney** Impact Sounds, RPG Audio and Foley Sounds (kenney.nl), CC0.
+- Everything else (grenades, ambience, UI) is synthesized in code.

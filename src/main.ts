@@ -115,6 +115,7 @@ gfx.setQuality(settings.quality);
 gfx.autoRes = settings.autoRes;
 setPlayerContrast(settings.playerContrast);
 const sfx = new Sfx();
+sfx.preload();
 sfx.setEq(settings.eq);
 sfx.ambienceLevel = settings.ambience;
 const input = new Input(host);
@@ -541,4 +542,4 @@ function frame() {
 frame();
 
 // handle for automated smoke tests and debugging in the console
-(window as unknown as Record<string, unknown>).__bp = { profile, openTab, makeSkin, FINISHES, settings, setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };
+(window as unknown as Record<string, unknown>).__bp = { sfx, profile, openTab, makeSkin, FINISHES, settings, setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };

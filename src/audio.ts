@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GunId } from './weapons';
 
 export type Surface = 'sand' | 'stone' | 'wood' | 'metal';
+const _rel = new THREE.Vector3(), _lp = new THREE.Vector3(), _ap = new THREE.Vector3();
 
 /** Per-gun shot voice: noise cutoff (Hz), crack length (s), thump pitch (Hz), loudness. */
 const SHOT: Record<GunId, { cutoff: number; decay: number; thump: number; body: number; gain: number; tail: number }> = {
@@ -17,9 +18,65 @@ const SHOT: Record<GunId, { cutoff: number; decay: number; thump: number; body: 
   deagle: { cutoff: 2000, decay: 0.26, thump: 95, body: 1.1, gain: 1.2, tail: 0.6 },
 };
 
-/** All sounds are synthesized with WebAudio, so there are no audio files to download or license. */
+/** Gun class for reload and handling sounds. */
+const HANDLING: Record<GunId, string> = { ak47: 'rifle', scar: 'rifle', m4: 'ar', awm: 'bolt', mp9: 'smg', mp5: 'smg', m870: 'pump', glock: 'pistol', beretta: 'pistol', deagle: 'pistol' };
+/** Loudness of each gun's recording relative to the others (recordings are peak-normalised). */
+const SHOT_GAIN: Record<GunId, number> = { ak47: 0.95, scar: 0.9, m4: 0.85, awm: 1.1, mp9: 0.75, mp5: 0.72, m870: 1.05, glock: 0.72, beretta: 0.72, deagle: 1.0 };
+/** Game units to metres (a soldier is 2.1 units tall), for the speed-of-sound delay. */
+const UNIT_M = 0.86;
+
+/** A placed sound: where its nodes plug in, and how far away it is. */
+interface Spot { input: AudioNode; dist: number; delay: number; occluded: boolean }
+
+/**
+ * Sound: real CC0 recordings (gunshots and gun handling from the Free Firearm Sound Library,
+ * footsteps, impacts and knife from Kenney) for everything that has one, WebAudio synthesis for
+ * the rest. World sounds go through HRTF 3D panning, distance and wall muffling (low-pass),
+ * a speed-of-sound delay and a shared town reverb.
+ */
 export class Sfx {
   private ctx: AudioContext | null = null;
+  private bank = new Map<string, { buf: AudioBuffer; start: number }[]>();
+  private bankData: Promise<{ keys: Record<string, string[]>; data: Record<string, string> } | null> | null = null;
+  private rev: ConvolverNode | null = null;
+  private revIn: GainNode | null = null;
+  /** True when something solid stands between the two points (set by the match). */
+  occluded: ((a: THREE.Vector3, b: THREE.Vector3) => boolean) | null = null;
+  /** Start fetching the recordings (decoded once audio is unlocked). */
+  preload() {
+    this.bankData ??= fetch(new URL('sfx/bank.json', document.baseURI).href).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  }
+  get loaded() { return this.bank.size > 0; }
+  private async decodeBank() {
+    const ctx = this.ctx;
+    const j = await this.bankData;
+    if (!ctx || !j) return;
+    await Promise.all(Object.entries(j.keys).map(async ([key, names]) => {
+      const list: { buf: AudioBuffer; start: number }[] = [];
+      for (const nm of names) {
+        const b64 = j.data[nm];
+        if (!b64) continue;
+        const bin = atob(b64), u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        try {
+          const buf = await ctx.decodeAudioData(u8.buffer);
+          // skip any encoder padding: start just before the first loud sample
+          const d = buf.getChannelData(0);
+          let pk = 0;
+          for (let i = 0; i < d.length; i++) pk = Math.max(pk, Math.abs(d[i]));
+          let i0 = 0;
+          while (i0 < d.length && Math.abs(d[i0]) < pk * 0.02) i0++;
+          list.push({ buf, start: Math.max(0, i0 / buf.sampleRate - 0.002) });
+        } catch { /* skip a bad file */ }
+      }
+      if (list.length) this.bank.set(key, list);
+    }));
+  }
+  private pick(key: string) {
+    const l = this.bank.get(key);
+    return l ? l[Math.floor(Math.random() * l.length)] : null;
+  }
+
   private noiseBuf: AudioBuffer | null = null;
   private master: GainNode | null = null;
   volume = 0.6;
@@ -35,12 +92,18 @@ export class Sfx {
         // reloads live and trims the low rumble
         this.low = this.ctx.createBiquadFilter(); this.low.type = 'lowshelf'; this.low.frequency.value = 220;
         this.high = this.ctx.createBiquadFilter(); this.high.type = 'highshelf'; this.high.frequency.value = 2800;
-        this.master.connect(this.low).connect(this.high).connect(this.ctx.destination);
+        // a gentle limiter keeps a full firefight from clipping
+        const lim = this.ctx.createDynamicsCompressor();
+        lim.threshold.value = -9; lim.knee.value = 6; lim.ratio.value = 5; lim.attack.value = 0.002; lim.release.value = 0.22;
+        this.master.connect(this.low).connect(this.high).connect(lim).connect(this.ctx.destination);
         this.setEq(this.eq);
         const len = this.ctx.sampleRate * 0.5;
         this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const d = this.noiseBuf.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        this.buildReverb();
+        this.preload();
+        this.decodeBank();
       } catch { this.ctx = null; }
     }
     this.ctx?.resume().catch(() => {});
@@ -64,6 +127,91 @@ export class Sfx {
     if (this.master) this.master.gain.value = v;
   }
 
+  /** Town reverb: early slap-back off the house fronts, then a short bright decay. */
+  private buildReverb() {
+    const ctx = this.ctx!;
+    const sr = ctx.sampleRate, len = Math.floor(sr * 1.8);
+    const ir = ctx.createBuffer(2, len, sr);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        // decay with the highs dying faster (simple one-pole smoothing that thickens over time)
+        const n = Math.random() * 2 - 1;
+        const k = Math.min(0.85, t * 0.9);
+        lp = lp * k + n * (1 - k);
+        d[i] = lp * Math.exp(-t * 3.6) * (t < 0.012 ? t / 0.012 : 1) * 0.5;
+      }
+      // a few discrete wall reflections, different per ear
+      for (const [ms, g] of [[23, 0.5], [41, 0.35], [67, 0.28], [96, 0.2], [131, 0.14]] as const) {
+        const at = Math.floor(((ms + (c ? 7 : 0)) / 1000) * sr);
+        for (let j = 0; j < 90; j++) d[at + j] += g * (1 - j / 90) * (Math.random() * 2 - 1);
+      }
+    }
+    this.rev = ctx.createConvolver();
+    this.rev.buffer = ir;
+    this.revIn = ctx.createGain();
+    this.revIn.gain.value = 0.55;
+    this.revIn.connect(this.rev).connect(this.master!);
+  }
+
+  /**
+   * Route a sound from a point in the world to the listener: HRTF direction, distance loudness,
+   * air and wall muffling, reverb send. Without a position it plays dry and centred (your own sounds).
+   */
+  private spot(gain: number, listener?: THREE.Camera, at?: THREE.Vector3, o: { roll?: number; send?: number; air?: number } = {}): Spot | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return null;
+    const g = ctx.createGain();
+    if (!listener || !at) {
+      g.gain.value = gain;
+      g.connect(this.master);
+      if (this.revIn && o.send !== 0) { const sg = ctx.createGain(); sg.gain.value = o.send ?? 0.12; g.connect(sg).connect(this.revIn); }
+      return { input: g, dist: 0, delay: 0, occluded: false };
+    }
+    const rel = _rel.copy(at).applyMatrix4(listener.matrixWorldInverse);
+    const dist = rel.length();
+    const occ = !!this.occluded && dist > 1.5 && this.occluded(_lp.setFromMatrixPosition(listener.matrixWorld), _ap.copy(at).setY(at.y + 0.6));
+    g.gain.value = (gain / (1 + dist * (o.roll ?? 0.09))) * (occ ? 0.5 : 1);
+    // air soaks up the highs with distance; a wall takes far more
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = occ ? Math.max(500, 1400 - dist * 12) : Math.max(1800, 20000 - dist * (o.air ?? 260));
+    lp.Q.value = 0.5;
+    const pan = ctx.createPanner();
+    pan.panningModel = 'HRTF';
+    pan.distanceModel = 'linear';
+    pan.rolloffFactor = 0;
+    const r = Math.max(dist, 0.5);
+    pan.positionX.value = (rel.x / r) * 2; pan.positionY.value = (rel.y / r) * 2; pan.positionZ.value = (rel.z / r) * 2;
+    g.connect(lp).connect(pan).connect(this.master);
+    if (this.revIn) {
+      const sg = ctx.createGain();
+      sg.gain.value = (o.send ?? 0.18) + Math.min(0.5, dist / 60) + (occ ? 0.25 : 0);
+      lp.connect(sg).connect(this.revIn);
+    }
+    return { input: g, dist, delay: (dist * UNIT_M) / 343, occluded: occ };
+  }
+
+  /** Play one recording through a spot. Returns its gain node (for ducking) or null. */
+  private play(key: string, gain: number, listener?: THREE.Camera, at?: THREE.Vector3, o: { rate?: number; delay?: number; roll?: number; send?: number; air?: number } = {}) {
+    const ctx = this.ctx;
+    const take = this.pick(key);
+    if (!ctx || !take) return null;
+    const sp = this.spot(gain, listener, at, o);
+    if (!sp) return null;
+    const src = ctx.createBufferSource();
+    src.buffer = take.buf;
+    src.playbackRate.value = o.rate ?? 0.96 + Math.random() * 0.08;
+    const v = ctx.createGain();
+    src.connect(v).connect(sp.input);
+    src.start(ctx.currentTime + (o.delay ?? 0) + sp.delay, take.start);
+    return v;
+  }
+  /** Last shot voice per shooter key, so a burst's tails don't pile into mush. */
+  private lastShot = new Map<string, { v: GainNode; t: number }>();
+
   private out(gain: number, pan: number): GainNode | null {
     if (!this.ctx || !this.master) return null;
     const g = this.ctx.createGain();
@@ -74,8 +222,58 @@ export class Sfx {
     return g;
   }
 
-  /** Gunshot, shaped per gun. Position is optional (local player when omitted). */
-  shot(gun: GunId, listener?: THREE.Camera, at?: THREE.Vector3) {
+  /**
+   * Gunshot: a real recording of a similar gun. Close shots use the near recording, far ones the
+   * mid-distance one (duller, more echo), crossfaded by distance and delayed by the speed of sound.
+   */
+  shot(gun: GunId, listener?: THREE.Camera, at?: THREE.Vector3, who = 'me') {
+    const ctx = this.ctx;
+    if (ctx && this.bank.has(gun + '.near')) {
+      const base = 1.05 * SHOT_GAIN[gun];
+      const key = who + gun;
+      const prev = this.lastShot.get(key);
+      // the next shot of a burst cuts the last one's tail down
+      if (prev && ctx.currentTime - prev.t < 0.25) {
+        prev.v.gain.setTargetAtTime(0.25, ctx.currentTime + 0.05, 0.04);
+      }
+      let v: GainNode | null;
+      if (!listener || !at) v = this.play(gun + '.near', base, undefined, undefined, { send: 0.1, rate: 0.98 + Math.random() * 0.04 });
+      else {
+        const d = _rel.copy(at).applyMatrix4(listener.matrixWorldInverse).length();
+        const far = THREE.MathUtils.smoothstep(d, 10, 34);
+        const o = { roll: 0.04, air: 150, send: 0.2 };
+        v = far < 1 ? this.play(gun + '.near', base * (1 - far), listener, at, o) : null;
+        const vf = far > 0 ? this.play(gun + '.far', base * 1.4 * far, listener, at, o) : null;
+        v ??= vf;
+      }
+      if (v) this.lastShot.set(key, { v, t: ctx.currentTime });
+      // bolt and pump guns cycle after each shot
+      const h = HANDLING[gun];
+      if (h === 'bolt') { this.play('bolt.back', 0.5, listener, at, { delay: 0.5 }); this.play('bolt.fwd', 0.5, listener, at, { delay: 0.85 }); }
+      if (h === 'pump') this.play('pump.cycle', 0.55, listener, at, { delay: 0.32 });
+      return;
+    }
+    this.synthShot(gun, listener, at);
+  }
+
+  /** Reload: mag out, mag in, bolt or slide, timed across the reload (positional for others). */
+  reload(gun?: GunId, dur = 2.4, listener?: THREE.Camera, at?: THREE.Vector3) {
+    if (!gun || !this.loaded) { this.beep(500, 0.05, 0.1); setTimeout(() => this.beep(700, 0.05, 0.1), 180); return; }
+    const h = HANDLING[gun];
+    const g = at ? 0.9 : 0.55;
+    const o = (t: number) => ({ delay: t * dur, send: 0.08, roll: 0.12 });
+    const seq: [string, number][] =
+      h === 'rifle' ? [['rifle.magout', 0.2], ['rifle.magin', 0.55], ['rifle.boltback', 0.76], ['rifle.boltfwd', 0.84]]
+      : h === 'ar' ? [['ar.magout', 0.2], ['ar.magin', 0.55], ['ar.drop', 0.82]]
+      : h === 'smg' ? [['smg.magout', 0.18], ['smg.magin', 0.55], ['smg.bolt', 0.8]]
+      : h === 'pistol' ? [['pistol.magout', 0.15], ['pistol.magin', 0.55], ['pistol.slide', 0.8]]
+      : h === 'bolt' ? [['bolt.back', 0.08], ['rifle.magout', 0.25], ['rifle.magin', 0.6], ['bolt.fwd', 0.86]]
+      : [['pump.shell', 0.12], ['pump.shell', 0.3], ['pump.shell', 0.48], ['pump.shell', 0.66], ['pump.cycle', 0.84]];
+    for (const [k, t] of seq) this.play(k, g, listener, at, o(t));
+  }
+
+  /** Synthesised gunshot, used until the recordings have loaded. */
+  private synthShot(gun: GunId, listener?: THREE.Camera, at?: THREE.Vector3) {
     const ctx = this.ctx;
     if (!ctx || !this.noiseBuf) return;
     const S = SHOT[gun];
@@ -187,9 +385,10 @@ export class Sfx {
     const ctx = this.ctx;
     if (!ctx || !this.noiseBuf) return;
     const pl = this.place(o.listener, o.at);
-    const out = this.out(o.gain * pl.near, pl.pan);
-    if (!out) return;
-    const t = ctx.currentTime + (o.delay ?? 0);
+    const sp = this.spot(o.gain, o.listener, o.at);
+    if (!sp) return;
+    const out = sp.input;
+    const t = ctx.currentTime + (o.delay ?? 0) + sp.delay;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     src.loop = true;
@@ -211,10 +410,10 @@ export class Sfx {
   private tone(freq: number, dur: number, gain: number, to?: number, type: OscillatorType = 'sine', listener?: THREE.Camera, at?: THREE.Vector3, delay = 0) {
     const ctx = this.ctx;
     if (!ctx) return;
-    const pl = this.place(listener, at);
-    const out = this.out(gain * pl.near, pl.pan);
-    if (!out) return;
-    const t = ctx.currentTime + delay;
+    const sp = this.spot(gain, listener, at);
+    if (!sp) return;
+    const out = sp.input;
+    const t = ctx.currentTime + delay + sp.delay;
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t);
@@ -228,9 +427,10 @@ export class Sfx {
     osc.stop(t + dur + 0.02);
   }
 
-  knifeSwing(heavy: boolean) { this.noise({ gain: heavy ? 0.5 : 0.35, freq: 2600, to: 700, q: 1.4, dur: heavy ? 0.22 : 0.14, attack: 0.03 }); }
-  knifeHit(listener?: THREE.Camera, at?: THREE.Vector3) { this.noise({ gain: 0.7, freq: 900, to: 300, q: 0.8, dur: 0.12, listener, at }); this.tone(220, 0.08, 0.3, 120, 'triangle', listener, at); }
-  knifeWall() { this.noise({ gain: 0.45, freq: 4200, q: 3, dur: 0.08 }); this.tone(2900, 0.1, 0.12, 2500, 'triangle'); }
+  knifeDraw() { this.play('knife.draw', 0.35, undefined, undefined, { send: 0.05 }); }
+  knifeSwing(heavy: boolean) { if (this.play('swing', heavy ? 0.5 : 0.35, undefined, undefined, { send: 0.04, rate: heavy ? 0.85 : 1.05 })) return; this.noise({ gain: heavy ? 0.5 : 0.35, freq: 2600, to: 700, q: 1.4, dur: heavy ? 0.22 : 0.14, attack: 0.03 }); }
+  knifeHit(listener?: THREE.Camera, at?: THREE.Vector3) { if (this.play('knife.slice', 0.8, listener, at)) { this.play('hit.body', 0.6, listener, at); return; } this.noise({ gain: 0.7, freq: 900, to: 300, q: 0.8, dur: 0.12, listener, at }); this.tone(220, 0.08, 0.3, 120, 'triangle', listener, at); }
+  knifeWall() { if (this.play('hit.metalLight', 0.5, undefined, undefined, { rate: 1.3 })) return; this.noise({ gain: 0.45, freq: 4200, q: 3, dur: 0.08 }); this.tone(2900, 0.1, 0.12, 2500, 'triangle'); }
   throwNade(listener?: THREE.Camera, at?: THREE.Vector3) { this.noise({ gain: 0.4, freq: 1200, to: 400, q: 0.9, dur: 0.25, attack: 0.06, listener, at }); }
   bounce(listener: THREE.Camera, at: THREE.Vector3, glass = false) { this.tone(glass ? 1700 : 1150, 0.06, 0.18, glass ? 1500 : 900, 'triangle', listener, at); }
   /** Grenade blast: sharp crack plus a long low rumble. */
@@ -258,6 +458,14 @@ export class Sfx {
   /** One footstep. Surfaces sound different; your own steps are quieter than enemies'. */
   step(surface: Surface, listener?: THREE.Camera, at?: THREE.Vector3, loud = 1) {
     const self = !at;
+    const key = surface === 'metal' ? 'hit.metalLight' : 'step.' + surface;
+    if (this.bank.has(key)) {
+      // others' steps are loud on purpose: hearing where enemies walk is part of the game
+      const g = (self ? 0.32 : 1.3) * loud * (0.85 + Math.random() * 0.3) * (surface === 'metal' ? 0.5 : 1);
+      this.play(key, g, listener, at, { roll: 0.11, send: self ? 0.04 : 0.12, rate: 0.9 + Math.random() * 0.2 });
+      if (Math.random() < 0.35) this.play('cloth', g * 0.25, listener, at, { roll: 0.14, send: 0 });
+      return;
+    }
     const g = (self ? 0.16 : 0.75) * loud * (0.85 + Math.random() * 0.3);
     const j = 0.9 + Math.random() * 0.2;
     if (surface === 'sand') {
@@ -279,6 +487,11 @@ export class Sfx {
   land(surface: Surface, listener?: THREE.Camera, at?: THREE.Vector3) {
     this.step(surface, listener, at, 1.8);
     this.noise({ gain: at ? 0.5 : 0.18, freq: 260, type: 'lowpass', q: 0.7, dur: 0.12, listener, at });
+  }
+  /** A bullet hitting the world: stone, wood, metal or glass. */
+  impact(kind: 'stone' | 'wood' | 'metal' | 'glass' | 'sand', listener: THREE.Camera, at: THREE.Vector3) {
+    const key = kind === 'sand' ? 'hit.stone' : 'hit.' + kind;
+    this.play(key, kind === 'sand' ? 0.25 : 0.45, listener, at, { roll: 0.13, rate: 1.1 + Math.random() * 0.25, send: 0.1 });
   }
   /** Spent brass on the floor. */
   tink(listener?: THREE.Camera, at?: THREE.Vector3) {
@@ -438,13 +651,18 @@ export class Sfx {
     }
   }
 
-  hit(head: boolean) { this.beep(head ? 1800 : 1100, 0.06, 0.12, 'triangle'); }
-  hurt() { this.beep(180, 0.15, 0.25, 'sawtooth'); }
-  click() { this.beep(900, 0.03, 0.08); }
+  /** You hit someone: a helmet ping for a headshot, a dull thud for the body. */
+  hit(head: boolean) {
+    if (this.play(head ? 'helmet' : 'hit.body', head ? 0.55 : 0.4, undefined, undefined, { send: 0.03, rate: head ? 1.15 : 1 })) return;
+    this.beep(head ? 1800 : 1100, 0.06, 0.12, 'triangle');
+  }
+  /** You got hit. */
+  hurt() { if (this.play('hit.punch', 0.55, undefined, undefined, { send: 0, rate: 0.8 })) return; this.beep(180, 0.15, 0.25, 'sawtooth'); }
+  /** Empty gun: the trigger clicks. */
+  click() { if (this.play('dry', 0.6, undefined, undefined, { send: 0 })) return; this.beep(900, 0.03, 0.08); }
   /** Case reel: a tick as each item passes the marker, and a chime for what you got. */
   reelTick() { this.beep(2400, 0.015, 0.05, 'square'); }
   reveal(level: number) { [0, 1, 2].slice(0, 1 + Math.min(2, level)).forEach((k) => setTimeout(() => this.beep(660 * Math.pow(1.26, k + level), 0.18, 0.12, 'triangle'), k * 110)); }
-  reload() { this.beep(500, 0.05, 0.1); setTimeout(() => this.beep(700, 0.05, 0.1), 180); }
   roundStart() { this.beep(660, 0.12, 0.12, 'triangle'); setTimeout(() => this.beep(990, 0.18, 0.12, 'triangle'), 140); }
   roundEnd(win: boolean) {
     const notes = win ? [523, 659, 784] : [392, 330, 262];

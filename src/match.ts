@@ -169,6 +169,8 @@ export class Match {
     this.nades = new Grenades(scene, fx.particles);
     this.nades.onPop = (n) => this.pop(n);
     fx.onTink = () => this.sfx.tink();
+    // sounds behind walls come through muffled
+    sfx.occluded = (a, b) => !this.map.world.clear(a, b);
     this.nades.onBounce = (n) => this.sfx.bounce(this.player.camera, n.pos, n.type === 'molotov');
     this.agents.push(this.player);
     const diff = DIFFICULTY[settings.difficulty] ?? DIFFICULTY.normal;
@@ -518,7 +520,7 @@ export class Match {
       a.shotIndex++;
       (a as Bot).muzzleWorld(_m);
       this.fx.flash(_m);
-      this.sfx.shot(def.gun, this.player.camera, _m);
+      this.sfx.shot(def.gun, this.player.camera, _m, a.name);
     }
     a.sinceShot = 0;
     for (const b of this.bots) b.hear(a.pos, a.team);
@@ -566,6 +568,7 @@ export class Match {
         dmg.set(victim, d0);
       } else if (tMap !== Infinity) {
         this.fx.impact(_p, _n);
+        if (k === 0 && _p.distanceToSquared(this.player.camera.position) < 28 * 28) this.sfx.impact(_n.y > 0.6 ? this.ambient?.surface(_p) ?? 'sand' : 'stone', this.player.camera, _p);
         if (!(a instanceof Player)) this.ambient?.disturb(_p, 8);
       }
     }
@@ -769,7 +772,9 @@ export class Match {
 
     const frozen = this.state === 'freeze';
     if (p.alive) {
-      p.update(dt, input, this.map.world, frozen, () => this.sfx.reload());
+      const hand0 = p.hand;
+      p.update(dt, input, this.map.world, frozen, () => this.sfx.reload(p.weapon.def.gun, p.weapon.def.reloadTime));
+      if (p.hand === 'knife' && hand0 !== 'knife') this.sfx.knifeDraw();
       if (this.mode.id === 'armsrace') this.arHold(p);
       if (p.fireRequest && this.state !== 'over') this.fire(p);
       if (p.knifeRequest) this.knife(p, p.knifeRequest === 'heavy');
@@ -787,7 +792,12 @@ export class Match {
       this.spectate(input);
     }
 
-    for (const b of this.bots) b.update(dt, this.ctx);
+    for (const b of this.bots) {
+      const was = b.weapon.reloading > 0;
+      b.update(dt, this.ctx);
+      // enemies reloading are a sound cue, as in CS
+      if (!was && b.alive && b.weapon.reloading > 0 && b.pos.distanceToSquared(this.player.camera.position) < 30 * 30) this.sfx.reload(b.weapon.def.gun, b.weapon.def.reloadTime, this.player.camera, b.pos);
+    }
     for (const a of this.agents) a.shield = Math.max(0, a.shield - dt);
     this.record(dt);
     this.tickChat(dt);
