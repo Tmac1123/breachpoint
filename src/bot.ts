@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { Agent, CROUCH_DROP, RADIUS, Team } from './agent';
+import { Agent, RADIUS, Team } from './agent';
 import { HOLDS, LANES, NavGrid } from './map';
 import { World } from './physics';
-import { buildSoldier, SoldierModel } from './models';
+import { buildSoldier, SoldierModel, type SoldierState } from './models';
 
 export type DifficultyId = 'easy' | 'normal' | 'hard';
 
@@ -62,7 +62,6 @@ export class Bot extends Agent {
   private routeIdx = 0;
   private hold: (typeof HOLDS)[number] | null = null;
   private pushed = false;
-  private walkPhase = 0;
   private deadT = 0;
   private stuckT = 0;
   private stuckPos = new THREE.Vector3();
@@ -82,8 +81,7 @@ export class Bot extends Agent {
     this.lastSeen = null;
     this.pushed = false;
     this.deadT = 0;
-    this.model.root.rotation.set(0, 0, 0);
-    this.model.root.visible = true;
+    this.model.reset();
     if (this.team === 'attack') {
       this.route = LANES[laneOrHold % LANES.length];
       this.routeIdx = 0;
@@ -138,12 +136,8 @@ export class Bot extends Agent {
     const m = this.model;
     if (!this.alive) {
       this.deadT += dt;
-      // fall backwards with a little ease-out, knees buckle
-      const k = Math.min(1, this.deadT * 2.6);
-      const e = 1 - (1 - k) * (1 - k);
-      m.root.rotation.x = e * 1.45;
-      m.root.position.y = this.pos.y + Math.sin(e * Math.PI) * 0.15 - e * 0.05;
-      m.kneeL.rotation.x = m.kneeR.rotation.x = e * 0.9;
+      m.die();
+      m.update(dt, this.animState());
       if (this.deadT > 6) m.root.visible = false;
       return;
     }
@@ -312,21 +306,16 @@ export class Bot extends Agent {
     }
 
     // animate model
-    const spd = Math.hypot(this.vel.x, this.vel.z);
-    this.walkPhase += spd * dt * 2.2;
-    const amt = Math.min(1, spd / 3);
-    const swing = Math.sin(this.walkPhase) * amt * 0.65;
-    const c = this.crouch;
-    m.legL.rotation.x = swing - c * 1.1;
-    m.legR.rotation.x = -swing - c * 0.5;
-    m.kneeL.rotation.x = Math.max(0, -Math.sin(this.walkPhase)) * amt * 0.9 + c * 1.9;
-    m.kneeR.rotation.x = Math.max(0, Math.sin(this.walkPhase)) * amt * 0.9 + c * 1.2;
     m.root.position.copy(this.pos);
     m.root.rotation.set(0, this.yaw, 0);
-    m.body.position.y = -c * CROUCH_DROP + Math.abs(Math.cos(this.walkPhase)) * amt * 0.04;
-    m.upper.rotation.x = this.pitch * 0.8 + c * 0.15;
-    m.rifle.visible = this.current === 'rifle';
-    m.pistol.visible = this.current === 'pistol';
+    m.update(dt, this.animState());
+  }
+
+  private animState(): SoldierState {
+    return {
+      vx: this.vel.x, vz: this.vel.z, yaw: this.yaw, pitch: this.pitch, crouch: this.crouch,
+      weapon: this.current, sinceShot: this.sinceShot, reloading: this.weapon.reloading > 0,
+    };
   }
 
   private aimHead = false;

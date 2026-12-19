@@ -34,3 +34,11 @@ Default is **High** = level 5 from the graphics comparison: 2048px procedural te
 4096 sun shadows, 1.5x render resolution, GTAO ambient occlusion, bloom, warm colour grade, SMAA, loose stones and wall grime.
 Low / Medium / Ultra are in the menu. Auto resolution lowers the render scale when frames slow down (busy firefights) and raises it back.
 Add `?q=low|medium|high|ultra` to the URL to force a preset.
+
+## Models
+
+Real models live in `public/models/` and are listed in `src/assets.ts` (`MODEL_FILES`).
+To swap one (for example a new rifle), drop the `.glb` in `public/models/` and change its path there.
+Guns are fitted automatically: set the real length in metres and which way the barrel points in the file (`GUN_FIT`);
+the gun's origin is treated as the grip. Mesh names listed under `neon` get the orange glow in first person.
+Soldiers use the Quaternius mannequin rig; any GLB with the same skeleton and clip names works. See `CREDITS.md`.

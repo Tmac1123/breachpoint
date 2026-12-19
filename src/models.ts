@@ -1,35 +1,34 @@
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Team } from './agent';
+import { GUN_FIT, models } from './assets';
 
 /**
- * Procedural low-poly soldier and weapon models. Placeholder until real models
- * (Meshy or CC0) are dropped in; shapes are kept close to human proportions so
- * hitboxes still line up.
+ * Soldiers: Quaternius animated mannequin (CC0) wearing team gear, holding the
+ * CC0 rifle/pistol. Guns: Quaternius "Guns" pack (CC0), see CREDITS.md.
  */
 
-const PALETTE: Record<Team, { cloth: number; vest: number; accent: number; helmet: number }> = {
-  attack: { cloth: 0x2c3c55, vest: 0x31517f, accent: 0x4f8dff, helmet: 0x26354d },
-  defend: { cloth: 0x6b5a43, vest: 0xa0673a, accent: 0xff8a3d, helmet: 0x5e4b36 },
+const PALETTE: Record<Team, { cloth: number; joint: number; vest: number; accent: number; helmet: number }> = {
+  attack: { cloth: 0x3b4657, joint: 0x1c222c, vest: 0x2c3e5c, accent: 0x4f8dff, helmet: 0x283241 },
+  defend: { cloth: 0x7a6548, joint: 0x3a2f22, vest: 0x9a6236, accent: 0xff8a3d, helmet: 0x5e4b36 },
 };
 
 const shared = {
-  skin: new THREE.MeshStandardMaterial({ color: 0xb98663, roughness: 0.7 }),
   boot: new THREE.MeshStandardMaterial({ color: 0x1d1b19, roughness: 0.8 }),
   glove: new THREE.MeshStandardMaterial({ color: 0x24221f, roughness: 0.85 }),
-  gun: new THREE.MeshStandardMaterial({ color: 0x232527, roughness: 0.4, metalness: 0.75 }),
-  gunPoly: new THREE.MeshStandardMaterial({ color: 0x1a1a1b, roughness: 0.7, metalness: 0.1 }),
-  wood: new THREE.MeshStandardMaterial({ color: 0x6a4527, roughness: 0.6 }),
-  lens: new THREE.MeshStandardMaterial({ color: 0x0a1a22, roughness: 0.05, metalness: 0.9, emissive: 0x08202a }),
   goggle: new THREE.MeshStandardMaterial({ color: 0x0c0d0e, roughness: 0.1, metalness: 0.6 }),
+  lens: new THREE.MeshStandardMaterial({ color: 0x0a1a22, roughness: 0.05, metalness: 0.9, emissive: 0x08202a }),
+  strap: new THREE.MeshStandardMaterial({ color: 0x1b1b1a, roughness: 0.9 }),
 };
 
-const teamMats = new Map<Team, Record<'cloth' | 'vest' | 'accent' | 'helmet', THREE.MeshStandardMaterial>>();
+const teamMats = new Map<Team, Record<'cloth' | 'joint' | 'vest' | 'accent' | 'helmet', THREE.MeshStandardMaterial>>();
 function mats(team: Team) {
   if (!teamMats.has(team)) {
     const p = PALETTE[team];
     teamMats.set(team, {
-      cloth: new THREE.MeshStandardMaterial({ color: p.cloth, roughness: 0.9 }),
+      cloth: new THREE.MeshStandardMaterial({ color: p.cloth, roughness: 0.92 }),
+      joint: new THREE.MeshStandardMaterial({ color: p.joint, roughness: 0.85 }),
       vest: new THREE.MeshStandardMaterial({ color: p.vest, roughness: 0.75 }),
       accent: new THREE.MeshStandardMaterial({ color: p.accent, roughness: 0.5, emissive: p.accent, emissiveIntensity: 0.35 }),
       helmet: new THREE.MeshStandardMaterial({ color: p.helmet, roughness: 0.55, metalness: 0.2 }),
@@ -38,7 +37,6 @@ function mats(team: Team) {
   return teamMats.get(team)!;
 }
 
-/** Merge several transformed primitives into one geometry. */
 function merged(parts: [THREE.BufferGeometry, number, number, number, number?, number?, number?][]) {
   const list = parts.map(([g, x, y, z, rx = 0, ry = 0, rz = 0]) => {
     const c = g.index ? g.toNonIndexed() : g.clone();
@@ -49,175 +47,278 @@ function merged(parts: [THREE.BufferGeometry, number, number, number, number?, n
   });
   return mergeGeometries(list)!;
 }
-
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 const cap = (r: number, l: number) => new THREE.CapsuleGeometry(r, l, 3, 8);
 const cyl = (r: number, h: number, s = 10) => new THREE.CylinderGeometry(r, r, h, s);
 
-/** Rifle geometry, pointing down -Z, origin at grip. Returns parts by material. */
-function rifleParts() {
-  return {
-    metal: merged([
-      [box(0.07, 0.09, 0.42), 0, 0.03, -0.12], // receiver
-      [cyl(0.018, 0.36), 0, 0.045, -0.5, Math.PI / 2], // barrel
-      [cyl(0.028, 0.07), 0, 0.045, -0.69, Math.PI / 2], // muzzle brake
-      [box(0.02, 0.025, 0.3), 0, 0.09, -0.12], // top rail
-      [box(0.012, 0.05, 0.012), 0, 0.1, -0.33], // front sight post
-      [box(0.025, 0.03, 0.03), 0, 0.105, -0.06], // optic mount
-      [box(0.05, 0.045, 0.1), 0, 0.14, -0.06], // red-dot housing
-    ]),
-    poly: merged([
-      [box(0.075, 0.08, 0.26), 0, 0.03, -0.38], // handguard
-      [box(0.045, 0.16, 0.075), 0, -0.07, -0.16, 0.25], // magazine
-      [box(0.045, 0.1, 0.05), 0, -0.05, 0.02, -0.3], // grip
-      [box(0.055, 0.09, 0.24), 0, 0.0, 0.2], // stock
-      [box(0.06, 0.12, 0.04), 0, -0.02, 0.32], // butt
-    ]),
-  };
-}
-
-function pistolParts() {
-  return {
-    metal: merged([
-      [box(0.04, 0.05, 0.2), 0, 0.05, -0.06], // slide
-      [cyl(0.012, 0.03), 0, 0.05, -0.17, Math.PI / 2],
-    ]),
-    poly: merged([
-      [box(0.036, 0.11, 0.05), 0, -0.02, 0.01, -0.2], // grip
-      [box(0.03, 0.02, 0.07), 0, 0.01, -0.06], // frame/trigger guard
-    ]),
-  };
-}
-
-let rifleGeo: ReturnType<typeof rifleParts> | null = null;
-let pistolGeo: ReturnType<typeof pistolParts> | null = null;
-export function gunMeshes(kind: 'rifle' | 'pistol'): THREE.Group {
-  const p = kind === 'rifle' ? (rifleGeo ??= rifleParts()) : (pistolGeo ??= pistolParts());
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(p.metal, shared.gun), new THREE.Mesh(p.poly, shared.gunPoly));
-  if (kind === 'rifle') {
-    const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.04, 0.035), shared.lens);
-    lens.position.set(0, 0.14, -0.009);
-    g.add(lens);
+/** Fitted gun clone (grip at origin, barrel -Z, metres). */
+export function gunModel(kind: 'rifle' | 'pistol', neon?: THREE.Material): THREE.Group {
+  const g = models()[kind].clone(true);
+  if (neon) {
+    const names = GUN_FIT[kind].neon ?? [];
+    g.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && names.includes(o.name)) (o as THREE.Mesh).material = neon;
+    });
   }
   return g;
 }
 
-// soldier geometry is shared by every bot of every team
-let soldierGeo: Record<string, THREE.BufferGeometry> | null = null;
-function soldierGeometry() {
-  if (soldierGeo) return soldierGeo;
-  const thigh = merged([[cap(0.085, 0.3), 0, -0.2, 0]]);
-  const shin = merged([[cap(0.075, 0.32), 0, -0.2, 0]]);
-  soldierGeo = {
-    thigh, shin,
-    knee: merged([[box(0.13, 0.12, 0.06), 0, -0.02, -0.07]]),
-    boot: merged([[box(0.13, 0.1, 0.26), 0, -0.4, -0.04]]),
-    hips: merged([[box(0.34, 0.2, 0.22), 0, 0, 0]]),
-    torso: merged([[cap(0.17, 0.22), 0, 0, 0]]),
-    vest: merged([
-      [box(0.38, 0.38, 0.27), 0, 0.02, 0],
-      [box(0.08, 0.11, 0.05), -0.1, -0.06, -0.15], [box(0.08, 0.11, 0.05), 0, -0.06, -0.15], [box(0.08, 0.11, 0.05), 0.1, -0.06, -0.15], // pouches
-      [box(0.28, 0.32, 0.12), 0, 0.04, 0.19], // backpack
-    ]),
-    collar: merged([[cyl(0.08, 0.08), 0, 0, 0]]),
-    head: merged([[new THREE.SphereGeometry(0.115, 12, 10), 0, 0, 0]]),
-    helmet: merged([
-      [new THREE.SphereGeometry(0.135, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), 0, 0.02, 0.005],
-      [box(0.2, 0.02, 0.06), 0, 0.03, -0.12], // brim
-    ]),
-    goggles: merged([[box(0.2, 0.05, 0.05), 0, 0.03, -0.1]]),
-    upperArm: merged([[cap(0.06, 0.2), 0, -0.14, 0]]),
-    foreArm: merged([[cap(0.05, 0.2), 0, -0.13, 0]]),
-    hand: merged([[box(0.07, 0.08, 0.09), 0, -0.27, 0]]),
-    band: merged([[cyl(0.066, 0.05), 0, -0.1, 0]]),
-  };
-  return soldierGeo;
+// ---------------------------------------------------------------------------
+// Animated soldier
+
+const UPPER = /spine_0[23]|neck|head|clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky/i;
+const LOCO = ['Idle_Loop', 'Jog_Fwd_Loop', 'Jog_Bwd_Loop', 'Jog_Left_Loop', 'Jog_Right_Loop',
+  'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Crouch_Bwd_Loop', 'Crouch_Left_Loop', 'Crouch_Right_Loop'] as const;
+const AIM = ['Pistol_Aim_Neutral', 'Pistol_Aim_Up', 'Pistol_Aim_Down', 'Pistol_Shoot', 'Pistol_Reload'] as const;
+type LocoId = (typeof LOCO)[number];
+type AimId = (typeof AIM)[number];
+
+interface Template {
+  scene: THREE.Object3D;
+  loco: Record<LocoId, THREE.AnimationClip>;
+  aim: Record<AimId, THREE.AnimationClip>;
+  death: THREE.AnimationClip[];
+}
+const templates = new Map<Team, Template>();
+
+function filterClip(c: THREE.AnimationClip, upper: boolean) {
+  const tracks = c.tracks.filter((t) => {
+    const bone = t.name.split('.')[0];
+    if (!upper && /pelvis|root/i.test(bone) && t.name.endsWith('.position')) return true;
+    return UPPER.test(bone) === upper;
+  });
+  return new THREE.AnimationClip(c.name + (upper ? '_up' : '_lo'), c.duration, tracks);
 }
 
-export interface SoldierModel {
-  root: THREE.Group;
-  body: THREE.Group; // crouch offset
-  upper: THREE.Group; // rotates with aim pitch
-  legL: THREE.Group; legR: THREE.Group;
-  kneeL: THREE.Group; kneeR: THREE.Group;
-  muzzle: THREE.Object3D;
-  rifle: THREE.Group;
-  pistol: THREE.Group;
-}
-
-export function buildSoldier(team: Team): SoldierModel {
-  const G = soldierGeometry();
+function template(team: Team): Template {
+  const hit = templates.get(team);
+  if (hit) return hit;
+  const src = models().soldier;
+  const scene = SkeletonUtils.clone(src.scene);
   const M = mats(team);
-  const mesh = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => {
+  const find = (n: string) => src.animations.find((a) => a.name === n)!;
+  const bones: Record<string, THREE.Bone> = {};
+  scene.traverse((o) => {
+    if ((o as THREE.Bone).isBone) bones[o.name] = o as THREE.Bone;
+    const m = o as THREE.SkinnedMesh;
+    if (m.isMesh) {
+      m.material = (m.material as THREE.Material).name === 'M_Joints' ? M.joint : M.cloth;
+      m.castShadow = true;
+      m.frustumCulled = false;
+    }
+  });
+
+  // pose in the aim stance to place gear and gun in model space, then parent to bones
+  const rest = new Map<THREE.Bone, [THREE.Vector3, THREE.Quaternion]>();
+  for (const b of Object.values(bones)) rest.set(b, [b.position.clone(), b.quaternion.clone()]);
+  const mixer = new THREE.AnimationMixer(scene);
+  mixer.clipAction(find('Pistol_Aim_Neutral')).play();
+  mixer.update(0.01);
+  scene.updateMatrixWorld(true);
+  const head = bones['Head'].getWorldPosition(new THREE.Vector3());
+  const chest = bones['spine_03'].getWorldPosition(new THREE.Vector3());
+  const pelvis = bones['pelvis'].getWorldPosition(new THREE.Vector3());
+  const put = (bone: string, obj: THREE.Object3D) => {
+    obj.traverse((o) => (o.castShadow = true));
+    scene.add(obj);
+    obj.updateMatrixWorld(true);
+    bones[bone].attach(obj);
+  };
+  const mesh = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => {
     const o = new THREE.Mesh(g, m);
     o.position.set(x, y, z);
-    o.castShadow = true;
     return o;
   };
-  const root = new THREE.Group();
-  root.rotation.order = 'YXZ'; // yaw first so death falls are relative to facing
-  const body = new THREE.Group();
-  root.add(body);
+  // the model faces +Z; head centre sits ~0.11m above the head bone
+  const hc = head.clone().add(new THREE.Vector3(0, 0.11, 0.02));
+  const helmetG = new THREE.Group();
+  helmetG.add(mesh(merged([
+    [new THREE.SphereGeometry(0.14, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), 0, 0.02, 0],
+    [box(0.21, 0.02, 0.07), 0, 0.03, 0.12],
+  ]), M.helmet, hc.x, hc.y, hc.z));
+  helmetG.add(mesh(merged([[box(0.2, 0.05, 0.05), 0, 0.0, 0.1]]), shared.goggle, hc.x, hc.y, hc.z));
+  helmetG.add(mesh(new THREE.PlaneGeometry(0.17, 0.035), shared.lens, hc.x, hc.y, hc.z + 0.126));
+  helmetG.add(mesh(merged([[cyl(0.1, 0.09, 12), 0, -0.1, 0]]), shared.strap, hc.x, hc.y, hc.z)); // balaclava collar
+  put('Head', helmetG);
+  const vest = new THREE.Group();
+  vest.add(mesh(merged([
+    [box(0.36, 0.36, 0.26), 0, 0, 0],
+    [box(0.08, 0.1, 0.05), -0.1, -0.09, 0.15], [box(0.08, 0.1, 0.05), 0, -0.09, 0.15], [box(0.08, 0.1, 0.05), 0.1, -0.09, 0.15],
+    [box(0.26, 0.3, 0.12), 0, 0.02, -0.18],
+  ]), M.vest, chest.x, chest.y - 0.08, chest.z + 0.01));
+  vest.add(mesh(merged([[box(0.37, 0.025, 0.27), 0, 0.1, 0]]), M.accent, chest.x, chest.y - 0.08, chest.z + 0.01));
+  put('spine_03', vest);
+  const belt = mesh(merged([[box(0.36, 0.08, 0.24), 0, 0, 0], [box(0.1, 0.12, 0.06), 0.16, -0.08, 0.02]]), shared.strap, pelvis.x, pelvis.y + 0.07, pelvis.z + 0.02);
+  put('pelvis', belt);
+  for (const s of ['l', 'r']) {
+    const hand = bones['hand_' + s].getWorldPosition(new THREE.Vector3());
+    put('hand_' + s, mesh(new THREE.SphereGeometry(0.05, 8, 6), shared.glove, hand.x, hand.y, hand.z));
+    const foot = bones['foot_' + s].getWorldPosition(new THREE.Vector3());
+    put('foot_' + s, mesh(merged([[box(0.11, 0.09, 0.24), 0, -0.05, 0.04]]), shared.boot, foot.x, foot.y, foot.z));
+    const up = bones['upperarm_' + s].getWorldPosition(new THREE.Vector3());
+    const lo = bones['lowerarm_' + s].getWorldPosition(new THREE.Vector3());
+    const band = mesh(cyl(0.055, 0.05), M.accent, 0, 0, 0);
+    band.position.copy(up).lerp(lo, 0.55);
+    band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), lo.clone().sub(up).normalize());
+    put('upperarm_' + s, band);
+  }
+  // guns: grip in the right hand, barrel pointing forward (+Z) between both hands
+  const hr = bones['hand_r'].getWorldPosition(new THREE.Vector3());
+  const hl = bones['hand_l'].getWorldPosition(new THREE.Vector3());
+  for (const kind of ['rifle', 'pistol'] as const) {
+    const holder = new THREE.Group();
+    holder.name = kind;
+    const gun = gunModel(kind);
+    gun.rotation.y = Math.PI; // fitted guns point -Z; the model faces +Z
+    holder.add(gun);
+    const mz = new THREE.Object3D();
+    mz.name = 'muzzle';
+    mz.position.copy(models().muzzle[kind]).applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+    holder.add(mz);
+    holder.position.set(hr.x * 0.6 + hl.x * 0.4, hr.y - 0.02, hr.z - (kind === 'rifle' ? 0.02 : 0.0));
+    holder.visible = kind === 'rifle';
+    put('hand_r', holder);
+  }
+  mixer.stopAllAction();
+  mixer.uncacheRoot(scene);
+  for (const [b, [p, q]] of rest) { b.position.copy(p); b.quaternion.copy(q); }
 
-  const leg = (x: number) => {
-    const hip = new THREE.Group();
-    hip.position.set(x, 0.92, 0);
-    hip.add(mesh(G.thigh, M.cloth));
-    const knee = new THREE.Group();
-    knee.position.set(0, -0.42, 0);
-    knee.add(mesh(G.shin, M.cloth), mesh(G.knee, shared.boot), mesh(G.boot, shared.boot));
-    hip.add(knee);
-    body.add(hip);
-    return { hip, knee };
+  const t: Template = {
+    scene,
+    loco: Object.fromEntries(LOCO.map((n) => [n, filterClip(find(n), false)])) as Template['loco'],
+    aim: Object.fromEntries(AIM.map((n) => [n, filterClip(find(n), true)])) as Template['aim'],
+    death: [find('Death01'), find('Death02')],
   };
-  const L = leg(-0.1), R = leg(0.1);
-  body.add(mesh(G.hips, M.cloth, 0, 0.95, 0));
-
-  const upper = new THREE.Group(); // pivot at the waist
-  upper.position.set(0, 1.02, 0);
-  body.add(upper);
-  upper.add(mesh(G.torso, M.cloth, 0, 0.27, 0), mesh(G.vest, M.vest, 0, 0.3, 0));
-  upper.add(mesh(G.collar, M.cloth, 0, 0.53, 0));
-  const headG = new THREE.Group();
-  headG.position.set(0, 0.64, 0);
-  headG.add(mesh(G.head, shared.skin), mesh(G.helmet, M.helmet), mesh(G.goggles, shared.goggle));
-  upper.add(headG);
-
-  // arms posed holding the rifle at the shoulder
-  const arm = (x: number, upRot: [number, number, number], foreRot: [number, number, number], band: boolean) => {
-    const sh = new THREE.Group();
-    sh.position.set(x, 0.45, 0);
-    sh.rotation.set(...upRot);
-    sh.add(mesh(G.upperArm, M.cloth));
-    if (band) sh.add(mesh(G.band, M.accent));
-    const el = new THREE.Group();
-    el.position.set(0, -0.28, 0);
-    el.rotation.set(...foreRot);
-    el.add(mesh(G.foreArm, M.cloth), mesh(G.hand, shared.glove));
-    sh.add(el);
-    upper.add(sh);
-  };
-  arm(0.22, [0.5, 0, 0.15], [1.25, 0, 0], true);
-  arm(-0.22, [1.0, 0.35, -0.2], [0.75, 0, 0], true);
-
-  const rifle = gunMeshes('rifle');
-  rifle.position.set(0.12, 0.36, -0.32);
-  rifle.scale.setScalar(1.1);
-  rifle.traverse((o) => (o.castShadow = true));
-  const pistol = gunMeshes('pistol');
-  pistol.position.set(0.05, 0.38, -0.5);
-  pistol.scale.setScalar(1.2);
-  pistol.visible = false;
-  upper.add(rifle, pistol);
-  const muzzle = new THREE.Object3D();
-  muzzle.position.set(0.12, 0.41, -1.1);
-  upper.add(muzzle);
-
-  return { root, body, upper, legL: L.hip, legR: R.hip, kneeL: L.knee, kneeR: R.knee, muzzle, rifle, pistol };
+  templates.set(team, t);
+  return t;
 }
 
-/** First-person arms + guns. */
+export interface SoldierState {
+  vx: number; vz: number; // world velocity
+  yaw: number; pitch: number;
+  crouch: number;
+  weapon: 'rifle' | 'pistol';
+  sinceShot: number;
+  reloading: boolean;
+}
+
+export class SoldierModel {
+  root = new THREE.Group();
+  muzzle!: THREE.Object3D;
+  rifle!: THREE.Object3D;
+  pistol!: THREE.Object3D;
+  private mixer: THREE.AnimationMixer;
+  private loco: Record<LocoId, THREE.AnimationAction>;
+  private aim: Record<AimId, THREE.AnimationAction>;
+  private deaths: THREE.AnimationAction[];
+  private dead = false;
+  private wasReloading = false;
+  private shootW = 0;
+  private lastShot = 99;
+
+  constructor(team: Team) {
+    const t = template(team);
+    const body = SkeletonUtils.clone(t.scene);
+    body.rotation.y = Math.PI; // model faces +Z, game forward is -Z
+    this.root.add(body);
+    body.traverse((o) => {
+      if (o.name === 'rifle') this.rifle = o;
+      if (o.name === 'pistol') this.pistol = o;
+    });
+    this.muzzle = this.rifle.getObjectByName('muzzle')!;
+    this.mixer = new THREE.AnimationMixer(body);
+    const act = (c: THREE.AnimationClip) => {
+      const a = this.mixer.clipAction(c);
+      a.setEffectiveWeight(0).play();
+      return a;
+    };
+    this.loco = Object.fromEntries(LOCO.map((n) => [n, act(t.loco[n])])) as SoldierModel['loco'];
+    this.aim = Object.fromEntries(AIM.map((n) => [n, act(t.aim[n])])) as SoldierModel['aim'];
+    for (const n of ['Pistol_Shoot', 'Pistol_Reload'] as const) {
+      this.aim[n].setLoop(THREE.LoopOnce, 1);
+      this.aim[n].clampWhenFinished = true;
+    }
+    this.deaths = t.death.map((c) => {
+      const a = this.mixer.clipAction(c);
+      a.setLoop(THREE.LoopOnce, 1);
+      a.clampWhenFinished = true;
+      return a;
+    });
+    // desync so squads don't move in lockstep
+    this.mixer.update(Math.random() * 2);
+  }
+
+  reset() {
+    this.dead = false;
+    for (const a of this.deaths) a.stop();
+    this.root.visible = true;
+  }
+
+  die() {
+    if (this.dead) return;
+    this.dead = true;
+    for (const a of [...Object.values(this.loco), ...Object.values(this.aim)]) a.setEffectiveWeight(0);
+    const d = this.deaths[Math.random() < 0.5 ? 0 : 1];
+    d.reset().setEffectiveWeight(1).play();
+  }
+
+  update(dt: number, s: SoldierState) {
+    this.rifle.visible = s.weapon === 'rifle';
+    this.pistol.visible = s.weapon === 'pistol';
+    this.muzzle = (s.weapon === 'rifle' ? this.rifle : this.pistol).getObjectByName('muzzle')!;
+    if (this.dead) { this.mixer.update(dt); return; }
+
+    // locomotion blend from velocity in the soldier's own frame
+    const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw);
+    const fwd = -(s.vx * sin + s.vz * cos);
+    const right = s.vx * cos - s.vz * sin;
+    const speed = Math.hypot(fwd, right);
+    const move = Math.min(1, speed / 1.2);
+    const n = speed || 1;
+    const wF = Math.max(0, fwd) / n, wB = Math.max(0, -fwd) / n, wR = Math.max(0, right) / n, wL = Math.max(0, -right) / n;
+    const c = Math.min(1, Math.max(0, s.crouch));
+    const set = (a: THREE.AnimationAction, w: number) => a.setEffectiveWeight(w);
+    const L = this.loco;
+    set(L.Idle_Loop, (1 - move) * (1 - c));
+    set(L.Jog_Fwd_Loop, move * wF * (1 - c));
+    set(L.Jog_Bwd_Loop, move * wB * (1 - c));
+    set(L.Jog_Left_Loop, move * wL * (1 - c));
+    set(L.Jog_Right_Loop, move * wR * (1 - c));
+    set(L.Crouch_Idle_Loop, (1 - move) * c);
+    set(L.Crouch_Fwd_Loop, move * wF * c);
+    set(L.Crouch_Bwd_Loop, move * wB * c);
+    set(L.Crouch_Left_Loop, move * wL * c);
+    set(L.Crouch_Right_Loop, move * wR * c);
+    const ts = THREE.MathUtils.clamp(speed / (c > 0.5 ? 1.6 : 3.4), 0.6, 1.5);
+    for (const id of LOCO) if (id !== 'Idle_Loop' && id !== 'Crouch_Idle_Loop') L[id].timeScale = ts;
+
+    // upper body: aim with pitch, shoot pulses, reload
+    const A = this.aim;
+    if (s.sinceShot < this.lastShot) {
+      A.Pistol_Shoot.reset().play();
+      this.shootW = 1;
+    }
+    this.lastShot = s.sinceShot;
+    this.shootW = Math.max(0, this.shootW - dt * 5);
+    if (s.reloading && !this.wasReloading) A.Pistol_Reload.reset().play();
+    this.wasReloading = s.reloading;
+    const r = s.reloading ? 1 : 0;
+    const up = THREE.MathUtils.clamp(s.pitch / 0.9, 0, 1), down = THREE.MathUtils.clamp(-s.pitch / 0.9, 0, 1);
+    const free = (1 - r) * (1 - this.shootW);
+    set(A.Pistol_Aim_Neutral, free * (1 - up - down));
+    set(A.Pistol_Aim_Up, free * up);
+    set(A.Pistol_Aim_Down, free * down);
+    set(A.Pistol_Shoot, (1 - r) * this.shootW);
+    set(A.Pistol_Reload, r);
+    this.mixer.update(dt);
+  }
+}
+
+export function buildSoldier(team: Team) {
+  return new SoldierModel(team);
+}
+
+/** First-person arms + guns (gun from the model registry, neon accent kept). */
 export function buildViewmodel(team: Team) {
   const M = mats(team);
   const sleeveGeo = cap(0.045, 0.34);
@@ -238,22 +339,22 @@ export function buildViewmodel(team: Team) {
     return g;
   };
   const neon = new THREE.MeshStandardMaterial({ color: 0xff6a00, emissive: 0xff4a00, emissiveIntensity: 1.3, roughness: 0.4 });
-  const trim = (parts: [number, number, number, number, number, number, number?][]) =>
-    new THREE.Mesh(merged(parts.map(([w, h, d, x, y, z, rx]) => [box(w, h, d), x, y, z, rx ?? 0] as [THREE.BufferGeometry, number, number, number, number])), neon);
+  const VM_SCALE = 1.0; // viewmodel units are a touch larger than metres
   const rifle = new THREE.Group();
-  rifle.add(gunMeshes('rifle'));
-  rifle.add(trim([
-    [0.074, 0.008, 0.42, 0, 0.074, -0.12], [0.074, 0.008, 0.42, 0, -0.014, -0.12], // receiver edges
-    [0.079, 0.008, 0.26, 0, 0.07, -0.38], [0.079, 0.008, 0.26, 0, -0.01, -0.38], // handguard edges
-    [0.049, 0.16, 0.008, 0, -0.07, -0.2, 0.25], // mag spine
-    [0.059, 0.008, 0.24, 0, 0.045, 0.2], // stock top
-  ]));
-  rifle.add(arm([0, -0.06, 0.02], [0.12, -0.3, 0.42])); // right hand on grip
-  rifle.add(arm([-0.01, -0.02, -0.36], [-0.2, -0.32, 0.1])); // left hand on handguard
+  const rg = gunModel('rifle', neon);
+  rg.scale.setScalar(VM_SCALE);
+  rifle.add(rg);
+  rifle.add(arm([0, -0.06, 0.02], [0.12, -0.3, 0.42]));
+  rifle.add(arm([-0.01, -0.03, -0.4], [-0.2, -0.32, 0.06]));
   const pistol = new THREE.Group();
-  pistol.add(gunMeshes('pistol'));
-  pistol.add(trim([[0.044, 0.006, 0.2, 0, 0.076, -0.06], [0.044, 0.006, 0.2, 0, 0.024, -0.06]]));
+  const pg = gunModel('pistol', neon);
+  pg.scale.setScalar(VM_SCALE);
+  pistol.add(pg);
   pistol.add(arm([0, -0.06, 0.03], [0.1, -0.3, 0.42]));
   pistol.add(arm([-0.03, -0.07, 0.02], [-0.18, -0.32, 0.38]));
-  return { rifle, pistol };
+  const m = models().muzzle;
+  return {
+    rifle, pistol,
+    muzzle: { rifle: m.rifle.clone().multiplyScalar(VM_SCALE), pistol: m.pistol.clone().multiplyScalar(VM_SCALE) },
+  };
 }

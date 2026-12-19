@@ -15,11 +15,11 @@ const GRAVITY = 18;
 const JUMP_VEL = 6.0;
 
 function buildViewmodels() {
-  const { rifle, pistol } = buildViewmodel('attack');
+  const { rifle, pistol, muzzle } = buildViewmodel('attack');
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex('flash'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   flash.scale.setScalar(0.22);
   flash.visible = false;
-  return { rifle, pistol, flash };
+  return { rifle, pistol, flash, muzzle };
 }
 
 export class Player extends Agent {
@@ -213,7 +213,8 @@ export class Player extends Agent {
     const f = this.vm.flash;
     f.visible = this.flashT > 0;
     if (f.visible) {
-      f.position.set(this.vmRoot.position.x, this.vmRoot.position.y + 0.01, this.vmRoot.position.z - (isRifle ? 0.53 : 0.18));
+      this.vmRoot.updateMatrix();
+      f.position.copy(this.vm.muzzle[this.current]).applyMatrix4(this.vmRoot.matrix);
       f.rotation.z = Math.random() * Math.PI;
     }
   }

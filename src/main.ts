@@ -6,6 +6,7 @@ import { Hud } from './hud';
 import { Input } from './input';
 import { applySurfaces, buildMap, BuiltMap } from './map';
 import { loadSurfaces } from './textures';
+import { loadModels } from './assets';
 import { Match, Settings, WIN_ROUNDS } from './match';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -75,7 +76,10 @@ function prepareWorld(): Promise<void> {
   if (map && size === texSize) return Promise.resolve();
   const job = (async () => {
     setLoading('Painting the town…', 0);
+    const modelsReady = loadModels();
     const S = await loadSurfaces(size, gfx.preset.aniso, (d, t) => setLoading(`Painting the town… ${d}/${t}`, d / t));
+    setLoading('Suiting up…', 1);
+    await modelsReady;
     texSize = size;
     if (!map) {
       map = buildMap(S, gfx.preset.extra);
