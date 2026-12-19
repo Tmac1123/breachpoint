@@ -30,16 +30,16 @@ export const PRESETS: Record<Quality, Preset> = {
 
 export const SUN_DIR = new THREE.Vector3(0.42, 0.85, 0.32).normalize();
 
-/** Warm grade: a touch more saturation and contrast, warm tint, soft vignette. */
+/** Sun-bleached grade: slightly muted colour, warm tint, soft vignette. */
 const GradeShader = {
   uniforms: { tDiffuse: { value: null } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
   fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
     void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb;
       float l = dot(c, vec3(.2126,.7152,.0722));
-      c = mix(vec3(l), c, 1.12);
-      c = (c - .5) * 1.06 + .5;
-      c *= vec3(1.03, 1.0, .96);
+      c = mix(vec3(l), c, 0.94);
+      c = (c - .5) * 1.05 + .5;
+      c *= vec3(1.04, 1.0, .93);
       float v = smoothstep(.95, .35, length(vUv - .5));
       c *= mix(.78, 1., v);
       gl_FragColor = vec4(clamp(c, 0., 1.), 1.); }`,
@@ -54,13 +54,13 @@ const SKY_FRAG = /* glsl */ `
   void main(){
     vec3 d = normalize(vDir);
     float h = max(d.y, 0.);
-    vec3 zen = vec3(0.06, 0.22, 0.62), hor = vec3(0.55, 0.68, 0.85);
+    vec3 zen = vec3(0.16, 0.34, 0.66), hor = vec3(0.78, 0.80, 0.80);
     vec3 col = mix(hor, zen, pow(h, 0.45));
     if (d.y < 0.) col = hor * 0.85;
     float sd = max(dot(d, sunDir), 0.);
     col += vec3(1., .92, .75) * pow(sd, 900.) * 40. + vec3(1., .85, .6) * pow(sd, 6.) * 0.25;
     vec2 p = d.xz / (d.y + 0.12) * 1.3;
-    float c = smoothstep(0.48, 0.78, fbm(p)) * smoothstep(0.0, 0.18, d.y);
+    float c = 0.6 * smoothstep(0.58, 0.85, fbm(p)) * smoothstep(0.0, 0.18, d.y);
     float lit = smoothstep(0.3, 0.8, fbm(p * 1.7 + 4.));
     vec3 cc = mix(vec3(0.62, 0.66, 0.74), vec3(1.15, 1.12, 1.05), lit);
     col = mix(col, cc, c);
@@ -119,9 +119,9 @@ export class Graphics {
     s.environment = pm.fromScene(envScene, 0.02).texture;
     s.environmentIntensity = 0.55;
     pm.dispose();
-    s.fog = new THREE.Fog(0xb4c6dc, 90, 320);
+    s.fog = new THREE.Fog(0xcfcfc8, 70, 300);
 
-    this.hemi = new THREE.HemisphereLight(0xcfe0ff, 0xc89a64, 0.9); // warm bounce off the sandy ground
+    this.hemi = new THREE.HemisphereLight(0xdde6ef, 0xc8a274, 0.9); // warm bounce off the sandy ground
     s.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xfff0d8, 3.8);
     this.sun.position.copy(SUN_DIR).multiplyScalar(80);

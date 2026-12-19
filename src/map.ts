@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { placeProps } from './props';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { World } from './physics';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -337,19 +338,6 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
     phys.add(new THREE.Vector3(x - 0.32, 0, z - 0.32), new THREE.Vector3(x + 0.32, 0.95, z + 0.32));
   }
 
-  // ---- potted plants
-  for (const [x, z] of [[-20, 29.3], [-2, 29.3], [16, 29.3], [-18, -29.3], [2, -29.3], [43.3, 20], [-43.3, -22], [-26, 9.3], [26, -9.3]]) {
-    const y = Math.abs(z) > MAP.maxZ - SIDEWALK ? CURB_H : 0;
-    const pot = new THREE.CylinderGeometry(0.32, 0.24, 0.6, 14);
-    pot.translate(x, y + 0.3, z);
-    push('pot', pot);
-    const bush = new THREE.IcosahedronGeometry(0.5, 2);
-    bush.scale(1, 0.9, 1);
-    bush.translate(x, y + 0.95, z);
-    push('leaf', bush);
-    phys.add(new THREE.Vector3(x - 0.32, 0, z - 0.32), new THREE.Vector3(x + 0.32, y + 0.6, z + 0.32));
-  }
-
   // ---- awnings over some ground-floor doors on the north and south rows
   for (const f of facades) {
     if (f.axis !== 'z' || (Math.round(f.a0) & 3) !== 0) continue;
@@ -473,6 +461,7 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
   zone(-40, 0x3d8bff);
   zone(40, 0xff8a3d);
 
+  placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP });
   root.add(buildSkyline(mats));
   return { group: root, world: phys, nav: new NavGrid(phys), materials: used };
 }

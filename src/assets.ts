@@ -13,6 +13,19 @@ export const MODEL_FILES = {
   pistol: 'models/pistol.glb',
 } as const;
 
+/** Props placed by src/props.ts (all CC0, see CREDITS.md). Same rule: swap the file, keep the name. */
+export const PROP_FILES = {
+  acunit: 'models/acunit.glb',
+  planter: 'models/planter.glb',
+  railplanter: 'models/railplanter.glb',
+  lamp: 'models/lamp.glb',
+  palm: 'models/palm.glb',
+  bush: 'models/bush.glb',
+  tree: 'models/tree.glb',
+  grass: 'models/grass.glb',
+} as const;
+export type PropId = keyof typeof PROP_FILES;
+
 declare const __MODEL_EXT__: string; // '.json' in the artifact build (glTF JSON copy of each .glb)
 const servedPath = (u: string) => (__MODEL_EXT__ === '.glb' ? u : u.replace(/\.glb$/, __MODEL_EXT__));
 
@@ -35,6 +48,7 @@ export interface LoadedModels {
   rifle: THREE.Group; // fitted: grip at origin, barrel down -Z, metres
   pistol: THREE.Group;
   muzzle: Record<'rifle' | 'pistol', THREE.Vector3>; // muzzle point in fitted space
+  props: Record<PropId, THREE.Object3D>;
 }
 
 let loaded: LoadedModels | null = null;
@@ -84,17 +98,22 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
   if (loaded) return Promise.resolve(loaded);
   if (pending) return pending;
   const loader = new GLTFLoader();
-  const urls = Object.values(MODEL_FILES);
+  const urls = [...Object.values(MODEL_FILES), ...Object.values(PROP_FILES)];
   let done = 0;
   const get = (u: string) =>
     loader.loadAsync(new URL(servedPath(u), document.baseURI).href).then((g) => {
       onProgress?.(++done, urls.length);
       return g;
     });
-  pending = Promise.all([get(MODEL_FILES.soldier), get(MODEL_FILES.rifle), get(MODEL_FILES.pistol)]).then(([soldier, r, p]) => {
+  const propIds = Object.keys(PROP_FILES) as PropId[];
+  pending = Promise.all([
+    Promise.all([get(MODEL_FILES.soldier), get(MODEL_FILES.rifle), get(MODEL_FILES.pistol)]),
+    Promise.all(propIds.map((id) => get(PROP_FILES[id]))),
+  ]).then(([[soldier, r, p], propG]) => {
     const rifle = fitGun(r.scene, GUN_FIT.rifle);
     const pistol = fitGun(p.scene, GUN_FIT.pistol);
-    loaded = { soldier, rifle: rifle.g, pistol: pistol.g, muzzle: { rifle: rifle.muzzle, pistol: pistol.muzzle } };
+    const props = Object.fromEntries(propIds.map((id, i) => [id, propG[i].scene])) as unknown as Record<PropId, THREE.Object3D>;
+    loaded = { soldier, rifle: rifle.g, pistol: pistol.g, muzzle: { rifle: rifle.muzzle, pistol: pistol.muzzle }, props };
     return loaded;
   });
   pending.catch(() => (pending = null));

@@ -114,20 +114,66 @@ function toSet(d: TexData, aniso: number): PbrSet {
 }
 
 /**
+ * Photo-scanned CC0 surfaces (Poly Haven / ambientCG, see CREDITS.md) that replace
+ * the generated ones. Files live in public/textures/: <name>_c (colour), _n (normal), _r (roughness).
+ */
+export const PHOTO_SURFACES: Partial<Record<SurfaceKey, { c: string; n: string; r: string }>> = {
+  cream: { c: 'cream_c', n: 'cream_n', r: 'cream_r' },
+  red: { c: 'red_c', n: 'cream_n', r: 'cream_r' },
+  sand: { c: 'sand_c', n: 'sand_n', r: 'sand_r' },
+  sandDark: { c: 'sandDark_c', n: 'sandDark_n', r: 'sandDark_r' },
+  floor: { c: 'floor_c', n: 'floor_n', r: 'floor_r' },
+  metal: { c: 'metal_c', n: 'metal_n', r: 'metal_r' },
+};
+
+const texLoader = new THREE.TextureLoader();
+function photoTex(name: string, srgb: boolean, aniso: number): Promise<THREE.Texture> {
+  return texLoader.loadAsync(new URL(`textures/${name}.jpg`, document.baseURI).href).then((t) => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = aniso;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  });
+}
+const photoCache = new Map<string, Promise<PbrSet>>();
+function photoSet(key: SurfaceKey, aniso: number): Promise<PbrSet> {
+  const f = PHOTO_SURFACES[key]!;
+  const id = key + aniso;
+  if (!photoCache.has(id)) {
+    photoCache.set(id, Promise.all([photoTex(f.c, true, aniso), photoTex(f.n, false, aniso), photoTex(f.r, false, aniso)])
+      .then(([map, normalMap, roughnessMap]) => ({ map, normalMap, roughnessMap })));
+  }
+  return photoCache.get(id)!;
+}
+
+/**
  * Generate every surface at the given size using a pool of Web Workers.
  * Falls back to the main thread if workers are unavailable.
  */
 export async function loadSurfaces(size: number, aniso: number, onProgress: (done: number, total: number) => void): Promise<SurfaceSet> {
-  const keys = Object.keys(SURFACES) as SurfaceKey[];
+  const all = Object.keys(SURFACES) as SurfaceKey[];
+  const photoKeys = all.filter((k) => PHOTO_SURFACES[k]);
+  const keys = all.filter((k) => !PHOTO_SURFACES[k]);
   // biggest jobs first so the pool finishes together
   keys.sort((a, b) => (SURFACES[b].max ?? 1e9) - (SURFACES[a].max ?? 1e9));
   const out = {} as SurfaceSet;
   let done = 0;
-  onProgress(0, keys.length);
+  const total = all.length;
+  onProgress(0, total);
   const finish = (d: TexData & { key: SurfaceKey }) => {
     out[d.key] = toSet(d, aniso);
-    onProgress(++done, keys.length);
+    onProgress(++done, total);
   };
+  const photos = Promise.all(photoKeys.map((k) => photoSet(k, aniso).then((set) => { out[k] = set; onProgress(++done, total); })))
+    .catch(() => { for (const k of photoKeys) if (!out[k]) finish({ key: k, ...genSurface(k, size) }); });
+  try {
+    await generated();
+  } finally {
+    await photos;
+  }
+  return out;
+
+  async function generated() {
   let workers: Worker[] = [];
   try {
     const n = Math.max(1, Math.min(keys.length, (navigator.hardwareConcurrency || 4) - 1, 6));
@@ -140,7 +186,7 @@ export async function loadSurfaces(size: number, aniso: number, onProgress: (don
       finish({ key, ...genSurface(key, size) });
       await new Promise((r) => setTimeout(r, 0)); // let the loading bar paint
     }
-    return out;
+    return;
   }
   const queue = keys.slice();
   try {
@@ -158,5 +204,5 @@ export async function loadSurfaces(size: number, aniso: number, onProgress: (don
     // a worker failed (blocked by the host page, for example): finish the rest here
     for (const key of keys) if (!out[key]) finish({ key, ...genSurface(key, size) });
   }
-  return out;
+  }
 }
