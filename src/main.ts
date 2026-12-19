@@ -94,7 +94,8 @@ function prepareWorld(): Promise<void> {
   })();
   job.catch((e) => {
     console.error(e);
-    $('loadtext').textContent = 'Could not load the game files. Reload the page to try again.';
+    const why = e instanceof Error ? e.message : String(e);
+    $('loadtext').textContent = `Could not load the game files (${why.slice(0, 120)}). Reload the page to try again.`;
   });
   loading = job.finally(() => { loading = null; });
   return loading;
