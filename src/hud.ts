@@ -65,7 +65,7 @@ export class Hud {
     this.timer.classList.toggle('low', t <= 10);
     this.sA.textContent = String(scoreA);
     this.sD.textContent = String(scoreD);
-    const dots = (team: string) => agents.filter((a) => a.team === team).map((a) => `<i class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}"></i>`).join('');
+    const dots = (team: string) => agents.filter((a) => a.team === team).map((a) => `<i class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}">${a.isPlayer ? '★' : a.name[0]}</i>`).join('');
     this.aliveA.innerHTML = dots('attack');
     this.aliveD.innerHTML = dots('defend');
   }

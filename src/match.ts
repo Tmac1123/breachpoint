@@ -8,12 +8,14 @@ import { BuiltMap, SPAWNS } from './map';
 import { rayBox, raySphere } from './physics';
 import { Player, RUN_SPEED } from './player';
 import { Sfx } from './audio';
+import type { Quality } from './graphics';
 
 export interface Settings {
   difficulty: DifficultyId;
   teamSize: number;
   sensitivity: number;
-  quality: 'low' | 'high';
+  quality: Quality;
+  autoRes: boolean;
   volume: number;
 }
 
@@ -175,6 +177,8 @@ export class Match {
     if (a instanceof Player) {
       a.onFired();
       a.muzzleWorld(_m);
+      this.fx.muzzleLight(_m);
+      this.fx.casing(_m, _h.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw)));
       this.sfx.shot(w.def.id);
     } else {
       a.shotIndex++;

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { Agent, RADIUS, Team } from './agent';
+import { Agent, CROUCH_DROP, RADIUS, Team } from './agent';
 import { HOLDS, LANES, NavGrid } from './map';
 import { World } from './physics';
+import { buildSoldier, SoldierModel } from './models';
 
 export type DifficultyId = 'easy' | 'normal' | 'hard';
 
@@ -31,8 +32,6 @@ export interface BotCtx {
   fire(a: Agent): void;
 }
 
-const TEAM_COLOR: Record<Team, number> = { attack: 0x3b6fd6, defend: 0xd9772c };
-const TEAM_DARK: Record<Team, number> = { attack: 0x1f3c78, defend: 0x7a3d12 };
 
 const _v = new THREE.Vector3();
 const _a = new THREE.Vector3();
@@ -41,43 +40,8 @@ const _b = new THREE.Vector3();
 const RUN = 5.0;
 const GRAVITY = 18;
 
-/** Simple blocky soldier. Built from boxes so it costs a handful of draw calls. */
-function buildModel(team: Team) {
-  const root = new THREE.Group();
-  const body = new THREE.Group(); // moves down when crouching
-  root.add(body);
-  const cloth = new THREE.MeshLambertMaterial({ color: TEAM_COLOR[team] });
-  const dark = new THREE.MeshLambertMaterial({ color: TEAM_DARK[team] });
-  const skin = new THREE.MeshLambertMaterial({ color: 0xc99a74 });
-  const gunMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
-
-  const legGeo = new THREE.BoxGeometry(0.2, 0.85, 0.22);
-  legGeo.translate(0, -0.425, 0);
-  const legL = new THREE.Mesh(legGeo, dark);
-  const legR = new THREE.Mesh(legGeo, dark);
-  legL.position.set(-0.12, 0.85, 0);
-  legR.position.set(0.12, 0.85, 0);
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, 0.3), cloth);
-  torso.position.y = 1.15;
-  const vest = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.36, 0.34), dark);
-  vest.position.y = 1.2;
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.28, 0.26), skin);
-  head.position.y = 1.6;
-  const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.13, 0.3), dark);
-  helmet.position.y = 1.74;
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.5), cloth);
-  arm.position.set(0.18, 1.25, -0.25);
-  const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.7), gunMat);
-  gun.position.set(0.12, 1.3, -0.5);
-  body.add(legL, legR, torso, vest, head, helmet, arm, gun);
-  const muzzle = new THREE.Object3D();
-  muzzle.position.set(0.12, 1.32, -0.88);
-  body.add(muzzle);
-  return { root, body, legL, legR, muzzle };
-}
-
 export class Bot extends Agent {
-  model: ReturnType<typeof buildModel>;
+  model: SoldierModel;
   diff: Difficulty;
   private path: THREE.Vector3[] = [];
   private pathIdx = 0;
@@ -107,7 +71,7 @@ export class Bot extends Agent {
   constructor(name: string, team: Team, diff: Difficulty) {
     super(name, team);
     this.diff = diff;
-    this.model = buildModel(team);
+    this.model = buildSoldier(team);
   }
 
   /** Called at round start with this bot's plan. */
@@ -174,8 +138,12 @@ export class Bot extends Agent {
     const m = this.model;
     if (!this.alive) {
       this.deadT += dt;
-      m.root.rotation.x = Math.min(Math.PI / 2, this.deadT * 6) * -1;
-      m.root.position.y = this.pos.y - Math.min(0.2, this.deadT);
+      // fall backwards with a little ease-out, knees buckle
+      const k = Math.min(1, this.deadT * 2.6);
+      const e = 1 - (1 - k) * (1 - k);
+      m.root.rotation.x = e * 1.45;
+      m.root.position.y = this.pos.y + Math.sin(e * Math.PI) * 0.15 - e * 0.05;
+      m.kneeL.rotation.x = m.kneeR.rotation.x = e * 0.9;
       if (this.deadT > 6) m.root.visible = false;
       return;
     }
@@ -346,12 +314,19 @@ export class Bot extends Agent {
     // animate model
     const spd = Math.hypot(this.vel.x, this.vel.z);
     this.walkPhase += spd * dt * 2.2;
-    const swing = Math.sin(this.walkPhase) * Math.min(1, spd / 3) * 0.6;
-    m.legL.rotation.x = swing;
-    m.legR.rotation.x = -swing;
+    const amt = Math.min(1, spd / 3);
+    const swing = Math.sin(this.walkPhase) * amt * 0.65;
+    const c = this.crouch;
+    m.legL.rotation.x = swing - c * 1.1;
+    m.legR.rotation.x = -swing - c * 0.5;
+    m.kneeL.rotation.x = Math.max(0, -Math.sin(this.walkPhase)) * amt * 0.9 + c * 1.9;
+    m.kneeR.rotation.x = Math.max(0, Math.sin(this.walkPhase)) * amt * 0.9 + c * 1.2;
     m.root.position.copy(this.pos);
-    m.root.rotation.y = this.yaw;
-    m.body.position.y = -this.crouch * 0.5;
+    m.root.rotation.set(0, this.yaw, 0);
+    m.body.position.y = -c * CROUCH_DROP + Math.abs(Math.cos(this.walkPhase)) * amt * 0.04;
+    m.upper.rotation.x = this.pitch * 0.8 + c * 0.15;
+    m.rifle.visible = this.current === 'rifle';
+    m.pistol.visible = this.current === 'pistol';
   }
 
   private aimHead = false;

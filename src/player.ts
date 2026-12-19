@@ -3,6 +3,8 @@ import { Agent, RADIUS, STAND_H } from './agent';
 import { Input } from './input';
 import { World } from './physics';
 import { WeaponId } from './weapons';
+import { buildViewmodel } from './models';
+import { spriteTex } from './textures';
 
 export const RUN_SPEED = 5.6;
 const WALK_SPEED = 2.9;
@@ -12,32 +14,10 @@ const AIR_ACCEL = 10;
 const GRAVITY = 18;
 const JUMP_VEL = 6.0;
 
-function box(w: number, h: number, d: number, color: number, x: number, y: number, z: number) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color }));
-  m.position.set(x, y, z);
-  return m;
-}
-
-/** First-person gun models, drawn in their own pass so they never clip into walls. */
 function buildViewmodels() {
-  const rifle = new THREE.Group();
-  rifle.add(
-    box(0.06, 0.08, 0.5, 0x2a2a2a, 0, 0, -0.1), // receiver
-    box(0.035, 0.035, 0.32, 0x1a1a1a, 0, 0.01, -0.5), // barrel
-    box(0.05, 0.14, 0.07, 0x3a2a1a, 0, -0.1, -0.08), // magazine
-    box(0.05, 0.1, 0.22, 0x4a3420, 0, -0.02, 0.24), // stock
-    box(0.04, 0.09, 0.05, 0x1a1a1a, 0, -0.08, 0.07), // grip
-    box(0.02, 0.03, 0.2, 0x111111, 0, 0.06, -0.12), // rail
-  );
-  const pistol = new THREE.Group();
-  pistol.add(
-    box(0.045, 0.06, 0.22, 0x333333, 0, 0, -0.08),
-    box(0.04, 0.11, 0.05, 0x222222, 0, -0.07, 0.0),
-  );
-  const flash = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.16, 0.16),
-    new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }),
-  );
+  const { rifle, pistol } = buildViewmodel('attack');
+  const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex('flash'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  flash.scale.setScalar(0.22);
   flash.visible = false;
   return { rifle, pistol, flash };
 }
@@ -48,6 +28,7 @@ export class Player extends Agent {
   vmCamera: THREE.PerspectiveCamera;
   private vm = buildViewmodels();
   private vmRoot = new THREE.Group();
+  vmSun = new THREE.DirectionalLight(0xffe4bd, 2.6);
   recoilPitch = 0;
   recoilYaw = 0;
   private bob = 0;
@@ -56,17 +37,20 @@ export class Player extends Agent {
   private switchT = 0;
   sensitivity = 1;
   fireRequest = false;
+  private swayX = 0;
+  private swayY = 0;
+  private lookDX = 0;
+  private lookDY = 0;
 
   constructor(aspect: number) {
     super('You', 'attack', true);
-    this.camera = new THREE.PerspectiveCamera(78, aspect, 0.05, 200);
+    this.camera = new THREE.PerspectiveCamera(78, aspect, 0.05, 500);
     this.vmCamera = new THREE.PerspectiveCamera(60, aspect, 0.01, 10);
-    this.vmScene.add(new THREE.HemisphereLight(0xffffff, 0x554433, 2.2));
-    const dl = new THREE.DirectionalLight(0xffffff, 1.2);
-    dl.position.set(1, 2, 1);
-    this.vmScene.add(dl);
+    this.vmScene.add(new THREE.HemisphereLight(0xdbe8ff, 0x6b5d4c, 0.6));
+    this.vmSun.position.set(0.6, 1, 0.4);
+    this.vmScene.add(this.vmSun);
     this.vmRoot.add(this.vm.rifle, this.vm.pistol);
-    this.vmRoot.scale.setScalar(0.75);
+    this.vmRoot.scale.setScalar(0.62);
     this.vmScene.add(this.vmRoot);
     this.vmScene.add(this.vm.flash);
     this.setWeaponModel();
@@ -98,6 +82,8 @@ export class Player extends Agent {
   update(dt: number, input: Input, world: World, frozen: boolean, onReload: () => void) {
     // look
     const s = 0.0022 * this.sensitivity;
+    this.lookDX = input.dx;
+    this.lookDY = input.dy;
     this.yaw -= input.dx * s;
     this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - input.dy * s));
 
@@ -215,12 +201,15 @@ export class Player extends Agent {
     const isRifle = this.current === 'rifle';
     const bx = Math.sin(this.bob) * 0.012 * Math.min(1, spd / 3);
     const by = Math.abs(Math.cos(this.bob)) * 0.01 * Math.min(1, spd / 3);
+    // gentle sway against mouse movement
+    this.swayX += (-this.lookDX * 0.00035 - this.swayX) * Math.min(1, dt * 10);
+    this.swayY += (this.lookDY * 0.00035 - this.swayY) * Math.min(1, dt * 10);
     this.vmRoot.position.set(
-      (isRifle ? 0.2 : 0.16) + bx,
-      (isRifle ? -0.2 : -0.16) - by - reload * 0.12 - sw * 0.25,
-      (isRifle ? -0.42 : -0.34) + this.kick * 0.03,
+      (isRifle ? 0.16 : 0.13) + bx + this.swayX,
+      (isRifle ? -0.165 : -0.14) - by - reload * 0.12 - sw * 0.25 + this.swayY,
+      (isRifle ? -0.36 : -0.34) + this.kick * 0.03,
     );
-    this.vmRoot.rotation.set(this.kick * 0.06 + reload * 0.5, 0, reload * 0.4);
+    this.vmRoot.rotation.set(this.kick * 0.05 + reload * 0.5, this.swayX * 2, reload * 0.4);
     const f = this.vm.flash;
     f.visible = this.flashT > 0;
     if (f.visible) {

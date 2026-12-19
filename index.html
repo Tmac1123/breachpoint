@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Breachpoint</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%2311151b%22/%3E%3Cpath d=%22M8 3v10M3 8h10%22 stroke=%22%23ff8a3d%22 stroke-width=%222%22/%3E%3C/svg%3E" />
-<meta name="claude:search" content="Breachpoint is a browser first-person tactical team shooter. Play rounds against AI bots on a three-lane dockyard map with a rifle and pistol, first team to 7 rounds wins. Low-poly blocky look, built to run smoothly on laptops." />
+<meta name="claude:search" content="Breachpoint is a browser first-person tactical team shooter. Play rounds against AI bots in a sunny sandstone town with a rifle and pistol, first team to 7 rounds wins. Stylized low-poly look with quality presets and auto resolution so it runs smoothly on laptops." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet" />
 <style>
@@ -52,18 +52,23 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
 #dmg{position:absolute;inset:0;opacity:0;box-shadow:inset 0 0 140px rgba(200,0,0,.65)}
 .bar{position:absolute;bottom:18px;display:flex;align-items:baseline;gap:8px;background:var(--panel);padding:8px 16px;border-radius:8px}
 #hpbox{left:18px}#hpbox.low .num{color:#ff5a5a}
+.ico{font-size:24px;color:#ffd27a}.res{font:700 18px 'Chakra Petch';opacity:.8}
+.bar{background:linear-gradient(90deg,rgba(14,18,24,.8),rgba(14,18,24,.4))}
 #ammobox{right:18px}
 .num{font-size:34px;font-weight:700;line-height:1}
 .lbl{font-size:13px;opacity:.7}
-#top{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:14px;background:var(--panel);padding:6px 16px;border-radius:8px}
-#top .sc{font:700 28px 'Chakra Petch'}
+#top{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:stretch;gap:6px}
+#top .mid{display:flex;flex-direction:column;align-items:center;background:rgba(14,18,24,.85);border-radius:6px;padding:2px 12px;min-width:84px}
+#top .mid div{display:flex;gap:14px}
+#top .sc{font:700 18px 'Chakra Petch'}
 #scoreA{color:var(--a)}#scoreD{color:var(--d)}
-#timer{font:700 22px 'Chakra Petch';min-width:3.2em;text-align:center}
+#timer{font:700 24px 'Chakra Petch';line-height:1.1}
 #timer.low{color:#ff5a5a}
-.dots{display:flex;gap:4px}
-.dots i{width:10px;height:14px;border-radius:2px;background:currentColor}
-.dots i.dead{opacity:.2}.dots i.me{outline:2px solid #fff}
-#aliveA{color:var(--a)}#aliveD{color:var(--d)}
+.dots{display:flex;gap:3px}
+.dots i{width:30px;height:38px;border-radius:4px;display:grid;place-items:center;font:700 15px 'Chakra Petch';font-style:normal;color:#fff;border-bottom:3px solid rgba(0,0,0,.35)}
+#aliveA i{background:linear-gradient(#3f78d8,#24477f)}#aliveD i{background:linear-gradient(#e0802f,#8a4514)}
+.dots i.dead{background:#2a2f36!important;color:#69707a;opacity:.7}
+.dots i.me{outline:2px solid #fff;outline-offset:-2px}
 #feed{position:absolute;top:12px;right:14px;display:flex;flex-direction:column;gap:4px;align-items:flex-end;font-size:14px;font-weight:600}
 #feed div{background:var(--panel);padding:3px 10px;border-radius:4px}
 #feed div.mine{outline:1px solid #ffd27a}
@@ -87,14 +92,14 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
 
 <div id="hud">
   <canvas id="radar" width="170" height="170"></canvas>
-  <div id="top"><div class="dots" id="aliveA"></div><span class="sc" id="scoreA">0</span><span id="timer">1:45</span><span class="sc" id="scoreD">0</span><div class="dots" id="aliveD"></div></div>
+  <div id="top"><div class="dots" id="aliveA"></div><div class="mid"><span id="timer">1:45</span><div><span class="sc" id="scoreA">0</span><span class="sc" id="scoreD">0</span></div></div><div class="dots" id="aliveD"></div></div>
   <div id="feed"></div>
   <div id="center"></div><div id="sub"></div>
   <div id="cross"><i></i><i></i><i></i><i></i></div>
   <div id="hitm"></div>
   <div id="dmg"></div>
-  <div class="bar" id="hpbox"><span class="num" id="hp">100</span><span class="lbl">health</span></div>
-  <div class="bar" id="ammobox"><span class="num" id="ammo">30</span><span class="lbl">/ <span id="reserve">90</span> · <span id="wname"></span></span></div>
+  <div class="bar" id="hpbox"><span class="ico">✚</span><span class="num" id="hp">100</span></div>
+  <div class="bar" id="ammobox"><span class="num" id="ammo">30</span><span class="res">| <span id="reserve">90</span></span><span class="lbl" id="wname"></span></div>
   <div id="fps"></div>
   <div id="spec"></div>
   <div id="board"></div>
@@ -127,10 +132,11 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
       <h2 style="margin:0 0 14px;font-size:22px">Match settings</h2>
       <label>Bots skill <select id="difficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select></label>
       <label>Team size <select id="teamSize"><option value="1">1 vs 1</option><option value="3">3 vs 3</option><option value="5" selected>5 vs 5</option></select></label>
-      <label>Graphics <select id="quality"><option value="low">Low (fastest)</option><option value="high" selected>High</option></select></label>
+      <label>Graphics <select id="quality"><option value="low">Low (fastest)</option><option value="medium">Medium</option><option value="high" selected>High</option><option value="ultra">Ultra</option></select></label>
+      <label>Auto resolution <select id="autoRes"><option value="1" selected>On (keeps fps smooth)</option><option value="0">Off</option></select></label>
       <label>Sensitivity <input type="range" id="sensitivity" min="0.2" max="3" step="0.05" value="1" /></label>
       <label>Volume <input type="range" id="volume" min="0" max="1" step="0.05" value="0.6" /></label>
-      <p class="lbl">Tip: on an older laptop pick Low graphics and watch the fps counter in the bottom left.</p>
+      <p class="lbl">Auto resolution lowers the render scale when frames slow down, so the game stays smooth. The fps counter is in the bottom left.</p>
     </div>
   </div>
 </div>
