@@ -10,7 +10,9 @@ const RATIO = +(process.env.RATIO || 0.35);
 const doc = await io.read(basePath);
 const root = doc.getRoot();
 const byName = new Map(root.listNodes().map((n) => [n.getName(), n]));
-root.listAnimations()[0]?.setName(process.env.BASE_NAME || 'Idle');
+// BASE_NAME=- drops the base file's own clip (use it for its mesh only)
+if (process.env.BASE_NAME === '-') root.listAnimations()[0]?.dispose();
+else root.listAnimations()[0]?.setName(process.env.BASE_NAME || 'Idle');
 for (const a of root.listAnimations()) if (a.listChannels().length === 0) a.dispose();
 for (const spec of clips) {
   const [name, path] = spec.split('=');
@@ -33,8 +35,9 @@ for (const spec of clips) {
   for (const n of root.listNodes()) if (!before.has(n)) n.dispose();
   for (const s of root.listScenes()) if (!before2.has(s)) s.dispose();
 }
-// strip root motion: remove the hips' linear XZ drift, keep the bob/sway
+// strip root motion: remove the hips' linear XZ drift, keep the bob/sway (deaths keep theirs: the body falls forward)
 for (const a of root.listAnimations()) for (const c of a.listChannels()) {
+  if (/^Death/.test(a.getName())) continue;
   if (!/Hips$/.test(c.getTargetNode().getName()) || c.getTargetPath() !== 'translation') continue;
   const s = c.getSampler(), inp = s.getInput(), o = s.getOutput();
   const o2 = o.clone(); s.setOutput(o2);

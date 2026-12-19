@@ -20,3 +20,10 @@ All third-party art in Breachpoint is CC0 (public domain). Credit isn't required
 Models were trimmed and compressed with gltf-transform; textures were resized to 1K and colour-levelled.
 
 Soldier gear (helmet, goggles, vest, belt, boots), the town, textures, sky and sounds are generated in code.
+
+## Karambit knife
+- Model and its five finish textures: supplied by Tyler (karambit.zip, author "Ilias" per the file metadata). No license file was included; finish names in game are our own (Standard, Woodland, Jade, Fang, Dusk).
+- Converted with `tools/knife-asset.mjs` (simplified to ~13k triangles, textures as 1K webp).
+
+## Extra Mixamo animations
+- Rifle 8-way locomotion pack, pistol idle, Stabbing, Throw (Mixamo, Adobe). Packed into `soldier.glb` with `tools/mixamo-asset.mjs`.

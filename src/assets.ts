@@ -9,6 +9,7 @@ import type { GunId } from './weapons';
 export const MODEL_FILES = {
   soldier: 'models/soldier.glb', // defenders' character + every soldier animation
   soldierAttack: 'models/soldier_attack.glb', // attackers' character (mesh only, same Mixamo rig)
+  knife: 'models/knife_karambit.glb', // karambit (Tyler's model); finishes are models/knife/<skin>_{blade,handle}.webp
 } as const;
 
 /**
@@ -51,6 +52,7 @@ export interface LoadedGun {
 export interface LoadedModels {
   soldier: GLTF;
   soldierAttack: GLTF;
+  knife: GLTF;
   guns: Record<GunId, LoadedGun>;
   props: Record<PropId, THREE.Object3D>;
 }
@@ -138,15 +140,16 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
   pending = Promise.all([
     get(MODEL_FILES.soldier),
     get(MODEL_FILES.soldierAttack),
+    get(MODEL_FILES.knife),
     Promise.all(gunUrls.map(get)),
     Promise.all(propIds.map((id) => get(PROP_FILES[id]))),
-  ]).then(([soldier, soldierAttack, gunG, propG]) => {
+  ]).then(([soldier, soldierAttack, knife, gunG, propG]) => {
     const guns = Object.fromEntries(GUN_IDS.map((id, i) => {
       const near = fitGun(gunG[i * 2]), far = fitGun(gunG[i * 2 + 1]);
       return [id, { near: near.g, far: far.g, muzzle: near.muzzle }];
     })) as Record<GunId, LoadedGun>;
     const props = Object.fromEntries(propIds.map((id, i) => [id, propG[i].scene])) as unknown as Record<PropId, THREE.Object3D>;
-    loaded = { soldier, soldierAttack, guns, props };
+    loaded = { soldier, soldierAttack, knife, guns, props };
     return loaded;
   });
   pending.catch(() => (pending = null));

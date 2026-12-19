@@ -12,6 +12,7 @@ import { rayBox, raySphere } from './physics';
 import { Player, RUN_SPEED } from './player';
 import { Sfx } from './audio';
 import type { Quality } from './graphics';
+import type { KnifeSkin } from './skins';
 
 export interface Settings {
   difficulty: DifficultyId;
@@ -20,6 +21,7 @@ export interface Settings {
   quality: Quality;
   autoRes: boolean;
   volume: number;
+  knifeSkin: KnifeSkin;
 }
 
 export const WIN_ROUNDS = 7;
@@ -115,6 +117,7 @@ export class Match {
   ) {
     this.player = new Player(aspect);
     this.player.sensitivity = settings.sensitivity;
+    this.player.setKnifeSkin(settings.knifeSkin);
     this.nades = new Grenades(scene);
     this.nades.onPop = (n) => this.pop(n);
     this.nades.onBounce = (n) => this.sfx.bounce(this.player.camera, n.pos, n.type === 'molotov');
@@ -135,6 +138,7 @@ export class Match {
       throwNade: (b, type, at) => this.botThrow(b, type, at),
       fireAt: (p) => this.nades.fireAt(p)?.pos ?? null,
       attackSite: () => this.charge.site,
+      knife: (b) => this.knife(b, false),
       objective: (b) => this.objectiveFor(b),
     };
     scene.add(this.chargeObj);
@@ -598,7 +602,7 @@ export class Match {
       const tb = rayBox(_o, _aim, e.bodyMin(_bmin).subScalar(0.12), e.bodyMax(_bmax).addScalar(0.12), best).t;
       if (tb < best) { best = tb; victim = e; }
     }
-    this.sfx.knifeSwing(heavy);
+    if (a.isPlayer) this.sfx.knifeSwing(heavy);
     if (victim) {
       // behind: the victim faces the same way the attacker is swinging
       victim.forward(_d);
@@ -644,6 +648,7 @@ export class Match {
       const hd = Math.hypot(dx, dz) || 1;
       b.yaw = Math.atan2(-dx, -dz);
       _m.set((dx / hd) * v * c, v * Math.sin(ang), (dz / hd) * v * c);
+      b.model.gesture('throw');
       this.throwNade(b, type, _m);
       return true;
     }

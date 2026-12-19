@@ -51,10 +51,15 @@ const GUN_IDS = Object.keys(GUN_FILES) as GunId[];
 // Animated soldier
 
 /** Clips packed into soldier.glb (Mixamo, root motion removed by the asset script). */
-const LOCO = ['Idle', 'Walk', 'Back', 'Run', 'StrafeL', 'StrafeR', 'CrouchIdle', 'CrouchWalk'] as const;
+const LOCO = ['Idle', 'Walk', 'Back', 'WalkL', 'WalkR', 'Run', 'RunBack', 'RunL', 'RunR', 'CrouchIdle', 'CrouchWalk', 'CrouchBack', 'CrouchL', 'CrouchR', 'Jump'] as const;
 type LocoId = (typeof LOCO)[number];
-/** Ground speed (m/s) each clip was authored at, for matching foot speed. */
-const CLIP_SPEED: Partial<Record<LocoId, number>> = { Walk: 1.2, Back: 1.2, Run: 3.1, StrafeL: 1.4, StrafeR: 0.75, CrouchWalk: 1.4 };
+/** Ground speed (m/s) each clip was authored at (measured from Mixamo root motion), for matching foot speed. */
+const CLIP_SPEED: Partial<Record<LocoId, number>> = {
+  Walk: 1.9, Back: 1.9, WalkL: 1.9, WalkR: 1.9, Run: 4.8, RunBack: 4.8, RunL: 4.8, RunR: 4.8,
+  CrouchWalk: 2, CrouchBack: 2, CrouchL: 2, CrouchR: 2,
+};
+const DEATHS = ['Death', 'DeathBack', 'DeathHead', 'DeathSide'] as const;
+export type Gesture = 'stab' | 'throw';
 const UPPER = /Spine1|Spine2|Neck|Head|Shoulder|Arm|Hand/;
 
 /** Mixamo characters are ~1.79m; drawn at the game's 2.1m stand height (see agent.ts). */
@@ -67,7 +72,9 @@ interface Template {
   loco: Record<LocoId, THREE.AnimationClip>;
   fire: THREE.AnimationClip;
   reload: THREE.AnimationClip;
-  death: THREE.AnimationClip;
+  pistol: THREE.AnimationClip;
+  gestures: Record<Gesture, THREE.AnimationClip>;
+  deaths: THREE.AnimationClip[];
 }
 const templates = new Map<Team, Template>();
 
@@ -133,6 +140,7 @@ function template(team: Team): Template {
   const palmL = wp('LeftHand').lerp(wp('LeftHandMiddle1'), 0.55);
   const dir = palmL.clone().sub(palmR).normalize();
   const rot = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), dir, new THREE.Vector3(0, 1, 0)));
+  const pistols: THREE.Group[] = [];
   for (const id of GUN_IDS) {
     const holder = new THREE.Group();
     holder.name = 'gun:' + id;
@@ -144,19 +152,33 @@ function template(team: Team): Template {
     holder.position.copy(palmR);
     holder.quaternion.copy(rot);
     holder.visible = id === 'ak47';
-    put('RightHand', holder);
+    if (GUNS[id].id === 'pistol') pistols.push(holder);
+    else put('RightHand', holder);
+  }
+  // pistols: posed in the two-handed pistol stance, barrel straight ahead (the model faces +Z)
+  mixer.stopAllAction();
+  for (const [b, [p, q]] of rest) { b.position.copy(p); b.quaternion.copy(q); }
+  mixer.clipAction(find('PistolIdle')).play();
+  mixer.update(0.3);
+  scene.updateMatrixWorld(true);
+  const gripR = wp('RightHand').lerp(wp('RightHandMiddle1'), 0.55);
+  const fwd = new THREE.Vector3(0, -0.06, 1).normalize();
+  const prot = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), fwd, new THREE.Vector3(0, 1, 0)));
+  for (const h of pistols) {
+    h.position.copy(gripR);
+    h.quaternion.copy(prot);
+    put('RightHand', h);
   }
   mixer.stopAllAction();
   mixer.uncacheRoot(scene);
   for (const [b, [p, q]] of rest) { b.position.copy(p); b.quaternion.copy(q); }
 
-  const walk = find('Walk');
-  const loco = {
-    Idle: find('Idle'), Walk: walk, Back: walk.clone(), Run: find('Run'), StrafeL: find('StrafeL'),
-    StrafeR: find('StrafeR'), CrouchIdle: find('CrouchIdle'), CrouchWalk: find('CrouchWalk'),
+  const loco = Object.fromEntries(LOCO.map((n) => [n, find(n)])) as Template['loco'];
+  const t: Template = {
+    scene, loco, fire: upperOnly(find('Fire')), reload: upperOnly(find('Reload')), pistol: upperOnly(find('PistolIdle')),
+    gestures: { stab: upperOnly(find('Stab')), throw: upperOnly(find('Throw')) },
+    deaths: DEATHS.map((n) => find(n)),
   };
-  loco.Back.name = 'Back';
-  const t: Template = { scene, loco, fire: upperOnly(find('Fire')), reload: upperOnly(find('Reload')), death: find('Death') };
   templates.set(team, t);
   return t;
 }
@@ -168,6 +190,7 @@ export interface SoldierState {
   weapon: GunId;
   sinceShot: number;
   reloading: boolean;
+  air?: boolean; // in the air (jumping or falling)
 }
 
 export class SoldierModel {
@@ -179,7 +202,11 @@ export class SoldierModel {
   private loco: Record<LocoId, THREE.AnimationAction>;
   private fire: THREE.AnimationAction;
   private reload: THREE.AnimationAction;
+  private pistolPose: THREE.AnimationAction;
+  private gestures: Record<Gesture, THREE.AnimationAction>;
+  private deaths: THREE.AnimationAction[];
   private death: THREE.AnimationAction;
+  private airW = 0;
   private spine: THREE.Bone[] = [];
   private dead = false;
   private wasReloading = false;
@@ -213,28 +240,43 @@ export class SoldierModel {
       return a;
     };
     this.loco = Object.fromEntries(LOCO.map((n) => [n, act(t.loco[n])])) as SoldierModel['loco'];
-    this.loco.Back.timeScale = -1;
     this.fire = act(t.fire);
     this.reload = act(t.reload);
     this.reload.setLoop(THREE.LoopOnce, 1);
     this.reload.clampWhenFinished = true;
-    this.death = this.mixer.clipAction(t.death);
-    this.death.setLoop(THREE.LoopOnce, 1);
-    this.death.clampWhenFinished = true;
+    this.pistolPose = act(t.pistol);
+    const once = (c: THREE.AnimationClip, speed: number) => {
+      const a = this.mixer.clipAction(c);
+      a.setLoop(THREE.LoopOnce, 1);
+      a.clampWhenFinished = false;
+      a.timeScale = speed;
+      return a;
+    };
+    this.gestures = { stab: once(t.gestures.stab, 2.2), throw: once(t.gestures.throw, 1.7) };
+    this.deaths = t.deaths.map((c) => { const a = once(c, 1.35); a.clampWhenFinished = true; return a; });
+    this.death = this.deaths[0];
     // desync so squads don't move in lockstep
     this.mixer.update(Math.random() * 2);
   }
 
   reset() {
     this.dead = false;
-    this.death.stop();
+    for (const d of this.deaths) d.stop();
     this.root.visible = true;
+  }
+
+  /** Play a one-off upper-body move (knife stab, grenade throw). */
+  gesture(g: Gesture) {
+    if (this.dead) return;
+    const a = this.gestures[g];
+    a.reset().setEffectiveWeight(50).play();
   }
 
   die() {
     if (this.dead) return;
     this.dead = true;
-    for (const a of [...Object.values(this.loco), this.fire, this.reload]) a.setEffectiveWeight(0);
+    for (const a of [...Object.values(this.loco), this.fire, this.reload, this.pistolPose, ...Object.values(this.gestures)]) a.setEffectiveWeight(0);
+    this.death = this.deaths[Math.floor(Math.random() * this.deaths.length)];
     this.death.reset().setEffectiveWeight(1).play();
   }
 
@@ -256,25 +298,23 @@ export class SoldierModel {
     const n = speed || 1;
     const wF = Math.max(0, fwd) / n, wB = Math.max(0, -fwd) / n, wR = Math.max(0, right) / n, wL = Math.max(0, -right) / n;
     const c = Math.min(1, Math.max(0, s.crouch));
-    const run = THREE.MathUtils.clamp((speed - 1.8) / 1.6, 0, 1); // walk -> run
+    const run = THREE.MathUtils.clamp((speed - 2.6) / 1.6, 0, 1); // walk -> run
+    this.airW += ((s.air ? 1 : 0) - this.airW) * Math.min(1, dt * 10);
+    const ground = 1 - this.airW;
     const L = this.loco;
     const set = (a: THREE.AnimationAction, w: number) => a.setEffectiveWeight(w);
-    const stand = 1 - c;
+    const stand = (1 - c) * ground, low = c * ground;
+    const walk = move * (1 - run) * stand, sprint = move * run * stand;
     set(L.Idle, (1 - move) * stand);
-    set(L.Walk, move * wF * (1 - run) * stand);
-    set(L.Run, move * (wF + wB * 0.0) * run * stand);
-    set(L.Back, move * wB * stand);
-    set(L.StrafeL, move * wL * stand);
-    set(L.StrafeR, move * wR * stand);
-    set(L.CrouchIdle, (1 - move) * c);
-    set(L.CrouchWalk, move * c);
-    const ts = (id: LocoId) => THREE.MathUtils.clamp(speed / (CLIP_SPEED[id] ?? 1), 0.5, 2);
-    L.Walk.timeScale = ts('Walk');
-    L.Run.timeScale = ts('Run');
-    L.Back.timeScale = -ts('Back');
-    L.StrafeL.timeScale = ts('StrafeL');
-    L.StrafeR.timeScale = ts('StrafeR');
-    L.CrouchWalk.timeScale = (fwd < -0.1 ? -1 : 1) * ts('CrouchWalk');
+    set(L.Walk, walk * wF); set(L.Back, walk * wB); set(L.WalkL, walk * wL); set(L.WalkR, walk * wR);
+    set(L.Run, sprint * wF); set(L.RunBack, sprint * wB); set(L.RunL, sprint * wL); set(L.RunR, sprint * wR);
+    set(L.CrouchIdle, (1 - move) * low);
+    set(L.CrouchWalk, move * low * wF); set(L.CrouchBack, move * low * wB); set(L.CrouchL, move * low * wL); set(L.CrouchR, move * low * wR);
+    set(L.Jump, this.airW);
+    for (const id of LOCO) {
+      const cs = CLIP_SPEED[id];
+      if (cs) L[id].timeScale = THREE.MathUtils.clamp(speed / cs, 0.6, 1.6);
+    }
 
     // upper body overlays: firing, reloading (weights >1 so they win over the arm swing)
     if (s.sinceShot < this.lastShot) this.shootW = 1;
@@ -284,8 +324,13 @@ export class SoldierModel {
     this.wasReloading = s.reloading;
     const r = s.reloading ? 1 : 0;
     const boost = (w: number) => (w >= 0.999 ? 50 : w / (1 - w));
-    set(this.reload, boost(r * 0.95));
-    set(this.fire, boost((1 - r) * this.shootW * 0.9));
+    const pistol = GUNS[s.weapon].id === 'pistol';
+    const gest = Object.values(this.gestures).some((a) => a.isRunning());
+    // the throwing hand lets go of the gun for a moment
+    this.guns[this.shown].visible = !this.gestures.throw.isRunning();
+    set(this.reload, gest ? 0 : boost(r * 0.95));
+    set(this.fire, gest || pistol ? 0 : boost((1 - r) * this.shootW * 0.9));
+    set(this.pistolPose, gest || !pistol ? 0 : boost((1 - r * 0.7) * 0.95));
     this.mixer.update(dt);
 
     // aim up/down by bending the spine (split over three bones)
@@ -337,7 +382,8 @@ export function buildViewmodel(team: Team) {
   }
   // knife: one hand, blade forward
   const knife = new THREE.Group();
-  knife.add(knifeModel());
+  const blade = karambitModel() ?? knifeModel();
+  knife.add(blade);
   knife.add(arm([0.0, -0.02, 0.03], [0.1, -0.3, 0.42]));
   knife.visible = false;
   // grenades: held up in the right hand, the left hand near the pin
@@ -352,8 +398,37 @@ export function buildViewmodel(team: Team) {
     g.visible = false;
     nades[id] = g;
   }
-  return { guns, muzzle, knife, nades };
+  return { guns, muzzle, knife, nades, knifeMats: blade.userData.mats as THREE.MeshStandardMaterial[] | undefined };
 }
+
+/** The karambit, fitted to the hand: grip ring at the origin, blade curving forward (-Z). Null if it didn't load. */
+function karambitModel(): THREE.Group | null {
+  const src = models().knife?.scene;
+  if (!src) return null;
+  const g = new THREE.Group();
+  const body = src.clone(true);
+  const blade = new THREE.MeshStandardMaterial({ metalness: 0.35, roughness: 0.35 }); // no env map in the viewmodel scene, so keep metal low or it goes black
+  const handle = new THREE.MeshStandardMaterial({ metalness: 0.1, roughness: 0.8 });
+  body.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.geometry = m.geometry.clone();
+    m.geometry.computeVertexNormals(); // the asset ships without normals (see tools/knife-asset.mjs)
+    m.material = (m.material as THREE.Material).name === 'Ropes' ? handle : blade;
+  });
+  // fit: longest side about 0.2 m
+  const box = new THREE.Box3().setFromObject(body);
+  const size = box.getSize(new THREE.Vector3());
+  body.scale.multiplyScalar(KNIFE_FIT.size / Math.max(size.x, size.y, size.z));
+  body.rotation.set(KNIFE_FIT.rx, KNIFE_FIT.ry, KNIFE_FIT.rz);
+  const box2 = new THREE.Box3().setFromObject(body);
+  body.position.sub(box2.getCenter(new THREE.Vector3())).add(new THREE.Vector3(KNIFE_FIT.x, KNIFE_FIT.y, KNIFE_FIT.z));
+  g.add(body);
+  g.userData.mats = [blade, handle];
+  return g;
+}
+/** Hand placement of the karambit (tuned by eye). */
+export const KNIFE_FIT = { rx: 0, ry: 0, rz: 0, x: -0.01, y: 0.035, z: -0.07, size: 0.24 };
 
 /** Plain combat knife (our own model): dark grip, guard, steel blade along -Z. */
 function knifeModel() {

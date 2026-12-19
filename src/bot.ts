@@ -39,6 +39,8 @@ export interface BotCtx {
   fireAt(p: THREE.Vector3): THREE.Vector3 | null;
   /** The site the attackers are going for this round. */
   attackSite(): { x: number; z: number };
+  /** Knife swing in the direction the bot faces. */
+  knife(b: Bot): void;
   /** Where the objective wants this bot (charge, site, defuse), if anywhere. r = close enough. */
   objective(b: Bot): { x: number; z: number; r: number } | null;
 }
@@ -79,6 +81,7 @@ export class Bot extends Agent {
   private lookSweep = Math.random() * 6;
   private alertAge = 99; // seconds since this bot last heard or saw a fight
   private nadeCD = 3;
+  private knifeCD = 0;
   private utility = 0; // site grenades thrown this round (attackers)
 
   constructor(name: string, team: Team, diff: Difficulty) {
@@ -192,7 +195,7 @@ export class Bot extends Agent {
           this.target = best;
           this.react = this.diff.reaction * (0.75 + Math.random() * 0.5);
           // holders watching an angle for a long time react slower to the first peek
-          if (this.team === 'defend' && this.alertAge > 6) this.react += 0.25;
+          if (this.team === 'defend' && this.alertAge > 6) this.react += 0.35;
           this.alertAge = 0;
           this.errYaw = (Math.random() * 2 - 1) * this.diff.aimError;
           this.errPitch = (Math.random() * 2 - 1) * this.diff.aimError * 0.6;
@@ -240,7 +243,14 @@ export class Bot extends Agent {
       if (w.ammo === 0 && w.reloading <= 0) {
         if (!w.startReload() && this.hasRifle) this.current = this.current === 'rifle' ? 'pistol' : 'rifle';
       }
-      if (shooting && Math.abs(dYaw) < 0.12 && w.canFire()) {
+      // point blank with an empty gun (or sometimes just because): knife them
+      this.knifeCD -= dt;
+      const close = this.pos.distanceTo(t.pos) < 1.7;
+      if (close && this.knifeCD <= 0 && Math.abs(dYaw) < 0.3 && (w.ammo === 0 || w.reloading > 0 || Math.random() < 0.02)) {
+        this.knifeCD = 0.6;
+        this.model.gesture('stab');
+        ctx.knife(this);
+      } else if (shooting && Math.abs(dYaw) < 0.12 && w.canFire()) {
         ctx.fire(this);
         if (--this.burstLeft <= 0) {
           this.burstLeft = 3 + Math.floor(Math.random() * 5);
@@ -358,7 +368,7 @@ export class Bot extends Agent {
   private animState(): SoldierState {
     return {
       vx: this.vel.x, vz: this.vel.z, yaw: this.yaw, pitch: this.pitch, crouch: this.crouch,
-      weapon: this.weapon.def.gun, sinceShot: this.sinceShot, reloading: this.weapon.reloading > 0,
+      weapon: this.weapon.def.gun, sinceShot: this.sinceShot, reloading: this.weapon.reloading > 0, air: !this.grounded,
     };
   }
 

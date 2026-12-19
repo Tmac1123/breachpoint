@@ -4,6 +4,7 @@ import { Input } from './input';
 import { World } from './physics';
 import type { WeaponId } from './weapons';
 import { NADES, type NadeId } from './economy';
+import { knifeTex, type KnifeSkin } from './skins';
 import { buildViewmodel } from './models';
 import { spriteTex } from './textures';
 
@@ -17,13 +18,13 @@ const GRAVITY = 18;
 const JUMP_VEL = 6.0;
 
 function buildViewmodels() {
-  const { guns, muzzle, knife, nades } = buildViewmodel('attack');
+  const { guns, muzzle, knife, nades, knifeMats } = buildViewmodel('attack');
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex('flash'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   flash.scale.setScalar(0.22);
   flash.visible = false;
   // light that flashes on the gun and hands with each shot
   const light = new THREE.PointLight(0xffb060, 0, 1.2, 2);
-  return { guns, flash, muzzle, light, knife, nades };
+  return { guns, flash, muzzle, light, knife, nades, knifeMats };
 }
 
 export class Player extends Agent {
@@ -106,6 +107,15 @@ export class Player extends Agent {
     this.switchT = 0.3;
     this.actCD = Math.max(this.actCD, 0.3);
     this.setWeaponModel();
+  }
+
+  /** Knife finish (blade and handle textures). */
+  setKnifeSkin(skin: KnifeSkin) {
+    const m = this.vm.knifeMats;
+    if (!m) return;
+    m[0].map = knifeTex(skin, 'blade');
+    m[1].map = knifeTex(skin, 'handle');
+    for (const x of m) x.needsUpdate = true;
   }
 
   switchTo(id: WeaponId, force = false) {

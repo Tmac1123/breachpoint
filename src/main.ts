@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { KNIFE_SKINS, type KnifeSkin } from './skins';
 import { Sfx } from './audio';
 import { Effects } from './effects';
 import { Graphics, Quality, SUN_DIR } from './graphics';
@@ -13,7 +14,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 // ---- settings (remembered per browser) ----
 const KEY = 'breachpoint.settings.v1';
-const defaults: Settings = { difficulty: 'normal', teamSize: 5, sensitivity: 1, quality: 'high', autoRes: true, volume: 0.6 };
+const defaults: Settings = { difficulty: 'normal', teamSize: 5, sensitivity: 1, quality: 'high', autoRes: true, volume: 0.6, knifeSkin: 'standard' };
 function loadSettings(): Settings {
   try {
     const s = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') } as Settings;
@@ -35,6 +36,8 @@ $<HTMLSelectElement>('quality').value = settings.quality;
 $<HTMLSelectElement>('autoRes').value = settings.autoRes ? '1' : '0';
 $<HTMLInputElement>('sensitivity').value = String(settings.sensitivity);
 $<HTMLInputElement>('volume').value = String(settings.volume);
+$('knifeSkin').innerHTML = KNIFE_SKINS.map((k) => `<option value="${k.id}">${k.name}</option>`).join('');
+$<HTMLSelectElement>('knifeSkin').value = KNIFE_SKINS.some((k) => k.id === settings.knifeSkin) ? settings.knifeSkin : 'standard';
 
 function readSettings() {
   settings.difficulty = $<HTMLSelectElement>('difficulty').value as Settings['difficulty'];
@@ -43,10 +46,11 @@ function readSettings() {
   settings.autoRes = $<HTMLSelectElement>('autoRes').value === '1';
   settings.sensitivity = Number($<HTMLInputElement>('sensitivity').value);
   settings.volume = Number($<HTMLInputElement>('volume').value);
+  settings.knifeSkin = $<HTMLSelectElement>('knifeSkin').value as KnifeSkin;
   saveSettings(settings);
   applyGraphics();
 }
-for (const f of ['difficulty', 'teamSize', 'quality', 'autoRes', 'sensitivity', 'volume']) $(f).addEventListener('change', readSettings);
+for (const f of ['difficulty', 'teamSize', 'quality', 'autoRes', 'sensitivity', 'volume', 'knifeSkin']) $(f).addEventListener('change', readSettings);
 
 // ---- world ----
 const host = $('game');
