@@ -21,10 +21,10 @@ const deg = Math.PI / 180;
 
 /** Where each held item sits in view (root space: camera at the origin looking down -Z). */
 const HOLD: Record<Stance, { pos: THREE.Vector3; rot: THREE.Euler; twoHand: boolean }> = {
-  rifle: { pos: v3(0.18, -0.2, -0.47), rot: new THREE.Euler(-3 * deg, 3 * deg, -4 * deg), twoHand: true },
+  rifle: { pos: v3(0.2, -0.2, -0.47), rot: new THREE.Euler(-3 * deg, 3 * deg, -4 * deg), twoHand: true },
   pistol: { pos: v3(0.12, -0.13, -0.45), rot: new THREE.Euler(0.03, 3 * deg, 0), twoHand: true },
-  knife: { pos: v3(0.15, -0.135, -0.36), rot: new THREE.Euler(0.05, 8 * deg, -8 * deg), twoHand: false },
-  nade: { pos: v3(0.14, -0.115, -0.38), rot: new THREE.Euler(0.1, 6 * deg, 0), twoHand: false },
+  knife: { pos: v3(0.15, -0.105, -0.39), rot: new THREE.Euler(0.05, 8 * deg, -8 * deg), twoHand: false },
+  nade: { pos: v3(0.13, -0.095, -0.41), rot: new THREE.Euler(0.1, 6 * deg, 0), twoHand: false },
 };
 /** Knife handle centre and grenade centre in their own model space, so they sit in the fist. */
 const KNIFE_HANDLE = v3(-0.005, 0.07, -0.07);
@@ -262,6 +262,11 @@ export class ViewArms {
     this.shown = obj;
   }
 
+  private insK = 0;
+  private insW = 0;
+  /** Weapon inspect pose, 0..1 (turns the item about its own grip to show its side). */
+  inspect(k: number, wobble: number) { this.insK = k; this.insW = wobble; }
+
   playReload(dur = 2.4) { this.reloadDur = dur; this.reloadT = dur; }
   playStab() { /* the whole view swings forward (player.ts); the hand stays on the knife */ }
   playThrow() { /* the view arcs back and forward (player.ts) */ }
@@ -274,6 +279,10 @@ export class ViewArms {
     this.root.updateMatrixWorld(true);
     const hold = HOLD[this.stance];
     const holder = this.holder[this.stance];
+    const k = this.insK, kw = this.insW;
+    holder.position.set(hold.pos.x - k * 0.05, hold.pos.y + k * 0.06, hold.pos.z + k * 0.05);
+    holder.rotation.set(hold.rot.x + k * 0.25, hold.rot.y + k * 0.85 + kw, hold.rot.z + k * 0.6);
+    holder.updateMatrixWorld(true);
     this.place(this.rig.Right, holder, RIGHT_GRIP, null, null);
     if (hold.twoHand) {
       let mag: THREE.Vector3 | null = null;

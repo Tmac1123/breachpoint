@@ -15,6 +15,7 @@ export const SUNHOLD: MapDef = {
   name: 'Sunhold',
   blurb: 'Three sun-baked lanes between sandstone houses. Long sightlines, fast rotations.',
   accent: '#e2b567',
+  ambience: { bell: [-30, 22, 52] },
   bounds: MAP,
   houseMats: ['sand', 'cream', 'red', 'sand', 'cream'],
   defs: [

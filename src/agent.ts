@@ -38,6 +38,9 @@ export class Agent {
   blindMax = 1;
   shotIndex = 0; // consecutive shots, drives recoil and spray
   sinceShot = 10;
+  /** Distance since the last footstep, and time off the ground (for landing sounds). */
+  stepDist = 0;
+  airT = 0;
 
   constructor(public name: string, public team: Team, public isPlayer = false) {
     this.weapons = { rifle: new WeaponState(GUNS.ak47), pistol: new WeaponState(GUNS[DEFAULT_PISTOL[team]]) };

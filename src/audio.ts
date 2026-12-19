@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { GunId } from './weapons';
 
+export type Surface = 'sand' | 'stone' | 'wood' | 'metal';
+
 /** Per-gun shot voice: noise cutoff (Hz), crack length (s), thump pitch (Hz), loudness. */
 const SHOT: Record<GunId, { cutoff: number; decay: number; thump: number; body: number; gain: number; tail: number }> = {
   ak47: { cutoff: 2400, decay: 0.2, thump: 120, body: 0.9, gain: 1.05, tail: 0.45 },
@@ -188,19 +190,20 @@ export class Sfx {
     src.stop(t + a + o.dur + 0.05);
   }
 
-  private tone(freq: number, dur: number, gain: number, to?: number, type: OscillatorType = 'sine', listener?: THREE.Camera, at?: THREE.Vector3) {
+  private tone(freq: number, dur: number, gain: number, to?: number, type: OscillatorType = 'sine', listener?: THREE.Camera, at?: THREE.Vector3, delay = 0) {
     const ctx = this.ctx;
     if (!ctx) return;
     const pl = this.place(listener, at);
     const out = this.out(gain * pl.near, pl.pan);
     if (!out) return;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t);
     if (to) osc.frequency.exponentialRampToValueAtTime(to, t + dur);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(1, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(1, t + 0.004);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     osc.connect(g).connect(out);
     osc.start(t);
@@ -231,6 +234,191 @@ export class Sfx {
   }
   crackle(listener: THREE.Camera, at: THREE.Vector3) { this.noise({ gain: 0.22 + Math.random() * 0.2, freq: 900 + Math.random() * 1600, q: 2, dur: 0.05 + Math.random() * 0.08, listener, at }); }
   extinguish(listener: THREE.Camera, at: THREE.Vector3) { this.noise({ gain: 0.6, freq: 2500, to: 600, type: 'highpass', q: 0.4, dur: 0.8, listener, at }); }
+
+  // ---------------------------------------------------------------- world sounds
+
+  /** One footstep. Surfaces sound different; your own steps are quieter than enemies'. */
+  step(surface: Surface, listener?: THREE.Camera, at?: THREE.Vector3, loud = 1) {
+    const self = !at;
+    const g = (self ? 0.16 : 0.75) * loud * (0.85 + Math.random() * 0.3);
+    const j = 0.9 + Math.random() * 0.2;
+    if (surface === 'sand') {
+      this.noise({ gain: g * 0.9, freq: 2300 * j, q: 0.7, dur: 0.07, attack: 0.012, listener, at });
+      this.noise({ gain: g * 0.7, freq: 380 * j, type: 'lowpass', q: 0.6, dur: 0.05, listener, at });
+    } else if (surface === 'stone') {
+      this.tone(150 * j, 0.05, g * 0.9, 80, 'triangle', listener, at);
+      this.noise({ gain: g * 0.6, freq: 1700 * j, q: 1.4, dur: 0.035, listener, at });
+    } else if (surface === 'wood') {
+      this.tone(190 * j, 0.09, g * 1.1, 120, 'triangle', listener, at);
+      this.noise({ gain: g * 0.6, freq: 650 * j, q: 2.2, dur: 0.07, listener, at });
+    } else {
+      this.tone(380 * j, 0.22, g * 0.5, 360, 'triangle', listener, at);
+      this.tone(970 * j, 0.16, g * 0.25, 940, 'sine', listener, at);
+      this.noise({ gain: g * 0.6, freq: 3000, type: 'highpass', q: 0.7, dur: 0.04, listener, at });
+    }
+  }
+  /** Landing from a jump: a heavier step. */
+  land(surface: Surface, listener?: THREE.Camera, at?: THREE.Vector3) {
+    this.step(surface, listener, at, 1.8);
+    this.noise({ gain: at ? 0.5 : 0.18, freq: 260, type: 'lowpass', q: 0.7, dur: 0.12, listener, at });
+  }
+  /** Spent brass on the floor. */
+  tink(listener?: THREE.Camera, at?: THREE.Vector3) {
+    const f = 3800 + Math.random() * 1500;
+    this.tone(f, 0.12, 0.05, f * 0.98, 'sine', listener, at);
+    this.tone(f * 1.52, 0.07, 0.03, undefined, 'sine', listener, at);
+  }
+  /** A bottle shot: a burst of high glassy partials. */
+  glass(listener: THREE.Camera, at: THREE.Vector3) {
+    this.noise({ gain: 0.55, freq: 4500, type: 'highpass', q: 0.6, dur: 0.18, listener, at });
+    for (let i = 0; i < 6; i++) this.tone(2400 + Math.random() * 4200, 0.08 + Math.random() * 0.2, 0.08, undefined, 'sine', listener, at, Math.random() * 0.12);
+  }
+  /** A clay jug shot: a dull crunch. */
+  clay(listener: THREE.Camera, at: THREE.Vector3) {
+    this.noise({ gain: 0.8, freq: 900, to: 300, q: 0.9, dur: 0.14, listener, at });
+    this.tone(520, 0.06, 0.2, 300, 'triangle', listener, at);
+    this.noise({ gain: 0.3, freq: 2600, q: 1.2, dur: 0.1, delay: 0.05, listener, at });
+  }
+  /** A tin can hit or bouncing. */
+  can(listener: THREE.Camera, at: THREE.Vector3, k = 1) {
+    this.tone(1250 + Math.random() * 300, 0.18, 0.16 * k, 1150, 'triangle', listener, at);
+    this.tone(2900 + Math.random() * 400, 0.1, 0.08 * k, undefined, 'sine', listener, at);
+  }
+
+  // ------------------------------------------------------------------- ambience
+
+  private amb: { bus: GainNode; wind: GainNode; whistle: GainNode; whistleF: BiquadFilterNode; water: GainNode; waterPan: StereoPannerNode; fountain: GainNode; fountainPan: StereoPannerNode; srcs: AudioBufferSourceNode[] } | null = null;
+  private longNoise: AudioBuffer | null = null;
+
+  /** Start the looping bed: wind, plus sea and fountain on the harbour map. Quiet by design. */
+  startAmbience() {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    this.stopAmbience();
+    if (!this.longNoise) {
+      // 4 s of brown-ish noise: long enough that the loop never sounds like a loop
+      const len = ctx.sampleRate * 4;
+      this.longNoise = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = this.longNoise.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) { last = last * 0.96 + (Math.random() * 2 - 1) * 0.3; d[i] = last; }
+      // fade the seam
+      for (let i = 0; i < 2000; i++) { const k = i / 2000; d[i] *= k; d[len - 1 - i] *= k; }
+    }
+    const bus = ctx.createGain();
+    bus.gain.value = 0;
+    bus.gain.setTargetAtTime(1, ctx.currentTime, 1.5);
+    bus.connect(this.master);
+    const srcs: AudioBufferSourceNode[] = [];
+    const loop = (rate: number) => {
+      const s = ctx.createBufferSource();
+      s.buffer = this.longNoise;
+      s.loop = true;
+      s.playbackRate.value = rate;
+      s.start(ctx.currentTime, Math.random() * 3.5);
+      srcs.push(s);
+      return s;
+    };
+    const filt = (type: BiquadFilterType, f: number, q: number) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+    const gain = (v: number) => { const g = ctx.createGain(); g.gain.value = v; return g; };
+    // wind: low rumble plus a thin whistle that rises in gusts
+    const wind = gain(0);
+    loop(1).connect(filt('lowpass', 420, 0.5)).connect(wind).connect(bus);
+    const whistleF = filt('bandpass', 900, 6);
+    const whistle = gain(0);
+    loop(1.7).connect(whistleF).connect(whistle).connect(bus);
+    // sea and fountain (left silent on maps without them)
+    const waterPan = ctx.createStereoPanner();
+    const water = gain(0);
+    loop(0.8).connect(filt('lowpass', 650, 0.7)).connect(water).connect(waterPan).connect(bus);
+    const fountainPan = ctx.createStereoPanner();
+    const fountain = gain(0);
+    loop(2.4).connect(filt('bandpass', 2400, 0.5)).connect(fountain).connect(fountainPan).connect(bus);
+    this.amb = { bus, wind, whistle, whistleF, water, waterPan, fountain, fountainPan, srcs };
+  }
+
+  stopAmbience() {
+    const a = this.amb;
+    if (!a || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    a.bus.gain.setTargetAtTime(0, t, 0.3);
+    for (const s of a.srcs) s.stop(t + 1.5);
+    setTimeout(() => a.bus.disconnect(), 1600);
+    this.amb = null;
+  }
+
+  /** Per-frame mix of the bed. Levels are 0..1; pans -1..1. */
+  ambience(wind: number, water: number, waterPan: number, fountain: number, fountainPan: number) {
+    const a = this.amb;
+    if (!a || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    a.wind.gain.setTargetAtTime(0.05 + wind * 0.2, t, 0.3);
+    a.whistle.gain.setTargetAtTime(Math.max(0, wind - 0.45) * 0.05, t, 0.4);
+    a.whistleF.frequency.setTargetAtTime(700 + wind * 700, t, 0.5);
+    a.water.gain.setTargetAtTime(water * 0.5, t, 0.3);
+    a.waterPan.pan.setTargetAtTime(waterPan, t, 0.1);
+    a.fountain.gain.setTargetAtTime(fountain * 0.14, t, 0.2);
+    a.fountainPan.pan.setTargetAtTime(fountainPan, t, 0.1);
+  }
+
+  /** A ship's horn far out at sea: two low reedy notes that swell and hold. */
+  horn(listener: THREE.Camera, at: THREE.Vector3) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const pl = this.place(listener, at);
+    const out = this.out(0.5 * Math.max(0.25, pl.near), pl.pan);
+    if (!out) return;
+    const t = ctx.currentTime;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.value = 380; f.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.35, t + 0.5);
+    g.gain.setValueAtTime(0.35, t + 2.2);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 3.4);
+    f.connect(g).connect(out);
+    for (const hz of [92, 138.5]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = hz;
+      o.connect(f);
+      o.start(t);
+      o.stop(t + 3.5);
+    }
+  }
+  /** A small songbird phrase: a few quick chirps. */
+  chirp(listener: THREE.Camera, at: THREE.Vector3) {
+    const base = 2800 + Math.random() * 1800, n = 2 + Math.floor(Math.random() * 5), gap = 0.06 + Math.random() * 0.06;
+    for (let i = 0; i < n; i++) {
+      const f = base * (0.9 + Math.random() * 0.25);
+      this.tone(f, 0.05, 0.06, f * (Math.random() < 0.5 ? 1.35 : 0.75), 'sine', listener, at, i * gap);
+    }
+  }
+  /** Pigeon coo. */
+  coo(listener: THREE.Camera, at: THREE.Vector3) {
+    this.tone(420, 0.35, 0.12, 330, 'sine', listener, at);
+    this.tone(390, 0.4, 0.1, 300, 'sine', listener, at, 0.42);
+  }
+  /** Wings clapping as a flock takes off. */
+  flutter(listener: THREE.Camera, at: THREE.Vector3, birds: number) {
+    const n = 6 + Math.min(10, birds * 2);
+    for (let i = 0; i < n; i++) this.noise({ gain: 0.35 * (1 - i / n) + 0.08, freq: 900 + Math.random() * 900, q: 1.1, dur: 0.035, delay: i * (0.055 + Math.random() * 0.03), listener, at });
+  }
+  /** Gull cry: a nasal falling call, two or three times. */
+  gull(listener: THREE.Camera, at: THREE.Vector3) {
+    const n = 2 + Math.floor(Math.random() * 3), f = 1300 + Math.random() * 300;
+    for (let i = 0; i < n; i++) {
+      this.tone(f, 0.22, 0.07, f * 0.62, 'sawtooth', listener, at, i * 0.28);
+      this.tone(f * 2, 0.18, 0.03, f * 1.3, 'sine', listener, at, i * 0.28);
+    }
+  }
+  /** Distant church-style bell: inharmonic partials, long decay. */
+  bell(listener: THREE.Camera, at: THREE.Vector3, strikes = 3) {
+    const f = 196;
+    for (let s = 0; s < strikes; s++) for (const [m, g] of [[0.5, 0.1], [1, 0.12], [1.19, 0.06], [1.5, 0.05], [2, 0.05], [2.74, 0.03]] as const) {
+      this.tone(f * m, 3.2, g, undefined, 'sine', listener, at, s * 1.9);
+    }
+  }
 
   hit(head: boolean) { this.beep(head ? 1800 : 1100, 0.06, 0.12, 'triangle'); }
   hurt() { this.beep(180, 0.15, 0.25, 'sawtooth'); }

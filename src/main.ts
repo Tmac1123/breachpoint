@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { KNIFE_SKINS, type KnifeSkin } from './skins';
 import { Sfx } from './audio';
+import { Ambient } from './ambient';
 import { Effects } from './effects';
 import { Graphics, Quality, SUN_DIR } from './graphics';
 import { Hud } from './hud';
@@ -99,6 +100,7 @@ const input = new Input(host);
 let map: BuiltMap | null = null;
 let builtId = '';
 let fx: Effects | null = null;
+let ambient: Ambient | null = null;
 let hud: Hud | null = null;
 let texSize = 0;
 let loading: Promise<void> | null = null;
@@ -162,10 +164,12 @@ function prepareWorld(): Promise<void> {
       setLoading('Building the streets', 0.92);
       await new Promise((r) => setTimeout(r, 30));
       if (map) disposeMap(map);
+      ambient?.dispose();
       map = buildMap(mapDef(), surfaces, gfx.preset.extra);
       builtId = mapDef().id;
       scene.add(map.group);
       fx ??= new Effects(scene);
+      ambient = new Ambient(scene, mapDef(), map.world, map.facades, fx.particles, sfx);
       hud = new Hud(map.world.boxes);
       gfx.setQuality(settings.quality); // refresh materials and anisotropy for the new meshes
     } else {
@@ -225,6 +229,9 @@ async function startMatch() {
   match?.dispose();
   const h = hud;
   match = new Match(scene, map, h, fx, sfx, { ...settings }, innerWidth / innerHeight);
+  match.ambient = ambient;
+  ambient?.reset();
+  sfx.startAmbience();
   const p = match.player;
   p.vmScene.environment = scene.environment;
   p.vmScene.environmentIntensity = scene.environmentIntensity;
@@ -266,6 +273,7 @@ async function resume() {
 
 function toMenu() {
   input.unlock();
+  sfx.stopAmbience();
   match?.dispose();
   match = null;
   paused = false;
@@ -303,7 +311,8 @@ function frame() {
   if (match) {
     if (!paused) {
       match.update(dt, input);
-      fx?.update(dt);
+      ambient?.update(dt, match.player.camera, match.agents, true);
+      fx?.update(dt, match.player.camera.position);
       gfx.adapt(raw);
     }
     hud?.frame(dt);
@@ -314,6 +323,9 @@ function frame() {
     const b = mapDef().bounds, cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     menuCam.position.set(cx + Math.cos(menuT) * 24, 12 + Math.sin(menuT * 0.7) * 2, cz + Math.sin(menuT) * 16);
     menuCam.lookAt(cx, 1.5, cz);
+    menuCam.updateMatrixWorld();
+    ambient?.update(dt, menuCam, [], false);
+    fx?.update(dt, menuCam.position);
     gfx.render(menuCam);
   }
   input.endFrame();
@@ -321,4 +333,4 @@ function frame() {
 frame();
 
 // handle for automated smoke tests and debugging in the console
-(window as unknown as Record<string, unknown>).__bp = { get match() { return match; }, input, get paused() { return paused; }, gfx, fx, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };
+(window as unknown as Record<string, unknown>).__bp = { get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, fx, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };

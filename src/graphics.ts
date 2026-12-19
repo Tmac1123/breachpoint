@@ -195,6 +195,22 @@ export class Graphics {
       ao.blendIntensity = 0.9;
       ao.updateGtaoMaterial({ radius: 1.0, distanceExponent: 1.2, thickness: 1, scale: 1, samples: this.preset.ao });
       ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: this.preset.ao });
+      // The AO pass redraws the scene with a solid normal material. Sprites (smoke, fire, flashes)
+      // and see-through decals would turn into solid flat cards there, and the AO darkened the
+      // world around those cards: the black boxes next to smokes and grenades. Hide them for it.
+      const cache = new Map<THREE.Object3D, boolean>();
+      const seeThrough = (o: THREE.Object3D) => {
+        if ((o as THREE.Sprite).isSprite || (o as THREE.Points).isPoints || (o as THREE.Line).isLine) return true;
+        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+        return !!m && !Array.isArray(m) && m.transparent && !m.depthWrite;
+      };
+      ao.overrideVisibility = () => {
+        this.scene.traverse((o) => { cache.set(o, o.visible); if (seeThrough(o)) o.visible = false; });
+      };
+      ao.restoreVisibility = () => {
+        for (const [o, v] of cache) o.visible = v;
+        cache.clear();
+      };
       c.addPass(ao);
       this.aoPass = ao;
     }

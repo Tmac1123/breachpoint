@@ -62,6 +62,8 @@ export interface MapDef {
   props: PropLayout;
   decor?: (k: Kit) => void;
   skyline: { tower?: XZ; dome?: XZ };
+  /** Where ambient sounds come from: a fountain in a square, a bell tower, a foghorn out at sea. */
+  ambience?: { fountain?: XZ; bell?: [number, number, number]; horn?: [number, number, number] };
   /** Map-select and loading screen accent. */
   accent: string;
 }

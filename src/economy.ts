@@ -1,10 +1,26 @@
 import type { Agent } from './agent';
 import { GUNS, type GunId } from './weapons';
 
-/** Prices and rewards. Original numbers, tuned for 7-round halves. */
+/**
+ * Prices and rewards follow competitive CS2 (MR12 rules):
+ * - round win $3,250, or $3,500 when the charge detonates or is defused
+ * - losing pays a streak bonus: $1,400, then +$500 per further loss, capped at $3,400.
+ *   Both teams start one step up (a pistol-round loss pays $1,900). A win steps the
+ *   streak down by one rather than wiping it, so a team that trades rounds stays poor.
+ * - attackers who lose on time without planting and are still alive get nothing
+ * - attackers who plant but lose get $800 each on top of the loss bonus
+ * - kill rewards depend on the weapon: rifles and pistols $300, SMGs $600,
+ *   shotguns $900, the AWM $100, grenades $300, the knife $1,500
+ */
 export const START_MONEY = 800;
-export const MAX_MONEY = 12000;
-export const REWARD = { kill: 300, plant: 300, defuse: 300, win: 3000, loss: 1400, lossStep: 500, lossMax: 3000 };
+export const MAX_MONEY = 16000;
+export const REWARD = {
+  plant: 300, defuse: 300, win: 3250, objectiveWin: 3500, plantedLoss: 800,
+  loss: 1400, lossStep: 500, lossMax: 3400,
+};
+export const KILL_REWARD: Record<string, number> = { rifle: 300, pistol: 300, smg: 600, shotgun: 900, sniper: 100, knife: 1500, grenade: 300 };
+/** Loss-streak pay for a team that has lost `streak` rounds in a row (streak >= 1). */
+export const lossBonus = (streak: number) => Math.min(REWARD.lossMax, REWARD.loss + REWARD.lossStep * Math.max(0, streak - 1));
 
 export type NadeId = 'flash' | 'smoke' | 'he' | 'molotov';
 export const NADES: NadeId[] = ['flash', 'smoke', 'he', 'molotov'];

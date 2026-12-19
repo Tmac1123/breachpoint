@@ -55,6 +55,8 @@ export interface BuiltMap {
   materials: Partial<Record<SurfaceKey, THREE.MeshStandardMaterial[]>>;
   /** Per-frame animation (water ripples). */
   tick(dt: number): void;
+  /** House fronts (roof edges are where pigeons sit). */
+  facades: Facade[];
 }
 
 /** Tileable ripple normals for water, drawn once on a canvas (sums of sines, so it wraps). */
@@ -471,7 +473,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
 
   placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP, layout: def.props });
   root.add(buildSkyline(def, mats));
-  return { group: root, world: phys, nav: new NavGrid(phys), materials: used, tick };
+  return { group: root, world: phys, nav: new NavGrid(phys), materials: used, tick, facades };
 }
 
 /** Swap in a new texture set (after a quality change) without rebuilding geometry. */

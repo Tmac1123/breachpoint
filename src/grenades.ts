@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Agent } from './agent';
 import type { NadeId } from './economy';
 import type { World } from './physics';
-import { spriteTex } from './textures';
+import { FRAME, type Particles } from './particles';
 
 /** Seconds from throw to pop (smoke pops once it settles, molotov on landing). */
 export const NADE_FUSE: Record<NadeId, number> = { flash: 1.4, he: 1.6, smoke: 3, molotov: 2.2 };
@@ -12,13 +12,21 @@ export const FIRE_R = 2.9;
 export const FIRE_TIME = 7;
 const NR = 0.07; // grenade radius for collisions
 export const GRAV = 16;
-const SMOKE_SPRITES = 16;
-const FIRE_SPRITES = 20;
 const POOL = 3; // clouds / fires drawn at once
 
 export interface Thrown { type: NadeId; owner: Agent; pos: THREE.Vector3; vel: THREE.Vector3; t: number; still: number; mesh: THREE.Group; done: boolean }
-export interface Cloud { pos: THREE.Vector3; t: number; slot: number }
-export interface Fire { pos: THREE.Vector3; t: number; owner: Agent; slot: number; tick: number }
+/** One smoke voxel: centre, when it fills (s after the pop), and how cut open it is (0 = full). */
+interface Cell { x: number; y: number; z: number; at: number; clear: number; spawned: boolean }
+export interface Cloud { pos: THREE.Vector3; t: number; slot: number; age: number; cells: Map<number, Cell>; list: Cell[] }
+interface FCell { x: number; y: number; z: number; at: number; out: boolean }
+export interface Fire { pos: THREE.Vector3; t: number; owner: Agent; slot: number; tick: number; age: number; cells: FCell[] }
+
+const CELL = 1.0; // smoke voxel size
+const SMOKE_CELLS = 150; // the volume a smoke fills, whatever the room shape
+const SMOKE_REACH = 7; // how far it can flow from the can
+const FCELL = 0.75; // fire cell size
+const FIRE_CELLS = 26;
+const key = (ix: number, iy: number, iz: number) => ((ix + 64) * 128 + (iy + 64)) * 128 + (iz + 64);
 
 // shared look for grenades in the world and in hand
 let parts: Record<string, THREE.Mesh> | null = null;
@@ -55,54 +63,18 @@ export function nadeMesh(type: NadeId) {
   return g;
 }
 
-interface SpriteSlot { s: THREE.Sprite; m: THREE.SpriteMaterial; off: THREE.Vector3; size: number; spin: number }
 
 /** Thrown grenades, smoke clouds and fire patches. Rules (damage, blinding) live in the match. */
 export class Grenades {
   thrown: Thrown[] = [];
   clouds: Cloud[] = [];
   fires: Fire[] = [];
-  private smokeSlots: SpriteSlot[][] = [];
-  private fireSlots: SpriteSlot[][] = [];
   private meshes: Record<NadeId, THREE.Group[]> = { flash: [], smoke: [], he: [], molotov: [] };
   /** Fired by update(): the match applies the effect. */
   onPop: (n: Thrown) => void = () => {};
   onBounce: (n: Thrown) => void = () => {};
 
-  constructor(private scene: THREE.Scene) {
-    const smoke = spriteTex('cloud');
-    const flame = spriteTex('flame');
-    for (let k = 0; k < POOL; k++) {
-      const ss: SpriteSlot[] = [];
-      for (let i = 0; i < SMOKE_SPRITES; i++) {
-        const shade = 0.78 + Math.random() * 0.12;
-        const m = new THREE.SpriteMaterial({ map: smoke, transparent: true, depthWrite: false, opacity: 0, fog: true });
-        m.color.setRGB(shade * 1.02, shade, shade * 0.95);
-        const s = new THREE.Sprite(m);
-        s.visible = false;
-        s.renderOrder = 2;
-        scene.add(s);
-        // a loose dome: wider low down, puffs overlap so it reads as one cloud
-        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * SMOKE_R * 0.7;
-        const size = 3.2 + Math.random() * 1.6;
-        // keep most of each puff above the floor so the cloud has no hard bottom edge
-        const y = size * 0.32 + Math.random() * 2.2 * (1 - (r / SMOKE_R) * 0.6);
-        ss.push({ s, m, off: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), size, spin: (Math.random() - 0.5) * 0.3 });
-      }
-      this.smokeSlots.push(ss);
-      const fs: SpriteSlot[] = [];
-      for (let i = 0; i < FIRE_SPRITES; i++) {
-        const m = new THREE.SpriteMaterial({ map: flame, transparent: true, depthWrite: false, opacity: 0, toneMapped: false });
-        m.color.setHSL(0.06 + Math.random() * 0.05, 1, 0.58);
-        const s = new THREE.Sprite(m);
-        s.visible = false;
-        scene.add(s);
-        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * FIRE_R * 0.85;
-        fs.push({ s, m, off: new THREE.Vector3(Math.cos(a) * r, 0.45 + Math.random() * 0.3, Math.sin(a) * r), size: 0.8 + Math.random() * 0.7, spin: Math.random() * 10 });
-      }
-      this.fireSlots.push(fs);
-    }
-  }
+  constructor(private scene: THREE.Scene, private fx: Particles) {}
 
   private mesh(type: NadeId) {
     const free = this.meshes[type].find((m) => !m.visible);
@@ -121,61 +93,150 @@ export class Grenades {
     return n;
   }
 
-  /** Is the line a→b hidden by smoke? */
+  // ------------------------------------------------------------ smoke volume
+
+  private cellAt(c: Cloud, x: number, y: number, z: number) {
+    return c.cells.get(key(Math.round((x - c.pos.x) / CELL), Math.round((y - c.pos.y - 0.5) / CELL), Math.round((z - c.pos.z) / CELL)));
+  }
+
+  /** Smoke density 0..1 at a point in one cloud (fills in as it spreads, thins where cut). */
+  private density(c: Cloud, x: number, y: number, z: number) {
+    const cell = this.cellAt(c, x, y, z);
+    if (!cell) return 0;
+    const fill = Math.min(1, Math.max(0, (c.age - cell.at) / 0.5));
+    return fill * Math.min(1, c.t / 2.5) * Math.max(0, 1 - cell.clear);
+  }
+
+  /** Is the line a→b hidden by smoke? (about 1.2 m of thick smoke is enough) */
   blocks(a: THREE.Vector3, b: THREE.Vector3) {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
     for (const c of this.clouds) {
-      const r = this.cloudR(c) * 0.9;
-      if (r < 0.5) continue;
-      // distance from the cloud's middle (raised a bit) to the segment
-      const cx = c.pos.x, cy = c.pos.y + 1.4, cz = c.pos.z;
-      const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-      const l2 = dx * dx + dy * dy + dz * dz || 1;
-      const t = Math.max(0, Math.min(1, ((cx - a.x) * dx + (cy - a.y) * dy + (cz - a.z) * dz) / l2));
-      const px = a.x + dx * t - cx, py = (a.y + dy * t - cy) * 0.75, pz = a.z + dz * t - cz;
-      if (px * px + py * py + pz * pz < r * r) return true;
+      // only march the part of the line inside the cloud's bounding sphere
+      const cx = c.pos.x - a.x, cy = c.pos.y + 1.5 - a.y, cz = c.pos.z - a.z;
+      const tc = (cx * dx + cy * dy + cz * dz) / len;
+      const d2 = cx * cx + cy * cy + cz * cz - tc * tc;
+      const R = SMOKE_REACH + 1.5;
+      if (d2 > R * R) continue;
+      const h = Math.sqrt(R * R - d2);
+      const t0 = Math.max(0, tc - h), t1 = Math.min(len, tc + h);
+      let acc = 0;
+      for (let t = t0; t < t1; t += 0.35) {
+        const k = t / len;
+        acc += this.density(c, a.x + dx * k, a.y + dy * k, a.z + dz * k) * 0.35;
+        if (acc > 1.2) return true;
+      }
     }
     return false;
   }
 
-  /** 0..1: how deep inside a smoke cloud a point is. */
+  /** 0..1: how deep inside smoke a point is. */
   smokeAt(p: THREE.Vector3) {
     let k = 0;
-    for (const c of this.clouds) {
-      const r = this.cloudR(c);
-      if (r < 0.5) continue;
-      const d = Math.hypot(p.x - c.pos.x, (p.y - c.pos.y - 1.4) * 0.75, p.z - c.pos.z);
-      k = Math.max(k, THREE.MathUtils.clamp((r - d) / (r * 0.45), 0, 1));
-    }
+    for (const c of this.clouds) k = Math.max(k, this.density(c, p.x, p.y, p.z));
     return k;
   }
 
-  private cloudR(c: Cloud) {
-    const age = SMOKE_TIME - c.t;
-    return SMOKE_R * Math.min(1, age / 1.2) * (c.t < 1.5 ? c.t / 1.5 : 1);
+  /** A bullet passing through smoke punches a short-lived tunnel. */
+  cut(a: THREE.Vector3, b: THREE.Vector3) {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    const l2 = dx * dx + dy * dy + dz * dz || 1;
+    for (const c of this.clouds) {
+      for (const cell of c.list) {
+        const t = Math.max(0, Math.min(1, ((cell.x - a.x) * dx + (cell.y - a.y) * dy + (cell.z - a.z) * dz) / l2));
+        const d = Math.hypot(a.x + dx * t - cell.x, a.y + dy * t - cell.y, a.z + dz * t - cell.z);
+        if (d < 0.95) cell.clear = Math.max(cell.clear, 1.15 - d * 0.6);
+      }
+    }
+  }
+
+  /** An HE blast pushes smoke away for a few seconds. */
+  clearSmoke(p: THREE.Vector3, r: number) {
+    for (const c of this.clouds) for (const cell of c.list) {
+      const d = Math.hypot(cell.x - p.x, cell.y - p.y - 0.5, cell.z - p.z);
+      if (d < r) cell.clear = Math.max(cell.clear, 2.4 * (1 - (d / r) * 0.5));
+    }
   }
 
   fireAt(p: THREE.Vector3): Fire | null {
-    for (const f of this.fires) if (Math.hypot(p.x - f.pos.x, p.z - f.pos.z) < FIRE_R && p.y < f.pos.y + 1.2 && p.y > f.pos.y - 0.6) return f;
+    for (const f of this.fires) {
+      if (Math.abs(p.x - f.pos.x) > FIRE_R + 2 || Math.abs(p.z - f.pos.z) > FIRE_R + 2) continue;
+      for (const c of f.cells) {
+        if (c.out || f.age < c.at) continue;
+        if (Math.hypot(p.x - c.x, p.z - c.z) < FCELL * 0.8 && p.y < c.y + 1.2 && p.y > c.y - 0.6) return f;
+      }
+    }
     return null;
   }
 
-  addCloud(at: THREE.Vector3) {
+  /** Fill a fixed volume outward from the can, flowing round walls and through doorways. */
+  addCloud(at: THREE.Vector3, world: World) {
     const slot = this.freeSlot(this.clouds);
-    const c: Cloud = { pos: at.clone(), t: SMOKE_TIME, slot };
     this.clouds = this.clouds.filter((o) => o.slot !== slot);
+    const c: Cloud = { pos: at.clone(), t: SMOKE_TIME, slot, age: 0, cells: new Map(), list: [] };
+    const seen = new Set<number>();
+    const q: [number, number, number][] = [[0, 0, 0]];
+    seen.add(key(0, 0, 0));
+    const free = (ix: number, iy: number, iz: number) => {
+      const x = at.x + ix * CELL, y = at.y + 0.5 + iy * CELL, z = at.z + iz * CELL;
+      return !world.overlap(x, y - 0.35, z, 0.3, 0.7);
+    };
+    let head = 0;
+    while (head < q.length && c.list.length < SMOKE_CELLS) {
+      const [ix, iy, iz] = q[head++];
+      if (!free(ix, iy, iz)) continue;
+      const x = at.x + ix * CELL, y = at.y + 0.5 + iy * CELL, z = at.z + iz * CELL;
+      const r = Math.hypot(ix, iz) * CELL;
+      const cell: Cell = { x, y, z, at: (r + iy * 1.3) / 5.5 + Math.random() * 0.15, clear: 0, spawned: false };
+      c.cells.set(key(ix, iy, iz), cell);
+      c.list.push(cell);
+      // a dome: tall in the middle, low at the edges; it never sinks below the floor it landed on
+      const n: [number, number, number][] = [[ix + 1, iy, iz], [ix - 1, iy, iz], [ix, iy, iz + 1], [ix, iy, iz - 1], [ix, iy + 1, iz], [ix, iy - 1, iz]];
+      for (const [a, b, d] of n) {
+        const k = key(a, b, d);
+        if (seen.has(k)) continue;
+        const rr = Math.hypot(a, d) * CELL;
+        if (b < 0 || b > 3 - Math.floor(rr / 3) || rr > SMOKE_REACH) continue;
+        seen.add(k);
+        q.push([a, b, d]);
+      }
+    }
     this.clouds.push(c);
     // smoke puts out fire it covers
-    const out = this.fires.filter((f) => f.pos.distanceTo(at) < SMOKE_R + FIRE_R * 0.5);
-    for (const f of out) f.t = Math.min(f.t, 0.3);
-    return { cloud: c, extinguished: out.length > 0 };
+    let extinguished = false;
+    for (const f of this.fires) {
+      if (f.pos.distanceTo(at) < SMOKE_R + FIRE_R * 0.5) { f.t = Math.min(f.t, 0.3); extinguished = true; }
+    }
+    return { cloud: c, extinguished };
   }
 
   /** Returns null when the fire would land in smoke (it fizzles). */
-  addFire(at: THREE.Vector3, owner: Agent): Fire | null {
+  addFire(at: THREE.Vector3, owner: Agent, world: World): Fire | null {
     if (this.smokeAt(at.clone().setY(at.y + 1)) > 0.2) return null;
     const slot = this.freeSlot(this.fires);
-    const f: Fire = { pos: at.clone(), t: FIRE_TIME, owner, slot, tick: 0 };
     this.fires = this.fires.filter((o) => o.slot !== slot);
+    const f: Fire = { pos: at.clone(), t: FIRE_TIME, owner, slot, tick: 0, age: 0, cells: [] };
+    // spread over the floor it landed on: not up walls, not off ledges
+    const seen = new Set<number>([key(0, 0, 0)]);
+    const q: [number, number][] = [[0, 0]];
+    let head = 0;
+    const down = new THREE.Vector3(0, -1, 0), o = new THREE.Vector3();
+    while (head < q.length && f.cells.length < FIRE_CELLS) {
+      const [ix, iz] = q[head++];
+      const x = at.x + ix * FCELL + (Math.random() - 0.5) * 0.2, z = at.z + iz * FCELL + (Math.random() - 0.5) * 0.2;
+      if (world.overlap(x, at.y + 0.05, z, 0.25, 0.5)) continue;
+      const t = world.ray(o.set(x, at.y + 0.45, z), down, 1.2);
+      const fy = t === Infinity ? 0 : at.y + 0.45 - t;
+      if (Math.abs(fy - at.y) > 0.3) continue;
+      const r = Math.hypot(ix, iz) * FCELL;
+      f.cells.push({ x, y: fy, z, at: r / 2.8 + Math.random() * 0.12, out: false });
+      for (const [a, b] of [[ix + 1, iz], [ix - 1, iz], [ix, iz + 1], [ix, iz - 1]]) {
+        const k = key(a, 0, b);
+        if (seen.has(k) || Math.hypot(a, b) * FCELL > FIRE_R) continue;
+        seen.add(k);
+        q.push([a, b]);
+      }
+    }
     this.fires.push(f);
     return f;
   }
@@ -190,7 +251,7 @@ export class Grenades {
     this.thrown = [];
     this.clouds = [];
     this.fires = [];
-    for (const ss of [...this.smokeSlots, ...this.fireSlots]) for (const x of ss) x.s.visible = false;
+    this.fx.mask = undefined;
   }
 
   update(dt: number, world: World) {
@@ -225,46 +286,93 @@ export class Grenades {
       n.still = Math.hypot(v.x, v.y, v.z) < 0.25 ? n.still + dt : 0;
       n.mesh.position.copy(p);
       if (n.still === 0) n.mesh.rotation.x += dt * Math.hypot(v.x, v.z) * 6;
+      // the molotov's rag burns in flight
+      if (n.type === 'molotov' && Math.random() < dt * 40) {
+        this.fx.glow.add({ x: p.x, y: p.y + 0.18, z: p.z, vy: 0.6, size: 0.16 + Math.random() * 0.08, life: 0.18, r: 2.6, g: 1.1, b: 0.3, frame: FRAME.flame + Math.floor(Math.random() * 4), frames: 4, fadeIn: 0.1 });
+      }
       const fuse = NADE_FUSE[n.type];
       if (n.type === 'smoke' ? n.still > 0.3 || n.t > fuse + 2 : n.t >= fuse) n.done = true;
       if (n.done) { n.mesh.visible = false; this.onPop(n); }
     }
     this.thrown = this.thrown.filter((n) => !n.done);
 
-    // clouds: grow, drift, fade
-    for (const c of this.clouds) c.t -= dt;
-    this.clouds = this.clouds.filter((c) => c.t > 0);
-    this.smokeSlots.forEach((ss, slot) => {
-      const c = this.clouds.find((o) => o.slot === slot);
-      for (const x of ss) {
-        if (!c) { x.s.visible = false; continue; }
-        const age = SMOKE_TIME - c.t;
-        const grow = Math.min(1, age / 1.2);
-        const fade = Math.min(1, c.t / 2);
-        x.s.visible = true;
-        x.s.position.set(c.pos.x + x.off.x * grow, c.pos.y + x.off.y * (0.4 + 0.6 * grow) + age * 0.02, c.pos.z + x.off.z * grow);
-        x.s.scale.setScalar(x.size * (0.35 + 0.65 * grow));
-        x.m.opacity = 0.92 * fade;
-        x.m.rotation += x.spin * dt;
-      }
-    });
+    this.updateClouds(dt);
+    this.updateFires(dt);
+  }
 
-    // fires: flicker
-    for (const f of this.fires) f.t -= dt;
-    this.fires = this.fires.filter((f) => f.t > 0);
-    this.fireSlots.forEach((fs, slot) => {
-      const f = this.fires.find((o) => o.slot === slot);
-      for (const x of fs) {
-        if (!f) { x.s.visible = false; continue; }
-        const age = FIRE_TIME - f.t;
-        const spread = Math.min(1, 0.3 + age * 1.5);
-        const fade = Math.min(1, f.t / 0.8);
-        x.spin += dt * (8 + Math.random() * 6);
-        x.s.visible = true;
-        x.s.position.set(f.pos.x + x.off.x * spread, f.pos.y + x.off.y + Math.abs(Math.sin(x.spin)) * 0.25, f.pos.z + x.off.z * spread);
-        x.s.scale.set(x.size * (0.8 + Math.random() * 0.3), x.size * (1.5 + Math.sin(x.spin) * 0.35), 1);
-        x.m.opacity = (0.55 + Math.random() * 0.35) * fade;
+  private updateClouds(dt: number) {
+    let anyClear = false;
+    for (const c of this.clouds) {
+      c.t -= dt;
+      c.age += dt;
+      for (const cell of c.list) {
+        if (cell.clear > 0) { cell.clear = Math.max(0, cell.clear - dt / 1.6); anyClear = true; }
+        if (cell.spawned || c.age < cell.at) continue;
+        cell.spawned = true;
+        // puffs billow out from the can and settle into their cell
+        const sx = c.pos.x + (cell.x - c.pos.x) * 0.45, sy = c.pos.y + 0.4 + (cell.y - c.pos.y) * 0.5, sz = c.pos.z + (cell.z - c.pos.z) * 0.45;
+        const drag = 2.6;
+        const hgt = (cell.y - c.pos.y) / 3.5;
+        const life = c.t + Math.random() * 1.6;
+        for (let k = 0; k < 2; k++) {
+          const tx = cell.x + (Math.random() - 0.5) * 0.5, ty = cell.y + (Math.random() - 0.5) * 0.4, tz = cell.z + (Math.random() - 0.5) * 0.5;
+          const shade = 0.42 + hgt * 0.14 + Math.random() * 0.05;
+          this.fx.soft.add({
+            x: sx, y: sy, z: sz, vx: (tx - sx) * drag, vy: (ty - sy) * drag, vz: (tz - sz) * drag,
+            size: 1.7 + Math.random() * 0.7, grow: 0.025, life, r: shade, g: shade * 0.99, b: shade * 0.97, a: 0.78,
+            frame: FRAME.puff + Math.floor(Math.random() * 4), spin: (Math.random() - 0.5) * 0.08, drag,
+            fadeIn: 0.5 / life, fadeOut: 2.6 / life,
+          });
+        }
       }
-    });
+    }
+    this.clouds = this.clouds.filter((c) => c.t > 0);
+    this.fx.mask = anyClear ? (x, y, z) => {
+      let m = 1;
+      for (const c of this.clouds) {
+        const cell = this.cellAt(c, x, y, z);
+        if (cell && cell.clear > 0) m = Math.min(m, Math.max(0, 1 - cell.clear));
+      }
+      return m;
+    } : undefined;
+  }
+
+  private updateFires(dt: number) {
+    const P = this.fx;
+    for (const f of this.fires) {
+      f.t -= dt;
+      f.age += dt;
+      const dying = Math.min(1, f.t / 1.2);
+      for (const c of f.cells) {
+        if (c.out || f.age < c.at) continue;
+        // smoke smothers the flames it covers
+        if (this.smokeAt(new THREE.Vector3(c.x, c.y + 0.6, c.z)) > 0.4) { c.out = true; continue; }
+        if (Math.random() < dt * 10 * dying) {
+          const sz = (0.55 + Math.random() * 0.45) * (0.6 + 0.4 * dying);
+          const hot = 0.8 + Math.random() * 0.4;
+          P.glow.add({
+            x: c.x + (Math.random() - 0.5) * 0.5, y: c.y + sz * 0.42, z: c.z + (Math.random() - 0.5) * 0.5,
+            vx: (Math.random() - 0.5) * 0.2, vy: 0.4 + Math.random() * 0.5, vz: (Math.random() - 0.5) * 0.2,
+            size: sz, grow: -0.25, life: 0.45 + Math.random() * 0.35, r: 1.5 * hot, g: 0.5 * hot, b: 0.1 * hot,
+            frame: FRAME.flame + Math.floor(Math.random() * 4), frames: 4, grav: -1.2, fadeIn: 0.15, fadeOut: 0.5, rot: (Math.random() - 0.5) * 0.3,
+          });
+        }
+        if (Math.random() < dt * 1.2 * dying) {
+          P.glow.add({
+            x: c.x, y: c.y + 0.3, z: c.z, vx: (Math.random() - 0.5) * 0.8, vy: 1.6 + Math.random() * 1.6, vz: (Math.random() - 0.5) * 0.8,
+            size: 0.035, life: 0.9 + Math.random() * 0.8, r: 3, g: 1.2, b: 0.3, frame: FRAME.glow, drag: 0.8, fadeIn: 0.05,
+          });
+        }
+        if (Math.random() < dt * 0.45 * dying) {
+          const shade = 0.05 + Math.random() * 0.04;
+          P.soft.add({
+            x: c.x, y: c.y + 1.1, z: c.z, vx: (Math.random() - 0.5) * 0.3, vy: 1 + Math.random() * 0.5, vz: (Math.random() - 0.5) * 0.3,
+            size: 0.8 + Math.random() * 0.4, grow: 1, life: 2.6 + Math.random(), r: shade, g: shade, b: shade, a: 0.5,
+            frame: FRAME.puff + Math.floor(Math.random() * 4), spin: (Math.random() - 0.5) * 0.6, drag: 0.3, fadeIn: 0.15,
+          });
+        }
+      }
+    }
+    this.fires = this.fires.filter((f) => f.t > 0);
   }
 }

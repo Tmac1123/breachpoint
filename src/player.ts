@@ -11,6 +11,8 @@ import { spriteTex } from './textures';
 
 export const RUN_SPEED = 5.6;
 export const BASE_FOV = 74;
+/** Viewmodel camera: CS2 draws the gun with a 60° (4:3 horizontal) view, about 47° vertical, so guns look big and close. */
+const VM_FOV = 49;
 const WALK_SPEED = 2.9;
 const CROUCH_SPEED = 2.1;
 const GROUND_ACCEL = 70;
@@ -61,12 +63,18 @@ export class Player extends Agent {
   private swayX = 0;
   private swayY = 0;
   private lookDX = 0;
+  /** Weapon inspect (F), 1 → 0. */
+  private inspectT = 0;
+  /** Landing dip and air lift for the viewmodel. */
+  private landK = 0;
+  private wasGrounded = true;
+  private rollSway = 0;
   private lookDY = 0;
 
   constructor(aspect: number) {
     super('You', 'attack', true);
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.05, 500);
-    this.vmCamera = new THREE.PerspectiveCamera(60, aspect, 0.01, 10);
+    this.vmCamera = new THREE.PerspectiveCamera(VM_FOV, aspect, 0.01, 10);
     this.vmScene.add(new THREE.HemisphereLight(0xdbe8ff, 0x6b5d4c, 0.6));
     this.vmSun.position.set(0.6, 1, 0.4);
     this.vmScene.add(this.vmSun);
@@ -169,6 +177,10 @@ export class Player extends Agent {
     this.setWeaponModel();
     const w = this.weapon;
     const gun = this.hand === 'gun';
+    // inspect: F turns the weapon over to look at it; anything else cancels it
+    if (input.pressed.has('KeyF') && (gun || this.hand === 'knife') && w.reloading <= 0 && this.switchT <= 0 && !this.scoped) this.inspectT = 1;
+    if (this.switchT > 0 || w.reloading > 0 || input.mouseDown || input.pressed.has('Mouse2')) this.inspectT = 0;
+    this.inspectT = Math.max(0, this.inspectT - dt / 2.6);
     this.actCD = Math.max(0, this.actCD - dt);
     this.swingT = Math.max(0, this.swingT - dt / (this.swingHeavy ? 0.55 : 0.32));
     this.throwT = Math.max(0, this.throwT - dt / 0.45);
@@ -276,6 +288,7 @@ export class Player extends Agent {
     this.sinceShot = 0;
     this.kick = 1;
     this.kickAmp = 0.7 + w.recoil[0] * 28; // heavier guns punch harder (Deagle ~2.4, rifles ~1.1)
+    this.inspectT = 0;
     this.flashT = 0.045;
     this.vm.flash.scale.setScalar((w.id === 'rifle' ? 0.24 : 0.19) * (0.8 + Math.random() * 0.45));
   }
@@ -323,17 +336,32 @@ export class Player extends Agent {
     const back = th > 0 ? (th < 0.3 ? th / 0.3 : Math.max(0, 1 - (th - 0.3) / 0.25)) : 0;
     const fwd = th > 0.3 ? Math.min(1, (th - 0.3) / 0.25) : 0;
     const gone = this.throwT > 0 && th > 0.45 ? 1 : 0;
+    // landing dips the gun, being in the air lifts it a little (CS2 style)
+    if (this.grounded && !this.wasGrounded) this.landK = Math.min(1, this.landK + 0.9);
+    this.wasGrounded = this.grounded;
+    this.landK = Math.max(0, this.landK - dt * 3.2);
+    const land = Math.sin(Math.min(1, this.landK) * Math.PI) * 0.03;
+    const air = this.grounded ? 0 : THREE.MathUtils.clamp(-this.vel.y * 0.004, -0.02, 0.02);
+    // turning rolls the gun slightly into the turn
+    this.rollSway += (-this.lookDX * 0.0009 - this.rollSway) * Math.min(1, dt * 8);
+    // inspect: ease in, hold the gun turned to show its side, ease back
+    const it = 1 - this.inspectT;
+    const ins = this.inspectT > 0 ? THREE.MathUtils.smoothstep(it, 0, 0.18) * (1 - THREE.MathUtils.smoothstep(it, 0.8, 1)) : 0;
+    const insWob = this.inspectT > 0 ? Math.sin(it * Math.PI * 2) * 0.12 * ins : 0;
+    // drawing a weapon: it comes up from below and to the right, rolling level
+    const draw = sw * sw;
     // the arms model already places the hands relative to the eye; these are just motion offsets
     this.vmRoot.position.set(
-      bx + this.swayX - slash * 0.16,
-      -by - reload * 0.12 - sw * 0.25 + this.swayY + back * 0.08 + slash * 0.03 - gone * 0.5,
+      bx + this.swayX - slash * 0.16 + draw * 0.06,
+      -by - reload * 0.12 - draw * 0.22 + this.swayY + back * 0.08 + slash * 0.03 - gone * 0.5 - land + air,
       this.kick * this.kickAmp * 0.035 + back * 0.12 - fwd * 0.2 - stab * 0.22,
     );
     this.vmRoot.rotation.set(
-      this.kick * this.kickAmp * 0.07 + reload * 0.5 - back * 0.6 + fwd * 0.9 - stab * 0.3,
+      this.kick * this.kickAmp * 0.07 + reload * 0.5 - back * 0.6 + fwd * 0.9 - stab * 0.3 - draw * 0.5 + land * 1.5,
       this.swayX * 2 + slash * 1.1,
-      reload * 0.4 + slash * 0.7,
+      reload * 0.4 + slash * 0.7 + this.rollSway + bx * 1.5 - draw * 0.4,
     );
+    this.vm.arms.inspect(ins, insWob);
     this.vm.arms.update(dt);
     const f = this.vm.flash;
     f.visible = this.flashT > 0 && this.hand === 'gun';

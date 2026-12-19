@@ -14,6 +14,7 @@ export const TIDEMARK: MapDef = {
   accent: '#6fa8ff',
   bounds: MAP,
   harbor: true,
+  ambience: { fountain: [0, 0], horn: [48, 17, -60] },
   houseMats: ['white', 'cream', 'white', 'sand', 'white', 'cream'],
   tint: { shutter: 0x8fb4ff, door: 0xa8c6ff, floor: 0xe8e4dc, sandDark: 0xf2efe8 },
   defs: [

@@ -5,7 +5,8 @@ import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
 import { BuiltMap, LANES, SITES, SPAWNS, type Site } from './map';
-import { available, botBuy, buy, CATS, earn, ITEMS, ItemId, type ItemCat, NADE_NAME, type NadeId, REWARD } from './economy';
+import { available, botBuy, buy, CATS, earn, ITEMS, ItemId, type ItemCat, KILL_REWARD, lossBonus, NADE_NAME, NADES, type NadeId, REWARD } from './economy';
+import type { Ambient } from './ambient';
 import { Grenades, GRAV, type Thrown } from './grenades';
 import { GUNS, type GunId } from './weapons';
 import { rayBox, raySphere } from './physics';
@@ -26,13 +27,13 @@ export interface Settings {
 }
 
 export const WIN_ROUNDS = 7;
-const ROUND_TIME = 105;
+const ROUND_TIME = 115; // CS2: 1:55
 const FREEZE_TIME = 12;
-const BUY_WINDOW = 15; // seconds into the live round you can still buy in spawn
+const BUY_WINDOW = 20; // seconds into the live round you can still buy in spawn (CS2: 20)
 const BUY_RADIUS = 11;
 const PLANT_TIME = 3.2;
-const DEFUSE_TIME = 5;
-const KIT_DEFUSE_TIME = 2.5;
+const DEFUSE_TIME = 10; // CS2: 10 s, 5 s with a kit
+const KIT_DEFUSE_TIME = 5;
 const CHARGE_TIME = 40;
 const END_TIME = 4.5;
 
@@ -106,9 +107,14 @@ export class Match {
   /** Outline of the buy zone on the ground, shown during buy time. */
   private zoneObj = buyZoneMesh();
   private buyCur = { x: 0, y: 0 };
-  private lossStreak = { attack: 0, defend: 0 };
+  /** CS2 rules: both teams start one loss up, so the pistol-round loser gets $1,900. */
+  private lossStreak = { attack: 1, defend: 1 };
+  /** Was the charge planted this round (attackers' consolation money). */
+  private plantedThisRound = false;
   buyOpen = false;
   buyCat: ItemCat | null = null;
+  /** Birds, cloth, breakables and the sound bed (owned by the map, shared across matches). */
+  ambient: Ambient | null = null;
   nades: Grenades;
 
   constructor(
@@ -123,8 +129,9 @@ export class Match {
     this.player = new Player(aspect);
     this.player.sensitivity = settings.sensitivity;
     this.player.setKnifeSkin(settings.knifeSkin);
-    this.nades = new Grenades(scene);
+    this.nades = new Grenades(scene, fx.particles);
     this.nades.onPop = (n) => this.pop(n);
+    fx.onTink = () => this.sfx.tink();
     this.nades.onBounce = (n) => this.sfx.bounce(this.player.camera, n.pos, n.type === 'molotov');
     this.agents.push(this.player);
     const diff = DIFFICULTY[settings.difficulty];
@@ -147,7 +154,7 @@ export class Match {
       objective: (b) => this.objectiveFor(b),
     };
     scene.add(this.chargeObj);
-    this.zoneObj.position.set(SPAWNS.attack[0][0], 0.04, SPAWNS.attack[0][1]);
+    this.zoneObj.position.set(SPAWNS.attack[0][0], 0.025, SPAWNS.attack[0][1]);
     scene.add(this.zoneObj);
     this.startRound();
   }
@@ -254,6 +261,7 @@ export class Match {
           c.pos.set(a.pos.x, 0, a.pos.z);
           c.timer = CHARGE_TIME; c.progress = 0; c.worker = null; c.beepT = 0;
           earn(a, REWARD.plant);
+          this.plantedThisRound = true;
           this.sfx.planted();
           this.hud.notice(`Charge planted at site ${site!.id}`);
           for (const b of this.bots) if (b.team === 'defend') b.hear(c.pos, 'attack');
@@ -294,7 +302,7 @@ export class Match {
     let hint = '';
     if (p.alive && this.state === 'live') {
       if (p.carrying) hint = this.inSite(p) ? 'Hold E to plant the charge' : 'You carry the charge: plant it at site A or B';
-      else if (c.state === 'planted' && p.team === 'defend' && p.pos.distanceTo(c.pos) < 1.4) hint = p.kit ? 'Hold E to defuse (kit: 2.5 s)' : 'Hold E to defuse';
+      else if (c.state === 'planted' && p.team === 'defend' && p.pos.distanceTo(c.pos) < 1.4) hint = p.kit ? 'Hold E to defuse (kit: 5 s)' : 'Hold E to defuse';
     }
     this.hud.hint(hint);
   }
@@ -303,8 +311,9 @@ export class Match {
     const c = this.charge;
     c.state = 'exploded';
     this.sfx.explosion();
-    for (let i = 0; i < 14; i++) this.fx.puff(_p.set(c.pos.x + (Math.random() - 0.5) * 4, 0.5 + Math.random() * 3, c.pos.z + (Math.random() - 0.5) * 4), false);
-    this.fx.muzzleLight(_p.set(c.pos.x, 1.5, c.pos.z));
+    this.fx.blast(c.pos, 2.6);
+    this.nades.clearSmoke(c.pos, 8);
+    this.ambient?.blast(c.pos, 14);
     for (const a of this.agents) {
       if (!a.alive) continue;
       const d = a.pos.distanceTo(c.pos);
@@ -318,11 +327,13 @@ export class Match {
 
   startRound() {
     this.round++;
+    this.plantedThisRound = false;
     this.state = 'freeze';
     this.stateT = FREEZE_TIME;
     this.roundClock = 0;
     this.timeLeft = ROUND_TIME;
     this.fx.clearDecals();
+    this.ambient?.reset();
     this.nades.clear();
     this.fx.setFire(null);
     this.hud.clearFeed();
@@ -397,7 +408,7 @@ export class Match {
       if (def.scope) a.scoped = false;
       a.muzzleWorld(_m);
       this.fx.muzzleLight(_m);
-      this.fx.casing(_m, _h.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw)));
+      this.fx.casing(_m, _h.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw)), a.pos.y);
       this.sfx.shot(def.gun);
     } else {
       a.shotIndex++;
@@ -407,6 +418,7 @@ export class Match {
     }
     a.sinceShot = 0;
     for (const b of this.bots) b.hear(a.pos, a.team);
+    this.ambient?.disturb(a.pos, 32);
 
     const pellets = def.pellets ?? 1;
     const dmg = new Map<Agent, { amount: number; head: boolean }>();
@@ -439,6 +451,8 @@ export class Match {
       // tracers: every third player bullet (cleaner view), most bot bullets, a few shotgun pellets
       const tracer = pellets > 1 ? k < 3 : a instanceof Player ? a.shotIndex % 3 === 1 : Math.random() < 0.6;
       if (tracer) this.fx.tracer(_m, _p);
+      if (this.nades.clouds.length) this.nades.cut(_o, _p);
+      this.ambient?.shoot(_o, _d, best);
       if (victim) {
         this.fx.puff(_p, true);
         const falloff = pellets > 1 ? THREE.MathUtils.clamp(1.25 - best / range, 0.25, 1) : 1;
@@ -448,6 +462,7 @@ export class Match {
         dmg.set(victim, d0);
       } else if (tMap !== Infinity) {
         this.fx.impact(_p, _n);
+        if (!(a instanceof Player)) this.ambient?.disturb(_p, 8);
       }
     }
     for (const [victim, d0] of dmg) if (victim.alive) this.damage(a, victim, d0.amount, d0.head);
@@ -478,7 +493,7 @@ export class Match {
       to.alive = false;
       to.health = 0;
       to.deaths++;
-      if (from !== to && from.team !== to.team) { from.kills++; earn(from, REWARD.kill); }
+      if (from !== to && from.team !== to.team) { from.kills++; earn(from, killReward(weapon)); }
       to.loseLoadout();
       this.hud.kill(from, to, head, weapon);
       if (to.isPlayer) this.specIdx = 0;
@@ -496,10 +511,17 @@ export class Match {
     this.stateT = END_TIME;
     this.score[winner]++;
     const loser: Team = winner === 'attack' ? 'defend' : 'attack';
-    this.lossStreak[winner] = 0;
-    const lossPay = Math.min(REWARD.lossMax, REWARD.loss + REWARD.lossStep * this.lossStreak[loser]);
+    // CS2 economy (see economy.ts)
     this.lossStreak[loser]++;
-    for (const a of this.agents) earn(a, a.team === winner ? REWARD.win : lossPay);
+    this.lossStreak[winner] = Math.max(0, this.lossStreak[winner] - 1);
+    const lossPay = lossBonus(this.lossStreak[loser]);
+    const objective = reason === 'Charge detonated' || reason === 'Charge defused';
+    const timeout = reason === 'Time ran out';
+    for (const a of this.agents) {
+      if (a.team === winner) earn(a, objective ? REWARD.objectiveWin : REWARD.win);
+      else if (timeout && a.team === 'attack' && a.alive) continue; // saved instead of playing for the plant
+      else earn(a, lossPay + (a.team === 'attack' && this.plantedThisRound ? REWARD.plantedLoss : 0));
+    }
     const won = winner === this.player.team;
     this.sfx.roundEnd(won);
     const over = this.score[winner] >= WIN_ROUNDS;
@@ -575,6 +597,7 @@ export class Match {
     }
 
     for (const b of this.bots) b.update(dt, this.ctx);
+    this.footsteps(dt);
     this.updateNades(dt);
     if (this.state === 'live') this.updateCharge(dt, input);
     else { this.hud.progress(null, 0); this.hud.hint(''); }
@@ -688,6 +711,31 @@ export class Match {
     return false;
   }
 
+  /**
+   * Running is loud, walking (Shift) and crouching are silent, like CS. Enemies' steps are
+   * placed in the world so you can hear where they are; bots hear running players nearby.
+   */
+  private footsteps(dt: number) {
+    const cam = this.player.camera;
+    for (const a of this.agents) {
+      if (!a.alive) { a.stepDist = 0; continue; }
+      if (!a.grounded) { a.airT += dt; continue; }
+      const surf = this.ambient?.surface(a.pos) ?? 'sand';
+      const far = !a.isPlayer && a.pos.distanceToSquared(cam.position) > 34 * 34;
+      if (a.airT > 0.35 && !far) {
+        if (a.isPlayer) this.sfx.land(surf); else this.sfx.land(surf, cam, a.pos);
+      }
+      a.airT = 0;
+      const hs = Math.hypot(a.vel.x, a.vel.z);
+      if (hs < 3.3 || a.crouch > 0.5) { a.stepDist = Math.min(a.stepDist, 1.2); continue; }
+      a.stepDist += hs * dt;
+      if (a.stepDist < 2.3) continue;
+      a.stepDist = 0;
+      if (!far) { if (a.isPlayer) this.sfx.step(surf); else this.sfx.step(surf, cam, a.pos); }
+      for (const b of this.bots) if (b.team !== a.team && b.pos.distanceToSquared(a.pos) < 16 * 16) b.hear(a.pos, a.team);
+    }
+  }
+
   /** A grenade went off. */
   private pop(n: Thrown) {
     const cam = this.player.camera;
@@ -695,6 +743,8 @@ export class Match {
     for (const b of this.bots) b.hear(at, n.owner.team);
     if (n.type === 'he') {
       this.fx.blast(at);
+      this.nades.clearSmoke(at, 3.6);
+      this.ambient?.blast(at, 6);
       this.sfx.blast(cam, at);
       _o.copy(at).setY(at.y + 0.3);
       for (const a of this.agents) {
@@ -705,6 +755,7 @@ export class Match {
       }
     } else if (n.type === 'flash') {
       this.fx.flashPop(at);
+      this.ambient?.disturb(at, 30);
       this.sfx.flashPop(cam, at);
       for (const a of this.agents) {
         if (!a.alive || (a === n.owner && !a.isPlayer)) continue;
@@ -725,14 +776,14 @@ export class Match {
         if (a.isPlayer) this.sfx.ring(dur);
       }
     } else if (n.type === 'smoke') {
-      const { extinguished } = this.nades.addCloud(_p.set(at.x, Math.max(0, at.y - 0.07), at.z));
+      const { extinguished } = this.nades.addCloud(_p.set(at.x, Math.max(0, at.y - 0.07), at.z), this.map.world);
       this.sfx.smokePop(cam, at);
       if (extinguished) this.sfx.extinguish(cam, at);
     } else {
       // molotov: burn on the floor below where it broke
       const t = this.map.world.ray(at, _d.set(0, -1, 0), 12);
       const floorY = Math.max(0, t === Infinity ? 0 : at.y - t);
-      const f = this.nades.addFire(_p.set(at.x, floorY, at.z), n.owner);
+      const f = this.nades.addFire(_p.set(at.x, floorY, at.z), n.owner, this.map.world);
       if (f) { this.sfx.ignite(cam, _p); this.fx.flash(_p.setY(floorY + 0.4)); }
       else { this.sfx.extinguish(cam, _p); this.fx.puff(_p, false); }
     }
@@ -753,8 +804,6 @@ export class Match {
         }
       }
       if (Math.random() < dt * 7) this.sfx.crackle(this.player.camera, f.pos);
-      // dark smoke curling up off the flames
-      if (Math.random() < dt * 5) this.fx.smudge(_p.set(f.pos.x + (Math.random() - 0.5) * 3, f.pos.y + 1, f.pos.z + (Math.random() - 0.5) * 3));
     }
     this.fx.setFire(newest);
   }
@@ -793,12 +842,20 @@ export class Match {
   }
 }
 
-/** Buy-zone outline: a thin green ring with a faint fill, laid on the ground. */
+/** Buy-zone outline: a thin green ring laid on the ground. */
 function buyZoneMesh() {
   const g = new THREE.Group();
-  const mat = (o: number) => new THREE.MeshBasicMaterial({ color: 0x7fe07a, transparent: true, opacity: o, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(BUY_RADIUS - 0.22, BUY_RADIUS, 120), mat(0.8));
-  const fill = new THREE.Mesh(new THREE.CircleGeometry(BUY_RADIUS - 0.18, 120), mat(0.06));
-  for (const m of [ring, fill]) { m.rotation.x = -Math.PI / 2; m.renderOrder = 2; g.add(m); }
+  const ring = new THREE.Mesh(new THREE.RingGeometry(BUY_RADIUS - 0.2, BUY_RADIUS, 120), new THREE.MeshBasicMaterial({ color: 0x7fe07a, transparent: true, opacity: 0.75, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.renderOrder = 2;
+  g.add(ring);
   return g;
+}
+
+/** Money for a kill, by what it was made with (CS2 values). */
+function killReward(weapon: string) {
+  if (weapon === 'Knife') return KILL_REWARD.knife;
+  if ((NADES as string[]).some((n) => NADE_NAME[n as NadeId] === weapon)) return KILL_REWARD.grenade;
+  const g = Object.values(GUNS).find((d) => d.name === weapon);
+  return g ? KILL_REWARD[g.cls] ?? 300 : 300;
 }
