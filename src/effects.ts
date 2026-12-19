@@ -13,7 +13,7 @@ export class Effects {
   private sparkMat = new THREE.MeshBasicMaterial({ color: 0xc8b89a });
   private bloodMat = new THREE.MeshBasicMaterial({ color: 0xb01818 });
 
-  constructor(private scene: THREE.Scene) {
+  constructor(scene: THREE.Scene) {
     for (let i = 0; i < 40; i++) {
       const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
       const mat = new THREE.LineBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0, depthWrite: false });

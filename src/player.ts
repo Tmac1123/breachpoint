@@ -66,6 +66,7 @@ export class Player extends Agent {
     dl.position.set(1, 2, 1);
     this.vmScene.add(dl);
     this.vmRoot.add(this.vm.rifle, this.vm.pistol);
+    this.vmRoot.scale.setScalar(0.75);
     this.vmScene.add(this.vmRoot);
     this.vmScene.add(this.vm.flash);
     this.setWeaponModel();
@@ -217,13 +218,13 @@ export class Player extends Agent {
     this.vmRoot.position.set(
       (isRifle ? 0.2 : 0.16) + bx,
       (isRifle ? -0.2 : -0.16) - by - reload * 0.12 - sw * 0.25,
-      (isRifle ? -0.38 : -0.32) + this.kick * 0.04,
+      (isRifle ? -0.42 : -0.34) + this.kick * 0.03,
     );
     this.vmRoot.rotation.set(this.kick * 0.06 + reload * 0.5, 0, reload * 0.4);
     const f = this.vm.flash;
     f.visible = this.flashT > 0;
     if (f.visible) {
-      f.position.set(this.vmRoot.position.x, this.vmRoot.position.y + 0.01, this.vmRoot.position.z - (isRifle ? 0.7 : 0.24));
+      f.position.set(this.vmRoot.position.x, this.vmRoot.position.y + 0.01, this.vmRoot.position.z - (isRifle ? 0.53 : 0.18));
       f.rotation.z = Math.random() * Math.PI;
     }
   }

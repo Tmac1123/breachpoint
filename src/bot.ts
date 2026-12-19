@@ -153,7 +153,7 @@ export class Bot extends Agent {
   private canSee(e: Agent, ctx: BotCtx, ignoreFov: boolean): boolean {
     if (!e.alive || e.team === this.team) return false;
     const dist = this.pos.distanceTo(e.pos);
-    if (dist > 70) return false;
+    if (dist > 48) return false;
     if (!ignoreFov && dist > 5) {
       const want = Math.atan2(-(e.pos.x - this.pos.x), -(e.pos.z - this.pos.z));
       if (Math.abs(angleDiff(want, this.yaw)) > this.diff.fov / 2) return false;

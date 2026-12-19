@@ -27,7 +27,9 @@ const DEFS: BoxDef[] = [
   B(-15, -10, 22, 1, 5, 'wall'), B(15, -10, 22, 1, 5, 'wall'),
 
   // mid
-  B(0, 0, 6, 4, 3, 'concrete'),
+  B(0, 0, 6, 7, 3, 'concrete'),
+  // spawn gates: block spawn-to-spawn sightlines
+  B(-27, 0, 1, 10, 3.5, 'concrete'), B(27, 0, 1, 10, 3.5, 'concrete'),
   B(-10, 3, 1.6, 1.6, 0.8, 'crate'), B(-10, 3, 1, 1, 0.8, 'crate', 0.8),
   B(10, -3, 1.6, 1.6, 0.8, 'crate'), B(10, -3, 1, 1, 0.8, 'crate', 0.8),
   B(-18, -5, 3, 1.2, 1.2, 'concrete'), B(18, 5, 3, 1.2, 1.2, 'concrete'),
@@ -68,7 +70,7 @@ export const SPAWNS = {
 /** Lane routes for attackers (west to east). Points are XZ. */
 export const LANES: [number, number][][] = [
   [[-30, 20], [-6, 18], [18, 22], [34, 20], [38, 6]], // north
-  [[-24, 0], [-12, -2], [0, 4.5], [12, 2], [26, 2], [38, 0]], // mid
+  [[-24, 6], [-12, -2], [0, 5.1], [12, 2], [24, 6], [38, 0]], // mid
   [[-30, -20], [-10, -22], [8, -20], [22, -18], [34, -20], [38, -6]], // south
 ];
 
@@ -234,7 +236,7 @@ export class NavGrid {
   readonly h: number;
   blocked: Uint8Array;
 
-  constructor(private world: World) {
+  constructor(world: World) {
     this.w = Math.round((MAP.maxX - MAP.minX) / this.cell);
     this.h = Math.round((MAP.maxZ - MAP.minZ) / this.cell);
     this.blocked = new Uint8Array(this.w * this.h);

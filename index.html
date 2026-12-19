@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Breachpoint</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%2311151b%22/%3E%3Cpath d=%22M8 3v10M3 8h10%22 stroke=%22%23ff8a3d%22 stroke-width=%222%22/%3E%3C/svg%3E" />
+<meta name="claude:search" content="Breachpoint is a browser first-person tactical team shooter. Play rounds against AI bots on a three-lane dockyard map with a rifle and pistol, first team to 7 rounds wins. Low-poly blocky look, built to run smoothly on laptops." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet" />
+<style>
+:root{--a:#4f8dff;--d:#ff8a3d;--ink:#eef2f6;--bg:#11151b;--panel:rgba(14,18,24,.82)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+#game{position:fixed;inset:0}
+#game canvas{display:block;width:100%;height:100%}
+h1,h2,.num,button{font-family:'Chakra Petch',Inter,sans-serif}
+button{font-size:16px;font-weight:700;border:0;border-radius:6px;padding:12px 22px;min-height:44px;cursor:pointer;background:var(--a);color:#fff}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button.ghost{background:rgba(255,255,255,.1)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:16px;background:radial-gradient(ellipse at 30% 20%,rgba(79,141,255,.25),transparent 60%),radial-gradient(ellipse at 80% 90%,rgba(255,138,61,.22),transparent 55%),rgba(10,13,18,.78);z-index:10}
+.overlay.on{display:flex}
+.card{width:min(860px,100%);display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;background:var(--panel);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:28px}
+@media(max-width:720px){.card{grid-template-columns:minmax(0,1fr)}}
+h1{font-size:52px;line-height:1.05;margin:0 0 4px;letter-spacing:.5px}
+h1 b{color:var(--d)}
+.tag{opacity:.75;margin:0 0 20px}
+.btns{display:flex;flex-direction:column;gap:10px}
+.btns small{opacity:.6}
+label{display:grid;grid-template-columns:8.5em minmax(0,1fr);align-items:center;gap:10px;margin:0 0 12px}
+select,input[type=range]{width:100%;font-size:16px}
+select{background:#1d232c;color:var(--ink);border:1px solid #333c48;border-radius:6px;padding:8px;min-height:40px}
+input[type=range]{accent-color:var(--a)}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px;opacity:.85;margin-top:14px}
+kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radius:4px;padding:1px 6px;justify-self:start}
+#hint{color:#ffd27a;min-height:1.5em;margin:8px 0 0}
+.mini{text-align:center;display:block;max-width:420px}
+.mini h2{font-size:40px;margin:0 0 6px}
+.mini .btns{margin-top:18px}
+/* HUD */
+#hud{display:none;pointer-events:none;position:fixed;inset:0;z-index:5;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+#cross{--gap:6px;position:absolute;left:50%;top:50%}
+#cross i{position:absolute;background:#7dffb0;box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+#cross i:nth-child(1){width:2px;height:8px;left:-1px;top:calc(-8px - var(--gap))}
+#cross i:nth-child(2){width:2px;height:8px;left:-1px;top:var(--gap)}
+#cross i:nth-child(3){height:2px;width:8px;top:-1px;left:calc(-8px - var(--gap))}
+#cross i:nth-child(4){height:2px;width:8px;top:-1px;left:var(--gap)}
+#hitm{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px;opacity:0;transition:opacity .1s;background:linear-gradient(45deg,transparent 45%,#fff 45%,#fff 55%,transparent 55%),linear-gradient(-45deg,transparent 45%,#fff 45%,#fff 55%,transparent 55%);-webkit-mask:radial-gradient(circle,transparent 5px,#000 6px);mask:radial-gradient(circle,transparent 5px,#000 6px)}
+#hitm.head{filter:drop-shadow(0 0 2px #ffd27a) sepia(1) saturate(6)}
+#hitm.kill{filter:sepia(1) saturate(8) hue-rotate(-40deg)}
+#dmg{position:absolute;inset:0;opacity:0;box-shadow:inset 0 0 140px rgba(200,0,0,.65)}
+.bar{position:absolute;bottom:18px;display:flex;align-items:baseline;gap:8px;background:var(--panel);padding:8px 16px;border-radius:8px}
+#hpbox{left:18px}#hpbox.low .num{color:#ff5a5a}
+#ammobox{right:18px}
+.num{font-size:34px;font-weight:700;line-height:1}
+.lbl{font-size:13px;opacity:.7}
+#top{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:14px;background:var(--panel);padding:6px 16px;border-radius:8px}
+#top .sc{font:700 28px 'Chakra Petch'}
+#scoreA{color:var(--a)}#scoreD{color:var(--d)}
+#timer{font:700 22px 'Chakra Petch';min-width:3.2em;text-align:center}
+#timer.low{color:#ff5a5a}
+.dots{display:flex;gap:4px}
+.dots i{width:10px;height:14px;border-radius:2px;background:currentColor}
+.dots i.dead{opacity:.2}.dots i.me{outline:2px solid #fff}
+#aliveA{color:var(--a)}#aliveD{color:var(--d)}
+#feed{position:absolute;top:12px;right:14px;display:flex;flex-direction:column;gap:4px;align-items:flex-end;font-size:14px;font-weight:600}
+#feed div{background:var(--panel);padding:3px 10px;border-radius:4px}
+#feed div.mine{outline:1px solid #ffd27a}
+#feed .attack{color:var(--a)}#feed .defend{color:var(--d)}
+#center{position:absolute;top:26%;width:100%;text-align:center;font:700 40px 'Chakra Petch'}
+#sub{position:absolute;top:calc(26% + 52px);width:100%;text-align:center;font-size:18px;opacity:.9}
+#radar{position:absolute;top:12px;left:12px;width:170px;height:170px}
+#fps{position:absolute;left:14px;bottom:76px;font-size:12px;opacity:.6}
+#spec{display:none;position:absolute;bottom:80px;width:100%;text-align:center;font-size:16px}
+#board{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--panel);padding:16px 20px;border-radius:10px;min-width:min(420px,92vw)}
+#board table{width:100%;border-collapse:collapse;margin-bottom:10px}
+#board th{text-align:left;color:var(--a);font-family:'Chakra Petch'}
+#board .def th{color:var(--d)}
+#board td,#board th{padding:3px 8px}
+#board tr.dead{opacity:.45}#board tr.me td:first-child{font-weight:700}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="hud">
+  <canvas id="radar" width="170" height="170"></canvas>
+  <div id="top"><div class="dots" id="aliveA"></div><span class="sc" id="scoreA">0</span><span id="timer">1:45</span><span class="sc" id="scoreD">0</span><div class="dots" id="aliveD"></div></div>
+  <div id="feed"></div>
+  <div id="center"></div><div id="sub"></div>
+  <div id="cross"><i></i><i></i><i></i><i></i></div>
+  <div id="hitm"></div>
+  <div id="dmg"></div>
+  <div class="bar" id="hpbox"><span class="num" id="hp">100</span><span class="lbl">health</span></div>
+  <div class="bar" id="ammobox"><span class="num" id="ammo">30</span><span class="lbl">/ <span id="reserve">90</span> · <span id="wname"></span></span></div>
+  <div id="fps"></div>
+  <div id="spec"></div>
+  <div id="board"></div>
+</div>
+
+<div class="overlay on" id="menu">
+  <div class="card">
+    <div>
+      <h1>Breach<b>point</b></h1>
+      <p class="tag">Tactical rounds in the browser. Breach team vs Hold team, first to 7.</p>
+      <div class="btns">
+        <button id="play">Play vs AI</button>
+        <button class="ghost" disabled>Play with friends</button>
+        <small>Friends mode (host a match, share a code) comes in the next build.</small>
+      </div>
+      <p id="hint"></p>
+      <div class="keys">
+        <kbd>WASD</kbd><span>Move</span>
+        <kbd>Mouse</kbd><span>Aim, left click to shoot</span>
+        <kbd>Shift</kbd><span>Walk (steadier aim)</span>
+        <kbd>C</kbd><span>Crouch</span>
+        <kbd>Space</kbd><span>Jump</span>
+        <kbd>R</kbd><span>Reload</span>
+        <kbd>1 / 2 / Q</kbd><span>Rifle, pistol, swap</span>
+        <kbd>Tab</kbd><span>Scoreboard</span>
+        <kbd>Esc</kbd><span>Pause</span>
+      </div>
+    </div>
+    <div>
+      <h2 style="margin:0 0 14px;font-size:22px">Match settings</h2>
+      <label>Bots skill <select id="difficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select></label>
+      <label>Team size <select id="teamSize"><option value="1">1 vs 1</option><option value="3">3 vs 3</option><option value="5" selected>5 vs 5</option></select></label>
+      <label>Graphics <select id="quality"><option value="low">Low (fastest)</option><option value="high" selected>High</option></select></label>
+      <label>Sensitivity <input type="range" id="sensitivity" min="0.2" max="3" step="0.05" value="1" /></label>
+      <label>Volume <input type="range" id="volume" min="0" max="1" step="0.05" value="0.6" /></label>
+      <p class="lbl">Tip: on an older laptop pick Low graphics and watch the fps counter in the bottom left.</p>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="pause">
+  <div class="card mini">
+    <h2>Paused</h2>
+    <p id="pauseHint" class="lbl">Click Resume to grab the mouse again.</p>
+    <div class="btns"><button id="resume">Resume</button><button class="ghost" id="quit">Quit to menu</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="over">
+  <div class="card mini">
+    <h2 id="overTitle">Victory</h2>
+    <p id="overScore"></p>
+    <div class="btns"><button id="again">Play again</button><button class="ghost" id="toMenu">Menu</button></div>
+  </div>
+</div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+# Breachpoint
+
+An original, lightweight browser tactical team shooter built to run well on laptops.
+Two teams (Breach vs Hold), rounds, first to 7. Three.js + TypeScript + Vite, $0 to host on GitHub Pages.
+
+## Play
+- Live build: https://tmac1123.github.io/breachpoint/
+- Local: `npm install` then `npm run dev`, open the printed URL.
+
+## Controls
+WASD move · mouse aim/shoot · Shift walk · C crouch · Space jump · R reload · 1/2/Q weapons · Tab scoreboard · Esc pause
+
+## What's in this build (phase 1: offline vs AI)
+- Map "Dockyard": three lanes, box-based collision (no physics engine needed yet)
+- Rifle and pistol: hitscan, headshots x4, movement/jump inaccuracy, spray recoil you pull down against
+- Bots: A* navigation, field of view + line of sight, reaction time, aim error, burst fire; Easy/Normal/Hard
+- Rounds: 4s freeze, 1:45 timer, elimination or time-out (Hold wins), first to 7
+- HUD: health, ammo, score, alive players, kill feed, radar, scoreboard, fps counter
+- Sounds are synthesized with WebAudio; textures are drawn in code. No third-party assets yet.
+
+## Layout
+- `src/map.ts` map layout, textures, nav grid (A*)
+- `src/physics.ts` AABB collision and ray tests
+- `src/player.ts` first-person movement, recoil, viewmodel
+- `src/bot.ts` bot AI
+- `src/match.ts` rounds, shooting, damage
+- `src/hud.ts`, `src/audio.ts`, `src/effects.ts`
+
+## Next (from the plan)
+Phase 2 game loop (economy/buy menu, objective), phase 3 play with friends (PeerJS host), phase 4 art (CC0 packs, Meshy models).
