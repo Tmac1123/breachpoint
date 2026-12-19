@@ -1,0 +1,23 @@
+{
+  "name": "breachpoint",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "5.7",
+    "vite": "^6.4.6"
+  },
+  "private": true,
+  "type": "module"
+}

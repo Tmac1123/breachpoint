@@ -1,0 +1,58 @@
+import * as THREE from 'three';
+import { WEAPONS, WeaponId, WeaponState } from './weapons';
+
+export type Team = 'attack' | 'defend';
+
+export const RADIUS = 0.35;
+export const STAND_H = 1.8;
+export const CROUCH_DROP = 0.55;
+
+/** Shared state for the player and bots: position, health, weapons, hitboxes. */
+export class Agent {
+  pos = new THREE.Vector3();
+  vel = new THREE.Vector3();
+  yaw = 0;
+  pitch = 0;
+  health = 100;
+  alive = true;
+  crouch = 0; // 0 standing .. 1 crouched
+  grounded = true;
+  kills = 0;
+  deaths = 0;
+  weapons: Record<WeaponId, WeaponState> = { rifle: new WeaponState(WEAPONS.rifle), pistol: new WeaponState(WEAPONS.pistol) };
+  current: WeaponId = 'rifle';
+  shotIndex = 0; // consecutive shots, drives recoil and spray
+  sinceShot = 10;
+
+  constructor(public name: string, public team: Team, public isPlayer = false) {}
+
+  get weapon() { return this.weapons[this.current]; }
+  get height() { return STAND_H - CROUCH_DROP * this.crouch; }
+  get eyeHeight() { return this.height - 0.16; }
+
+  eye(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z); }
+  head(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.height - 0.2, this.pos.z); }
+  chest(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.height * 0.65, this.pos.z); }
+  bodyMin(out: THREE.Vector3) { return out.set(this.pos.x - 0.3, this.pos.y, this.pos.z - 0.3); }
+  bodyMax(out: THREE.Vector3) { return out.set(this.pos.x + 0.3, this.pos.y + this.height - 0.38, this.pos.z + 0.3); }
+
+  /** Direction the agent is looking. */
+  forward(out: THREE.Vector3) {
+    const cp = Math.cos(this.pitch);
+    return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+  }
+
+  respawn(x: number, z: number, yaw: number) {
+    this.pos.set(x, 0.01, z);
+    this.vel.set(0, 0, 0);
+    this.yaw = yaw;
+    this.pitch = 0;
+    this.health = 100;
+    this.alive = true;
+    this.crouch = 0;
+    this.current = 'rifle';
+    this.shotIndex = 0;
+    this.weapons.rifle.reset();
+    this.weapons.pistol.reset();
+  }
+}
