@@ -42,7 +42,7 @@ To swap one (for example a new rifle), drop the `.glb` in `public/models/` and c
 Guns live in `GUN_FILES` (`src/assets.ts`) with stats in `GUNS` (`src/weapons.ts`). Each gun has a `near` file
 (first person) and a `far` file (bots). Files are in metres with the barrel down -Z; the asset script stores the
 pack's grip and muzzle sockets in the scene extras, and the grip is moved to the origin.
-Soldiers use the Quaternius mannequin rig; any GLB with the same skeleton and clip names works. See `CREDITS.md`.
+Soldiers are a Mixamo character with Mixamo rifle clips packed by `tools/mixamo-asset.mjs` (convert each FBX with FBX2glTF first). Any Mixamo character works with the same clip names. See `CREDITS.md`.
 
 ## Rules
 
