@@ -52,6 +52,12 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
 #hitm.head{filter:drop-shadow(0 0 2px #ffd27a) sepia(1) saturate(6)}
 #hitm.kill{filter:sepia(1) saturate(8) hue-rotate(-40deg)}
 #dmg{position:absolute;inset:0;opacity:0;box-shadow:inset 0 0 140px rgba(200,0,0,.45)}
+#scope{position:absolute;inset:0;display:none;background:radial-gradient(circle at 50% 50%,transparent 0,transparent calc(min(42vw,42vh)),rgba(0,0,0,.92) calc(min(42vw,42vh) + 2px))}
+#scope.on{display:block}
+#scope i{position:absolute;background:rgba(0,0,0,.9)}
+#scope i:nth-child(1){left:0;right:0;top:50%;height:1px}
+#scope i:nth-child(2){top:0;bottom:0;left:50%;width:1px}
+#hud.scoped #cross{display:none}
 #dmgdir{position:absolute;left:50%;top:50%;width:220px;height:220px;margin:-110px;border-radius:50%;opacity:0;transform:rotate(var(--a,0deg));background:conic-gradient(from -22deg,rgba(255,40,30,.85) 0 44deg,transparent 44deg);-webkit-mask:radial-gradient(circle,transparent 96px,#000 97px,#000 108px,transparent 109px);mask:radial-gradient(circle,transparent 96px,#000 97px,#000 108px,transparent 109px)}
 #ammobox{flex-wrap:wrap}#ammobox .rl{flex-basis:100%;height:3px;background:rgba(255,255,255,.15);border-radius:2px;overflow:hidden;display:none}#ammobox .rl b{display:block;height:100%;width:0;background:#ffd27a}
 #ammobox.reloading .rl{display:block}#ammobox.lowammo .num{color:#ff7a5a}
@@ -77,6 +83,7 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
 #feed{position:absolute;top:12px;right:14px;display:flex;flex-direction:column;gap:4px;align-items:flex-end;font-size:14px;font-weight:600}
 #feed div{background:var(--panel);padding:3px 10px;border-radius:4px}
 #feed div.mine{outline:1px solid #ffd27a}
+#feed i{font-style:normal;font-weight:500;opacity:.75;font-size:12px}
 #feed .attack{color:var(--a)}#feed .defend{color:var(--d)}
 #center{position:absolute;top:26%;width:100%;text-align:center;font:700 40px 'Chakra Petch'}
 #sub{position:absolute;top:calc(26% + 52px);width:100%;text-align:center;font-size:18px;opacity:.9}
@@ -97,6 +104,10 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
 #slots{position:absolute;right:18px;bottom:96px;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
 #slots div{display:flex;gap:10px;align-items:center;font:700 14px 'Chakra Petch';opacity:.45;background:rgba(14,18,24,.45);padding:4px 10px;border-radius:5px}
 #slots div.on{opacity:1;color:#ffd27a}#slots div.gone{display:none}
+#slots #slot4 b{font-weight:600;opacity:.6}#slots #slot4 b.sel{opacity:1}
+#slots #kit{opacity:.9;color:#8fd0ff;font-size:12px}
+#flashov{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:5}
+#smokeov{position:absolute;inset:0;background:radial-gradient(circle,rgba(196,192,184,.9),rgba(176,172,164,1));opacity:0;pointer-events:none}
 #slots kbd{font:600 11px Inter,system-ui;opacity:.7}
 #prog{display:none;position:absolute;left:50%;top:62%;transform:translateX(-50%);width:260px;text-align:center;font-weight:700}
 #prog div{height:8px;background:rgba(0,0,0,.5);border-radius:4px;margin-top:6px;overflow:hidden}
@@ -124,10 +135,10 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
   <div id="center"></div><div id="sub"></div>
   <div id="cross"><i></i><i></i><i></i><i></i><i></i></div>
   <div id="hitm"></div>
-  <div id="dmg"></div><div id="dmgdir"></div>
+  <div id="smokeov"></div><div id="flashov"></div><div id="scope"><i></i><i></i></div><div id="dmg"></div><div id="dmgdir"></div>
   <div id="money"></div>
   <div class="bar" id="hpbox"><span class="ico">✚</span><span class="num" id="hp">100</span><span class="meter"><b id="hpm"></b></span><span class="sep"></span><span class="ico">⛨</span><span class="num" id="ap">0</span><span class="meter"><b id="apm"></b></span></div>
-  <div id="slots"><div id="slot1"><span id="slot1n">AK-47</span> <kbd>1</kbd></div><div id="slot2"><span id="slot2n">Glock 17</span> <kbd>2</kbd></div><div id="slot5">Charge <kbd>5</kbd></div></div>
+  <div id="slots"><div id="slot1"><span id="slot1n">AK-47</span> <kbd>1</kbd></div><div id="slot2"><span id="slot2n">Glock 17</span> <kbd>2</kbd></div><div id="slot3">Knife <kbd>3</kbd></div><div id="slot4"><span id="slot4n"></span> <kbd>4</kbd></div><div id="slot5">Charge <kbd>5</kbd></div><div id="kit" style="display:none">Defuse kit</div></div>
   <div id="prog"><span id="progl"></span><div><b id="progb"></b></div></div>
   <div id="hintline"></div>
   <div id="notice"></div>

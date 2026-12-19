@@ -21,7 +21,9 @@ export class Input {
     el.addEventListener('mousedown', (e) => {
       if (!this.locked) return;
       if (e.button === 0) { this.mouseDown = true; this.mouseClicked = true; }
+      if (e.button === 2) this.pressed.add('Mouse2');
     });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('mouseup', (e) => { if (e.button === 0) this.mouseDown = false; });
     addEventListener('mousemove', (e) => {
       if (!this.locked) return;

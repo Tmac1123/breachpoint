@@ -3,6 +3,7 @@ import { Agent, RADIUS, Team } from './agent';
 import { HOLDS, LANES, NavGrid } from './map';
 import { World } from './physics';
 import { buildSoldier, SoldierModel, type SoldierState } from './models';
+import type { NadeId } from './economy';
 
 export type DifficultyId = 'easy' | 'normal' | 'hard';
 
@@ -30,6 +31,14 @@ export interface BotCtx {
   roundClock: number; // seconds since round went live
   live: boolean;
   fire(a: Agent): void;
+  /** Line of sight (walls and smoke). */
+  clear(a: THREE.Vector3, b: THREE.Vector3): boolean;
+  /** Lob a grenade to land near a point; false if no arc reaches it. */
+  throwNade(b: Bot, type: NadeId, at: THREE.Vector3): boolean;
+  /** Centre of a fire burning at p, if any. */
+  fireAt(p: THREE.Vector3): THREE.Vector3 | null;
+  /** The site the attackers are going for this round. */
+  attackSite(): { x: number; z: number };
   /** Where the objective wants this bot (charge, site, defuse), if anywhere. r = close enough. */
   objective(b: Bot): { x: number; z: number; r: number } | null;
 }
@@ -69,6 +78,8 @@ export class Bot extends Agent {
   private stuckPos = new THREE.Vector3();
   private lookSweep = Math.random() * 6;
   private alertAge = 99; // seconds since this bot last heard or saw a fight
+  private nadeCD = 3;
+  private utility = 0; // site grenades thrown this round (attackers)
 
   constructor(name: string, team: Team, diff: Difficulty) {
     super(name, team);
@@ -89,6 +100,8 @@ export class Bot extends Agent {
     this.lastSeen = null;
     this.pushed = false;
     this.deadT = 0;
+    this.nadeCD = 2 + Math.random() * 4;
+    this.utility = 0;
     this.model.reset();
     if (this.team === 'attack') {
       this.route = LANES[laneOrHold % LANES.length];
@@ -129,8 +142,9 @@ export class Bot extends Agent {
       const want = Math.atan2(-(e.pos.x - this.pos.x), -(e.pos.z - this.pos.z));
       if (Math.abs(angleDiff(want, this.yaw)) > this.diff.fov / 2) return false;
     }
+    if (this.blind > 0.6) return false;
     this.eye(_a);
-    return ctx.world.clear(_a, e.head(_b)) || ctx.world.clear(_a, e.chest(_b));
+    return ctx.clear(_a, e.head(_b)) || ctx.clear(_a, e.chest(_b));
   }
 
   private setGoal(x: number, z: number, ctx: BotCtx) {
@@ -243,6 +257,8 @@ export class Bot extends Agent {
       } else if (og) {
         if (Math.hypot(this.pos.x - og.x, this.pos.z - og.z) > og.r) this.setGoal(og.x, og.z, ctx);
         else { this.goal = null; this.path = []; this.onObjective = true; }
+      } else if (this.useNade(dt, ctx)) {
+        // threw a grenade this frame
       } else if (this.lastSeen && this.lastSeenAge < 7) {
         this.setGoal(this.lastSeen.x, this.lastSeen.z, ctx);
         if (this.pos.distanceTo(this.lastSeen) < 1.2) this.lastSeen = null;
@@ -286,6 +302,15 @@ export class Bot extends Agent {
         const want = base + Math.sin(this.lookSweep) * 0.5;
         this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 3);
       }
+    }
+
+    // get out of fire
+    const fire = ctx.fireAt(this.pos);
+    if (fire) {
+      _b.set(this.pos.x - fire.x, 0, this.pos.z - fire.z);
+      if (_b.lengthSq() < 0.01) _b.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      move.add(_b.normalize().multiplyScalar(2));
+      speed = RUN;
     }
 
     // separation so bots don't stack
@@ -338,6 +363,32 @@ export class Bot extends Agent {
   }
 
   private aimHead = false;
+
+  /** Grenades: punish a spot an enemy just ducked behind, or (attackers) smoke and flash the site on the way in. */
+  private useNade(dt: number, ctx: BotCtx) {
+    this.nadeCD -= dt;
+    if (this.nadeCD > 0 || this.blind > 0) return false;
+    this.nadeCD = 0.8;
+    const has = (t: NadeId) => this.nades[t] > 0;
+    if (this.lastSeen && this.lastSeenAge > 0.4 && this.lastSeenAge < 3.5) {
+      const d = this.pos.distanceTo(this.lastSeen);
+      const t: NadeId | null = has('molotov') ? 'molotov' : has('he') ? 'he' : has('flash') ? 'flash' : null;
+      if (t && d > 6 && d < 26 && Math.random() < 0.45 && ctx.throwNade(this, t, this.lastSeen)) { this.nadeCD = 4; return true; }
+    }
+    if (this.team === 'attack' && this.utility < 2 && ctx.roundClock < 70) {
+      const s = ctx.attackSite();
+      const d = Math.hypot(this.pos.x - s.x, this.pos.z - s.z);
+      const t: NadeId | null = has('smoke') && this.utility === 0 ? 'smoke' : has('flash') ? 'flash' : null;
+      if (t && d > 8 && d < 30) {
+        // smoke the far side of the site; flash just over it
+        const k = t === 'smoke' ? 0.35 : 0;
+        _b.set(s.x + (s.x - this.pos.x) / d * k * 6, 0, s.z + (s.z - this.pos.z) / d * k * 6);
+        if (t === 'flash') _b.y = 2.5;
+        if (ctx.throwNade(this, t, _b)) { this.utility++; this.nadeCD = 1.2; return true; }
+      }
+    }
+    return false;
+  }
 
   private hunt(ctx: BotCtx) {
     if (this.repath > 0 && this.goal) return;

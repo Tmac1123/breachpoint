@@ -18,6 +18,10 @@ export class Effects {
   private puffIdx = 0;
   private light: THREE.PointLight;
   private lightT = 0;
+  private lightMax = 6;
+  private lightDur = 0.05;
+  private fireLight: THREE.PointLight;
+  private _b = new THREE.Vector3();
   private sparkGeo: THREE.BufferGeometry;
   private sparkPos: Float32Array;
   private sparkVel: Float32Array;
@@ -60,7 +64,7 @@ export class Effects {
     }
 
     const smoke = spriteTex('smoke');
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 48; i++) {
       const m = new THREE.SpriteMaterial({ map: smoke, transparent: true, depthWrite: false, opacity: 0 });
       const s = new THREE.Sprite(m);
       s.visible = false;
@@ -71,6 +75,8 @@ export class Effects {
     // one shared light for muzzle flashes, always in the scene so materials never recompile
     this.light = new THREE.PointLight(0xffb45a, 0, 9, 2);
     scene.add(this.light);
+    this.fireLight = new THREE.PointLight(0xff7a2a, 0, 9, 2);
+    scene.add(this.fireLight);
 
     this.sparkPos = new Float32Array(SPARKS * 3).fill(-999);
     this.sparkVel = new Float32Array(SPARKS * 3);
@@ -155,10 +161,63 @@ export class Effects {
     if (light) this.muzzleLight(p);
   }
 
-  muzzleLight(p: THREE.Vector3) {
+  muzzleLight(p: THREE.Vector3, intensity = 6, dur = 0.05, dist = 9) {
     this.light.position.copy(p);
-    this.light.intensity = 6;
-    this.lightT = 0.05;
+    this.light.distance = dist;
+    this.lightMax = intensity;
+    this.lightDur = dur;
+    this.light.intensity = intensity;
+    this.lightT = dur;
+  }
+
+  /** Grenade explosion: fireball, smoke, sparks and a big light pulse. */
+  blast(p: THREE.Vector3) {
+    const f = this.flashes[this.flashIdx++ % this.flashes.length];
+    f.s.position.copy(p).setY(p.y + 0.4);
+    f.s.scale.setScalar(3.2);
+    f.s.visible = true;
+    f.life = 0.09;
+    for (let i = 0; i < 7; i++) {
+      this.puff(this._b.set(p.x + (Math.random() - 0.5) * 1.6, p.y + 0.3 + Math.random() * 1.4, p.z + (Math.random() - 0.5) * 1.6), false);
+      const q = this.puffs[(this.puffIdx - 1) % this.puffs.length];
+      q.m.color.set(0x6a6258);
+      q.max = q.life = 2;
+      q.grow = 3.2;
+      q.alpha = 0.75;
+      q.s.scale.setScalar(0.9);
+    }
+    this.sparks(p, this._b.set(0, 1, 0), 30);
+    this.muzzleLight(this._b.copy(p).setY(p.y + 0.8), 60, 0.22, 18);
+  }
+
+  /** Dark rising smoke (fires). */
+  smudge(p: THREE.Vector3) {
+    this.puff(p, false);
+    const q = this.puffs[(this.puffIdx - 1) % this.puffs.length];
+    q.m.color.set(0x3a3430);
+    q.max = q.life = 2.2;
+    q.vy = 1.2;
+    q.grow = 1.1;
+    q.alpha = 0.5;
+    q.s.scale.setScalar(0.8);
+  }
+
+  /** Flashbang pop: white sprite and a very bright, short light. */
+  flashPop(p: THREE.Vector3) {
+    const f = this.flashes[this.flashIdx++ % this.flashes.length];
+    f.s.position.copy(p);
+    f.s.scale.setScalar(2.6);
+    f.s.visible = true;
+    f.life = 0.07;
+    this.sparks(p, this._b.set(0, 0.5, 0), 12);
+    this.muzzleLight(p, 90, 0.12, 20);
+  }
+
+  /** Flickering light for the newest fire (null turns it off). */
+  setFire(p: THREE.Vector3 | null) {
+    if (!p) { this.fireLight.intensity = 0; return; }
+    this.fireLight.position.set(p.x, p.y + 0.9, p.z);
+    this.fireLight.intensity = 7 + Math.random() * 4;
   }
 
   casing(p: THREE.Vector3, right: THREE.Vector3) {
@@ -188,7 +247,7 @@ export class Effects {
     }
     if (this.lightT > 0) {
       this.lightT -= dt;
-      this.light.intensity = Math.max(0, this.lightT / 0.05) * 6;
+      this.light.intensity = Math.max(0, this.lightT / this.lightDur) * this.lightMax;
     }
     for (const f of this.puffs) {
       if (f.life <= 0) continue;

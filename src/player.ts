@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { Agent, RADIUS, STAND_H } from './agent';
 import { Input } from './input';
 import { World } from './physics';
-import type { GunId, WeaponId } from './weapons';
+import type { WeaponId } from './weapons';
+import { NADES, type NadeId } from './economy';
 import { buildViewmodel } from './models';
 import { spriteTex } from './textures';
 
 export const RUN_SPEED = 5.6;
+export const BASE_FOV = 74;
 const WALK_SPEED = 2.9;
 const CROUCH_SPEED = 2.1;
 const GROUND_ACCEL = 70;
@@ -15,13 +17,13 @@ const GRAVITY = 18;
 const JUMP_VEL = 6.0;
 
 function buildViewmodels() {
-  const { guns, muzzle } = buildViewmodel('attack');
+  const { guns, muzzle, knife, nades } = buildViewmodel('attack');
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex('flash'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   flash.scale.setScalar(0.22);
   flash.visible = false;
   // light that flashes on the gun and hands with each shot
   const light = new THREE.PointLight(0xffb060, 0, 1.2, 2);
-  return { guns, flash, muzzle, light };
+  return { guns, flash, muzzle, light, knife, nades };
 }
 
 export class Player extends Agent {
@@ -36,10 +38,20 @@ export class Player extends Agent {
   private bob = 0;
   private kick = 0;
   private kickAmp = 1;
+  /** Sniper scope: wanted by the player / actually zoomed right now. */
+  wantScope = false;
+  scoped = false;
   private flashT = 0;
   private switchT = 0;
   sensitivity = 1;
   fireRequest = false;
+  /** Knife swing / grenade throw wanted this frame (the match resolves them). */
+  knifeRequest: 'light' | 'heavy' | null = null;
+  throwRequest: 'far' | 'near' | null = null;
+  private actCD = 0; // knife / throw cooldown
+  private swingT = 0; // knife swing animation, 1 → 0
+  private swingHeavy = false;
+  private throwT = 0; // throw animation, 1 → 0
   private swayX = 0;
   private swayY = 0;
   private lookDX = 0;
@@ -47,30 +59,59 @@ export class Player extends Agent {
 
   constructor(aspect: number) {
     super('You', 'attack', true);
-    this.camera = new THREE.PerspectiveCamera(74, aspect, 0.05, 500);
+    this.camera = new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.05, 500);
     this.vmCamera = new THREE.PerspectiveCamera(60, aspect, 0.01, 10);
     this.vmScene.add(new THREE.HemisphereLight(0xdbe8ff, 0x6b5d4c, 0.6));
     this.vmSun.position.set(0.6, 1, 0.4);
     this.vmScene.add(this.vmSun);
-    this.vmRoot.add(...Object.values(this.vm.guns));
+    this.vmRoot.add(...Object.values(this.vm.guns), this.vm.knife, ...Object.values(this.vm.nades));
     this.vmRoot.scale.setScalar(0.8);
     this.vmScene.add(this.vmRoot);
     this.vmScene.add(this.vm.flash, this.vm.light);
     this.setWeaponModel();
   }
 
-  private shownGun: GunId | null = null;
-  /** Show the viewmodel of the gun in hand (cheap; called every frame). */
+  private shown: THREE.Group | null = null;
+  /** Show the viewmodel of what's in hand (cheap; called every frame). */
   private setWeaponModel() {
-    const g = this.weapon.def.gun;
-    if (g === this.shownGun) return;
-    if (this.shownGun) this.vm.guns[this.shownGun].visible = false;
-    this.vm.guns[g].visible = true;
-    this.shownGun = g;
+    if (this.hand === 'nade' && this.nades[this.nadeSel] <= 0) this.nextNade();
+    const g = this.hand === 'knife' ? this.vm.knife : this.hand === 'nade' ? this.vm.nades[this.nadeSel] : this.vm.guns[this.weapon.def.gun];
+    if (g === this.shown) return;
+    if (this.shown) this.shown.visible = false;
+    g.visible = true;
+    this.shown = g;
+  }
+
+  /** Select the next grenade you carry (or go back to a gun if you have none). */
+  private nextNade() {
+    const i = NADES.indexOf(this.nadeSel);
+    for (let k = 1; k <= NADES.length; k++) {
+      const n = NADES[(i + k) % NADES.length];
+      if (this.nades[n] > 0) { this.nadeSel = n; return true; }
+    }
+    if (this.hand === 'nade') this.hand = 'gun';
+    return false;
+  }
+
+  /** Take out the knife or a grenade. */
+  equip(h: 'knife' | 'nade', nade?: NadeId) {
+    if (h === 'nade') {
+      if (nade && this.nades[nade] > 0) this.nadeSel = nade;
+      else if (this.hand === 'nade' || this.nades[this.nadeSel] <= 0) { if (!this.nextNade()) return; }
+    } else if (this.hand === 'knife') return;
+    this.hand = h;
+    this.wantScope = false;
+    this.weapons.rifle.reloading = 0;
+    this.weapons.pistol.reloading = 0;
+    this.switchT = 0.3;
+    this.actCD = Math.max(this.actCD, 0.3);
+    this.setWeaponModel();
   }
 
   switchTo(id: WeaponId, force = false) {
-    if (this.current === id && !force) return;
+    if (this.current === id && this.hand === 'gun' && !force) return;
+    this.wantScope = false;
+    this.hand = 'gun';
     this.current = id;
     this.weapons.rifle.reloading = 0;
     this.weapons.pistol.reloading = 0;
@@ -83,13 +124,14 @@ export class Player extends Agent {
   override respawn(x: number, z: number, yaw: number) {
     super.respawn(x, z, yaw);
     this.recoilPitch = this.recoilYaw = 0;
+    this.wantScope = this.scoped = false;
     this.setWeaponModel();
   }
 
   /** Movement, look and weapon handling. Firing is requested via fireRequest; the match resolves it. */
   update(dt: number, input: Input, world: World, frozen: boolean, onReload: () => void) {
     // look
-    const s = 0.0022 * this.sensitivity;
+    const s = 0.0022 * this.sensitivity * (this.camera.fov / BASE_FOV);
     this.lookDX = input.dx;
     this.lookDY = input.dy;
     this.yaw -= input.dx * s;
@@ -102,15 +144,47 @@ export class Player extends Agent {
     this.setWeaponModel();
     if (input.pressed.has('Digit1') && this.hasRifle) this.switchTo('rifle');
     if (input.pressed.has('Digit2')) this.switchTo('pistol');
-    if ((input.pressed.has('KeyQ') || input.pressed.has('WheelUp') || input.pressed.has('WheelDown')) && this.hasRifle)
-      this.switchTo(this.current === 'rifle' ? 'pistol' : 'rifle');
+    if (input.pressed.has('Digit3')) this.equip('knife');
+    if (input.pressed.has('Digit4')) this.equip('nade');
+    if (input.pressed.has('KeyQ') || input.pressed.has('WheelUp') || input.pressed.has('WheelDown')) {
+      if (this.hand !== 'gun') this.switchTo(this.current, true);
+      else if (this.hasRifle) this.switchTo(this.current === 'rifle' ? 'pistol' : 'rifle');
+    }
+    this.setWeaponModel();
     const w = this.weapon;
-    if ((input.pressed.has('KeyR') || (w.ammo === 0 && input.mouseClicked)) && w.startReload()) onReload();
+    const gun = this.hand === 'gun';
+    this.actCD = Math.max(0, this.actCD - dt);
+    this.swingT = Math.max(0, this.swingT - dt / (this.swingHeavy ? 0.55 : 0.32));
+    this.throwT = Math.max(0, this.throwT - dt / 0.45);
+    if (gun && (input.pressed.has('KeyR') || (w.ammo === 0 && input.mouseClicked)) && w.startReload()) { onReload(); this.wantScope = false; }
+    // sniper scope: right click toggles; firing drops the scope until the bolt is cycled
+    if (!gun || !w.def.scope) this.wantScope = false;
+    else if (input.pressed.has('Mouse2') && w.reloading <= 0) this.wantScope = !this.wantScope;
+    this.scoped = this.wantScope && w.cooldown <= 0.05 && w.reloading <= 0 && this.switchT <= 0;
 
-    // fire
+    // fire, swing or throw
     this.fireRequest = false;
+    this.knifeRequest = null;
+    this.throwRequest = null;
+    const ready = this.switchT <= 0 && this.actCD <= 0 && !frozen;
+    if (this.hand === 'knife' && ready) {
+      const heavy = input.pressed.has('Mouse2');
+      if (heavy || input.mouseDown) {
+        this.knifeRequest = heavy ? 'heavy' : 'light';
+        this.swingHeavy = heavy;
+        this.swingT = 1;
+        this.actCD = heavy ? 1.0 : 0.42;
+      }
+    } else if (this.hand === 'nade' && ready && this.nades[this.nadeSel] > 0) {
+      const near = input.pressed.has('Mouse2');
+      if (near || input.mouseClicked) {
+        this.throwRequest = near ? 'near' : 'far';
+        this.throwT = 1;
+        this.actCD = 0.8;
+      }
+    }
     const trigger = w.def.auto ? input.mouseDown : input.mouseClicked;
-    if (trigger && w.canFire() && this.switchT <= 0) this.fireRequest = true;
+    if (gun && trigger && w.canFire() && this.switchT <= 0) this.fireRequest = true;
     if (!input.mouseDown && this.sinceShot > w.def.interval * 1.5) this.shotIndex = 0;
 
     // recoil recovery
@@ -137,7 +211,8 @@ export class Player extends Agent {
       this.crouch += (target - this.crouch) * Math.min(1, dt * 12);
     }
     const walking = input.down('ShiftLeft') || input.down('ShiftRight');
-    const max = this.crouch > 0.5 ? CROUCH_SPEED : walking ? WALK_SPEED : RUN_SPEED;
+    const handSpeed = this.hand === 'knife' ? 1.06 : this.hand === 'nade' ? 1 : w.def.speed ?? 1;
+    const max = (this.crouch > 0.5 ? CROUCH_SPEED : walking ? WALK_SPEED : RUN_SPEED) * handSpeed * (this.scoped ? 0.6 : 1);
     const len = Math.hypot(fx, fz);
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     let wx = 0, wz = 0;
@@ -198,6 +273,12 @@ export class Player extends Agent {
 
   updateCamera(dt: number) {
     this.eye(this.camera.position);
+    const fov = this.scoped ? this.weapon.def.scope ?? BASE_FOV : BASE_FOV;
+    if (Math.abs(this.camera.fov - fov) > 0.01) {
+      this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 22);
+      this.camera.updateProjectionMatrix();
+    }
+    this.vmRoot.visible = !this.scoped;
     // the view shows part of the recoil, like most tactical shooters
     this.camera.rotation.set(this.pitch + this.recoilPitch * 0.6, this.yaw + this.recoilYaw * 0.6, 0, 'YXZ');
 
@@ -209,20 +290,34 @@ export class Player extends Agent {
     const w = this.weapon;
     const reload = w.reloading > 0 ? Math.sin((1 - w.reloading / w.def.reloadTime) * Math.PI) : 0;
     const sw = this.switchT / 0.35;
-    const isRifle = this.current === 'rifle';
+    const isRifle = this.current === 'rifle' && this.hand === 'gun';
+    const tool = this.hand !== 'gun';
     const bx = Math.sin(this.bob) * 0.012 * Math.min(1, spd / 3);
     const by = Math.abs(Math.cos(this.bob)) * 0.01 * Math.min(1, spd / 3);
     // gentle sway against mouse movement
     this.swayX += (-this.lookDX * 0.00035 - this.swayX) * Math.min(1, dt * 10);
     this.swayY += (this.lookDY * 0.00035 - this.swayY) * Math.min(1, dt * 10);
+    // knife swing: a quick slash right to left (light) or a stab forward (heavy)
+    const sv = this.swingT > 0 ? Math.sin((1 - this.swingT) * Math.PI) : 0;
+    const slash = this.swingHeavy ? 0 : sv;
+    const stab = this.swingHeavy ? sv : 0;
+    // throw: wind back, then the arm goes forward and drops out of view
+    const th = this.throwT > 0 ? 1 - this.throwT : 0;
+    const back = th > 0 ? (th < 0.3 ? th / 0.3 : Math.max(0, 1 - (th - 0.3) / 0.25)) : 0;
+    const fwd = th > 0.3 ? Math.min(1, (th - 0.3) / 0.25) : 0;
+    const gone = this.throwT > 0 && th > 0.45 ? 1 : 0;
     this.vmRoot.position.set(
-      (isRifle ? 0.17 : 0.14) + bx + this.swayX,
-      (isRifle ? -0.2 : -0.17) - by - reload * 0.12 - sw * 0.25 + this.swayY,
-      (isRifle ? -0.52 : -0.4) + this.kick * this.kickAmp * 0.035,
+      (isRifle ? 0.17 : tool ? 0.2 : 0.14) + bx + this.swayX - slash * 0.16,
+      (isRifle ? -0.2 : tool ? -0.17 : -0.17) - by - reload * 0.12 - sw * 0.25 + this.swayY + back * 0.08 + slash * 0.03 - gone * 0.5,
+      (isRifle ? -0.52 : tool ? -0.46 : -0.4) + this.kick * this.kickAmp * 0.035 + back * 0.12 - fwd * 0.2 - stab * 0.22,
     );
-    this.vmRoot.rotation.set(this.kick * this.kickAmp * 0.07 + reload * 0.5, this.swayX * 2, reload * 0.4);
+    this.vmRoot.rotation.set(
+      this.kick * this.kickAmp * 0.07 + reload * 0.5 + (this.hand === 'knife' ? -0.2 : 0) - back * 0.6 + fwd * 0.9 - stab * 0.3,
+      this.swayX * 2 + slash * 1.1 + (this.hand === 'knife' ? 0.25 : 0),
+      reload * 0.4 + slash * 0.7,
+    );
     const f = this.vm.flash;
-    f.visible = this.flashT > 0;
+    f.visible = this.flashT > 0 && this.hand === 'gun';
     if (f.visible) {
       this.vmRoot.updateMatrix();
       f.position.copy(this.vm.muzzle[w.def.gun]).applyMatrix4(this.vmRoot.matrix);

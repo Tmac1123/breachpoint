@@ -3,6 +3,8 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Team } from './agent';
 import { GUN_FILES, models } from './assets';
 import { GUNS, type GunId } from './weapons';
+import type { NadeId } from './economy';
+import { nadeMesh } from './grenades';
 
 /**
  * Soldiers: Mixamo character and rifle animations, team-tinted with armbands, holding
@@ -16,6 +18,7 @@ const PALETTE: Record<Team, { cloth: number; joint: number; vest: number; accent
 
 const shared = {
   glove: new THREE.MeshStandardMaterial({ color: 0x24221f, roughness: 0.85 }),
+  accentKnife: new THREE.MeshStandardMaterial({ color: 0x2ad4ff, emissive: 0x2ad4ff, emissiveIntensity: 1.6, roughness: 0.4 }),
 };
 
 const teamMats = new Map<Team, Record<'cloth' | 'joint' | 'vest' | 'accent' | 'helmet', THREE.MeshStandardMaterial>>();
@@ -332,5 +335,43 @@ export function buildViewmodel(team: Team) {
     guns[id] = g;
     muzzle[id] = models().guns[id].muzzle.clone();
   }
-  return { guns, muzzle };
+  // knife: one hand, blade forward
+  const knife = new THREE.Group();
+  knife.add(knifeModel());
+  knife.add(arm([0.0, -0.02, 0.03], [0.1, -0.3, 0.42]));
+  knife.visible = false;
+  // grenades: held up in the right hand, the left hand near the pin
+  const nades = {} as Record<NadeId, THREE.Group>;
+  for (const id of ['flash', 'smoke', 'he', 'molotov'] as NadeId[]) {
+    const g = new THREE.Group();
+    const n = nadeMesh(id);
+    n.scale.setScalar(0.75);
+    n.position.set(0, 0.035, -0.01);
+    n.rotation.x = -0.25;
+    g.add(n, arm([0.005, -0.025, 0.02], [0.12, -0.3, 0.42]));
+    g.visible = false;
+    nades[id] = g;
+  }
+  return { guns, muzzle, knife, nades };
+}
+
+/** Plain combat knife (our own model): dark grip, guard, steel blade along -Z. */
+function knifeModel() {
+  const g = new THREE.Group();
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.03, 0.11), new THREE.MeshStandardMaterial({ color: 0x1c1d1f, roughness: 0.85 }));
+  grip.position.z = 0.03;
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.008), new THREE.MeshStandardMaterial({ color: 0x55585c, metalness: 0.8, roughness: 0.35 }));
+  guard.position.z = -0.026;
+  const sh = new THREE.Shape();
+  sh.moveTo(0, -0.014); sh.lineTo(0.15, -0.012); sh.quadraticCurveTo(0.19, -0.006, 0.205, 0.016);
+  sh.lineTo(0.15, 0.016); sh.lineTo(0, 0.018); sh.closePath();
+  const bg = new THREE.ExtrudeGeometry(sh, { depth: 0.004, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.002, bevelSegments: 1 });
+  bg.translate(0, 0, -0.002);
+  bg.rotateY(Math.PI / 2); // blade along -Z
+  const blade = new THREE.Mesh(bg, new THREE.MeshStandardMaterial({ color: 0xc9ccd0, metalness: 1, roughness: 0.22 }));
+  blade.position.z = -0.028;
+  const accent = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.006, 0.07), shared.accentKnife);
+  accent.position.set(0, 0.016, 0.03);
+  g.add(grip, guard, blade, accent);
+  return g;
 }

@@ -35,7 +35,7 @@ const clouds = (c: CanvasRenderingContext2D, s: number, R: () => number) => {
 };
 
 /** Small RGBA sprites for particles and decals. */
-export function spriteTex(kind: 'smoke' | 'flash' | 'hole' | 'spark' | 'blood' | 'cloud'): THREE.Texture {
+export function spriteTex(kind: 'smoke' | 'flash' | 'hole' | 'spark' | 'blood' | 'cloud' | 'flame'): THREE.Texture {
   const s = kind === 'cloud' ? 256 : 64;
   const c = document.createElement('canvas');
   c.width = c.height = s;
@@ -52,17 +52,33 @@ export function spriteTex(kind: 'smoke' | 'flash' | 'hole' | 'spark' | 'blood' |
       g.fillStyle = gr; g.fillRect(0, 0, s, s);
     }
   } else if (kind === 'flash') {
-    const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    // the gradient is placed in the translated space, so it's centred on the canvas
+    g.translate(s / 2, s / 2);
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, s / 2);
     gr.addColorStop(0, 'rgba(255,255,230,1)');
     gr.addColorStop(0.25, 'rgba(255,200,90,0.9)');
     gr.addColorStop(1, 'rgba(255,120,20,0)');
     g.fillStyle = gr;
-    g.translate(s / 2, s / 2);
     for (let i = 0; i < 6; i++) {
       g.rotate(Math.PI / 3);
       g.beginPath(); g.moveTo(-s * 0.06, 0); g.lineTo(0, -s / 2); g.lineTo(s * 0.06, 0); g.fill();
     }
     g.beginPath(); g.arc(0, 0, s * 0.22, 0, 7); g.fill();
+  } else if (kind === 'flame') {
+    // tongue of fire: hot core low down, licking up to a soft tip
+    for (let i = 0; i < 3; i++) {
+      g.save();
+      g.translate(s / 2 + (i - 1) * s * 0.12, s * 0.68);
+      g.scale(1, 2.1 - i * 0.3);
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, s * 0.26);
+      gr.addColorStop(0, 'rgba(255,236,170,0.95)');
+      gr.addColorStop(0.35, 'rgba(255,150,40,0.75)');
+      gr.addColorStop(0.75, 'rgba(220,60,10,0.3)');
+      gr.addColorStop(1, 'rgba(160,30,0,0)');
+      g.fillStyle = gr;
+      g.beginPath(); g.arc(0, 0, s * 0.26, 0, 7); g.fill();
+      g.restore();
+    }
   } else if (kind === 'hole') {
     const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
     gr.addColorStop(0, 'rgba(10,8,6,1)');

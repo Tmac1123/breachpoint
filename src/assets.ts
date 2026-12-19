@@ -18,13 +18,10 @@ export const MODEL_FILES = {
  * in the scene extras; guns are moved so the grip sits at the origin. The pack
  * is already in metres with the barrel down -Z.
  */
-export const GUN_FILES: Record<GunId, { near: string; far: string }> = {
-  ak47: { near: 'models/gun_ak47.glb', far: 'models/gun_ak47_far.glb' },
-  scar: { near: 'models/gun_scar.glb', far: 'models/gun_scar_far.glb' },
-  glock: { near: 'models/gun_glock.glb', far: 'models/gun_glock_far.glb' },
-  beretta: { near: 'models/gun_beretta.glb', far: 'models/gun_beretta_far.glb' },
-  deagle: { near: 'models/gun_deagle.glb', far: 'models/gun_deagle_far.glb' },
-};
+const GUN_IDS_ALL: GunId[] = ['ak47', 'scar', 'm4', 'awm', 'mp9', 'mp5', 'm870', 'glock', 'beretta', 'deagle'];
+export const GUN_FILES = Object.fromEntries(
+  GUN_IDS_ALL.map((id) => [id, { near: `models/gun_${id}.glb`, far: `models/gun_${id}_far.glb` }]),
+) as Record<GunId, { near: string; far: string }>;
 const GUN_IDS = Object.keys(GUN_FILES) as GunId[];
 
 /** Props placed by src/props.ts (all CC0, see CREDITS.md). Same rule: swap the file, keep the name. */

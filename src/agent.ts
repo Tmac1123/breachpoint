@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { DEFAULT_PISTOL, GUNS, GunId, WeaponId, WeaponState } from './weapons';
+import type { NadeId } from './economy';
 
 export type Team = 'attack' | 'defend';
+export type Hand = 'gun' | 'knife' | 'nade';
 
 export const RADIUS = 0.35;
 export const STAND_H = 2.1; // soldiers are drawn at this height too (models.ts)
@@ -27,6 +29,13 @@ export class Agent {
   helmet = false;
   hasRifle = false; // owns a rifle (which one: weapons.rifle.def)
   carrying = false; // holds the breach charge
+  kit = false; // defuse kit (defenders)
+  nades: Record<NadeId, number> = { flash: 0, smoke: 0, he: 0, molotov: 0 };
+  /** What's in hand: a gun (weapons[current]), the knife, or a grenade (nadeSel). */
+  hand: Hand = 'gun';
+  nadeSel: NadeId = 'he';
+  blind = 0; // seconds of flashbang blindness left
+  blindMax = 1;
   shotIndex = 0; // consecutive shots, drives recoil and spray
   sinceShot = 10;
 
@@ -61,6 +70,8 @@ export class Agent {
   loseLoadout() {
     this.hasRifle = false;
     this.give(DEFAULT_PISTOL[this.team]);
+    this.kit = false;
+    this.nades = { flash: 0, smoke: 0, he: 0, molotov: 0 };
     this.armor = 0;
     this.helmet = false;
   }
@@ -74,6 +85,8 @@ export class Agent {
     this.alive = true;
     this.crouch = 0;
     this.current = this.hasRifle ? 'rifle' : 'pistol';
+    this.hand = 'gun';
+    this.blind = 0;
     this.carrying = false;
     this.shotIndex = 0;
     this.weapons.rifle.reset();

@@ -5,7 +5,8 @@ import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
 import { BuiltMap, SITES, SPAWNS, type Site } from './map';
-import { botBuy, buy, earn, ITEMS, ItemId, REWARD } from './economy';
+import { available, botBuy, buy, CATS, earn, ITEMS, ItemId, type ItemCat, NADE_NAME, type NadeId, REWARD } from './economy';
+import { Grenades, GRAV, type Thrown } from './grenades';
 import { GUNS, type GunId } from './weapons';
 import { rayBox, raySphere } from './physics';
 import { Player, RUN_SPEED } from './player';
@@ -27,12 +28,14 @@ const FREEZE_TIME = 7;
 const BUY_WINDOW = 15; // seconds into the live round you can still buy in spawn
 const PLANT_TIME = 3.2;
 const DEFUSE_TIME = 5;
+const KIT_DEFUSE_TIME = 2.5;
 const CHARGE_TIME = 40;
 const END_TIME = 4.5;
 
 const NAMES_A = ['Rook', 'Vega', 'Kilo', 'Juno', 'Mako', 'Tarn'];
 const NAMES_D = ['Brask', 'Ozzy', 'Nyx', 'Dune', 'Hale', 'Quill', 'Rho'];
 
+const _aim = new THREE.Vector3();
 const _o = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -98,6 +101,8 @@ export class Match {
   private chargeObj = chargeMesh();
   private lossStreak = { attack: 0, defend: 0 };
   buyOpen = false;
+  buyCat: ItemCat | null = null;
+  nades: Grenades;
 
   constructor(
     private scene: THREE.Scene,
@@ -110,6 +115,9 @@ export class Match {
   ) {
     this.player = new Player(aspect);
     this.player.sensitivity = settings.sensitivity;
+    this.nades = new Grenades(scene);
+    this.nades.onPop = (n) => this.pop(n);
+    this.nades.onBounce = (n) => this.sfx.bounce(this.player.camera, n.pos, n.type === 'molotov');
     this.agents.push(this.player);
     const diff = DIFFICULTY[settings.difficulty];
     const n = settings.teamSize;
@@ -123,6 +131,10 @@ export class Match {
       get roundClock() { return self.roundClock; },
       get live() { return self.state === 'live'; },
       fire: (a) => this.fire(a),
+      clear: (a, b) => this.sightClear(a, b),
+      throwNade: (b, type, at) => this.botThrow(b, type, at),
+      fireAt: (p) => this.nades.fireAt(p)?.pos ?? null,
+      attackSite: () => this.charge.site,
       objective: (b) => this.objectiveFor(b),
     };
     scene.add(this.chargeObj);
@@ -243,7 +255,7 @@ export class Match {
       if (defuser) {
         if (c.worker !== defuser) { c.worker = defuser; c.progress = 0; }
         c.progress += dt;
-        if (c.progress >= DEFUSE_TIME) {
+        if (c.progress >= (defuser.kit ? KIT_DEFUSE_TIME : DEFUSE_TIME)) {
           c.state = 'defused';
           earn(defuser, REWARD.defuse);
           this.endRound('defend', 'Charge defused');
@@ -255,12 +267,12 @@ export class Match {
     this.chargeObj.position.copy(c.pos);
     // HUD: progress bar and hints for the player
     const working = c.worker === p && c.progress > 0;
-    const total = c.state === 'planted' ? DEFUSE_TIME : PLANT_TIME;
+    const total = c.state === 'planted' ? (p.kit ? KIT_DEFUSE_TIME : DEFUSE_TIME) : PLANT_TIME;
     this.hud.progress(working ? (c.state === 'planted' ? 'Defusing' : 'Planting') : null, c.progress / total);
     let hint = '';
     if (p.alive && this.state === 'live') {
       if (p.carrying) hint = this.inSite(p) ? 'Hold E to plant the charge' : 'You carry the charge: plant it at site A or B';
-      else if (c.state === 'planted' && p.team === 'defend' && p.pos.distanceTo(c.pos) < 1.4) hint = 'Hold E to defuse';
+      else if (c.state === 'planted' && p.team === 'defend' && p.pos.distanceTo(c.pos) < 1.4) hint = p.kit ? 'Hold E to defuse (kit: 2.5 s)' : 'Hold E to defuse';
     }
     this.hud.hint(hint);
   }
@@ -289,6 +301,8 @@ export class Match {
     this.roundClock = 0;
     this.timeLeft = ROUND_TIME;
     this.fx.clearDecals();
+    this.nades.clear();
+    this.fx.setFire(null);
     this.hud.clearFeed();
     const aSpawns = shuffle(SPAWNS.attack.slice(1));
     const dSpawns = shuffle(SPAWNS.defend.slice());
@@ -334,92 +348,112 @@ export class Match {
     w.ammo--;
     w.cooldown = w.def.interval;
     a.eye(_o);
-    if (a instanceof Player) a.aimDir(_d);
-    else a.forward(_d);
+    if (a instanceof Player) a.aimDir(_aim);
+    else a.forward(_aim);
 
     // inaccuracy
+    const def = w.def;
     const speed = Math.hypot(a.vel.x, a.vel.z);
-    let spread = w.def.baseSpread + w.def.moveSpread * Math.min(1, speed / RUN_SPEED) ** 1.5;
-    if (!a.grounded) spread += w.def.airSpread;
+    let spread = def.baseSpread + def.moveSpread * Math.min(1, speed / RUN_SPEED) ** 1.5;
+    if (!a.grounded) spread += def.airSpread;
     spread += Math.min(a.shotIndex, 10) * 0.0025;
     if (a.crouch > 0.5) spread *= 0.75;
+    if (def.scope) {
+      const scoped = a instanceof Player ? a.scoped : true; // bots always "scope"
+      if (!scoped) spread += 0.09; // no-scopes are a gamble
+    }
     if (a instanceof Bot) spread = spread * a.diff.spreadMul + 0.004;
-    if (spread > 0) {
-      const ang = Math.random() * Math.PI * 2;
-      const r = spread * Math.sqrt(Math.random());
-      const up = Math.abs(_d.y) > 0.99 ? _n.set(1, 0, 0) : _n.set(0, 1, 0);
-      const right = _p.crossVectors(_d, up).normalize();
-      const up2 = _n.crossVectors(right, _d).normalize();
-      _d.addScaledVector(right, Math.cos(ang) * r).addScaledVector(up2, Math.sin(ang) * r).normalize();
-    }
 
-    const range = w.def.range;
-    const tMap = this.map.world.ray(_o, _d, range, _n);
-    let best = tMap === Infinity ? range : tMap;
-    let victim: Agent | null = null;
-    let head = false;
-    for (const e of this.agents) {
-      if (!e.alive || e.team === a.team) continue;
-      const th = raySphere(_o, _d, e.head(_h), 0.19, best);
-      if (th < best) { best = th; victim = e; head = true; }
-      const tb = rayBox(_o, _d, e.bodyMin(_bmin), e.bodyMax(_bmax), best).t;
-      if (tb < best) { best = tb; victim = e; head = false; }
-    }
-    _p.copy(_o).addScaledVector(_d, best);
-
-    // visuals and sound
+    // visuals and sound (once per trigger pull)
     if (a instanceof Player) {
       a.onFired();
+      if (def.scope) a.scoped = false;
       a.muzzleWorld(_m);
       this.fx.muzzleLight(_m);
       this.fx.casing(_m, _h.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw)));
-      this.sfx.shot(w.def.gun);
+      this.sfx.shot(def.gun);
     } else {
       a.shotIndex++;
       (a as Bot).muzzleWorld(_m);
       this.fx.flash(_m);
-      this.sfx.shot(w.def.gun, this.player.camera, _m);
+      this.sfx.shot(def.gun, this.player.camera, _m);
     }
     a.sinceShot = 0;
-    // tracers: every third player bullet (cleaner view), most bot bullets (shows where fire comes from)
-    if (a instanceof Player ? a.shotIndex % 3 === 1 : Math.random() < 0.6) this.fx.tracer(_m, _p);
     for (const b of this.bots) b.hear(a.pos, a.team);
 
-    if (victim) {
-      this.fx.puff(_p, true);
-      this.damage(a, victim, w.def.damage * (head ? w.def.headMult : 1), head);
-    } else if (tMap !== Infinity) {
-      this.fx.impact(_p, _n);
+    const pellets = def.pellets ?? 1;
+    const dmg = new Map<Agent, { amount: number; head: boolean }>();
+    for (let k = 0; k < pellets; k++) {
+      _d.copy(_aim);
+      const sp = pellets > 1 ? def.baseSpread : spread; // shotgun cone is fixed; moving adds to the centre
+      const centre = pellets > 1 ? spread - def.baseSpread : 0;
+      for (const [r0, amt] of [[centre, 1], [sp, 1]] as const) {
+        if (r0 <= 0 || amt <= 0) continue;
+        const ang = Math.random() * Math.PI * 2;
+        const r = r0 * Math.sqrt(Math.random());
+        const up = Math.abs(_d.y) > 0.99 ? _n.set(1, 0, 0) : _n.set(0, 1, 0);
+        const right = _p.crossVectors(_d, up).normalize();
+        const up2 = _n.crossVectors(right, _d).normalize();
+        _d.addScaledVector(right, Math.cos(ang) * r).addScaledVector(up2, Math.sin(ang) * r).normalize();
+      }
+      const range = def.range;
+      const tMap = this.map.world.ray(_o, _d, range * (pellets > 1 ? 1.5 : 1), _n);
+      let best = tMap === Infinity ? range : tMap;
+      let victim: Agent | null = null;
+      let head = false;
+      for (const e of this.agents) {
+        if (!e.alive || e.team === a.team) continue;
+        const th = raySphere(_o, _d, e.head(_h), 0.19, best);
+        if (th < best) { best = th; victim = e; head = true; }
+        const tb = rayBox(_o, _d, e.bodyMin(_bmin), e.bodyMax(_bmax), best).t;
+        if (tb < best) { best = tb; victim = e; head = false; }
+      }
+      _p.copy(_o).addScaledVector(_d, best);
+      // tracers: every third player bullet (cleaner view), most bot bullets, a few shotgun pellets
+      const tracer = pellets > 1 ? k < 3 : a instanceof Player ? a.shotIndex % 3 === 1 : Math.random() < 0.6;
+      if (tracer) this.fx.tracer(_m, _p);
+      if (victim) {
+        this.fx.puff(_p, true);
+        const falloff = pellets > 1 ? THREE.MathUtils.clamp(1.25 - best / range, 0.25, 1) : 1;
+        const d0 = dmg.get(victim) ?? { amount: 0, head: false };
+        d0.amount += def.damage * (head ? def.headMult : 1) * falloff;
+        d0.head ||= head;
+        dmg.set(victim, d0);
+      } else if (tMap !== Infinity) {
+        this.fx.impact(_p, _n);
+      }
     }
+    for (const [victim, d0] of dmg) if (victim.alive) this.damage(a, victim, d0.amount, d0.head);
   }
 
-  private damage(from: Agent, to: Agent, amount: number, head: boolean) {
+  private damage(from: Agent, to: Agent, amount: number, head: boolean, weapon = from.weapon.def.name, armorPierce = false) {
+    if (armorPierce) { to.health -= amount; amount = 0; }
     if (to.armor > 0 && (!head || to.helmet)) {
       const absorbed = amount * 0.5;
       to.armor = Math.max(0, to.armor - absorbed * 0.5);
       amount -= absorbed;
     }
     to.health -= amount;
-    const killed = to.health <= 0;
-    if (from.isPlayer) {
-      this.hud.hit(head, killed);
+    const killedNow = to.health <= 0;
+    if (from.isPlayer && from !== to) {
+      this.hud.hit(head, killedNow);
       this.sfx.hit(head);
     }
-    if (to.isPlayer) {
+    if (to.isPlayer && from !== to) {
       // angle to the shooter relative to where the player looks (0 ahead, + right)
       const ang = Math.atan2(-(from.pos.x - to.pos.x), -(from.pos.z - to.pos.z)) - to.yaw;
       this.hud.hurt(-Math.atan2(Math.sin(ang), Math.cos(ang)));
       this.sfx.hurt();
     }
-    if (to instanceof Bot) to.onHurt(from);
-    if (killed) {
+    if (to.isPlayer && from === to) this.hud.hurt();
+    if (to instanceof Bot && from !== to) to.onHurt(from);
+    if (killedNow) {
       to.alive = false;
       to.health = 0;
       to.deaths++;
-      from.kills++;
-      earn(from, REWARD.kill);
+      if (from !== to && from.team !== to.team) { from.kills++; earn(from, REWARD.kill); }
       to.loseLoadout();
-      this.hud.kill(from, to, head);
+      this.hud.kill(from, to, head, weapon);
       if (to.isPlayer) this.specIdx = 0;
     }
   }
@@ -453,10 +487,19 @@ export class Match {
     const p = this.player;
     // buy menu: B toggles, number keys buy (and don't switch weapons while it's open)
     if (input.pressed.has('KeyB')) this.buyOpen = !this.buyOpen && this.canShop();
-    if (this.buyOpen) {
-      for (const it of ITEMS) {
-        const k = 'Digit' + it.key;
-        if (input.pressed.has(k)) { input.pressed.delete(k); this.playerBuy(it.id); }
+    if (!this.buyOpen) this.buyCat = null;
+    else {
+      // two levels: digit picks a category, then a digit buys an item in it; Backspace goes back
+      if (input.pressed.has('Backspace') || input.pressed.has('Escape')) { input.pressed.delete('Backspace'); this.buyCat = null; }
+      for (let i = 1; i <= 9; i++) {
+        const k = 'Digit' + i;
+        if (!input.pressed.has(k)) continue;
+        input.pressed.delete(k);
+        if (!this.buyCat) { if (CATS[i - 1]) this.buyCat = CATS[i - 1].id; }
+        else {
+          const list = ITEMS.filter((it) => it.cat === this.buyCat && available(p, it.id));
+          if (list[i - 1]) this.playerBuy(list[i - 1].id);
+        }
       }
     }
     // state machine
@@ -484,6 +527,13 @@ export class Match {
     if (p.alive) {
       p.update(dt, input, this.map.world, frozen, () => this.sfx.reload());
       if (p.fireRequest && this.state !== 'over') this.fire(p);
+      if (p.knifeRequest) this.knife(p, p.knifeRequest === 'heavy');
+      if (p.throwRequest) {
+        p.aimDir(_d);
+        const far = p.throwRequest === 'far';
+        _h.copy(_d).multiplyScalar(far ? 17 : 7).add(_n.set(0, far ? 1.5 : 1.2, 0)).addScaledVector(p.vel, 0.8);
+        this.throwNade(p, p.nadeSel, _h);
+      }
       else if (input.mouseClicked && p.weapon.ammo === 0 && p.weapon.reloading <= 0) this.sfx.click();
       this.hud.spectate(null);
     } else {
@@ -491,6 +541,7 @@ export class Match {
     }
 
     for (const b of this.bots) b.update(dt, this.ctx);
+    this.updateNades(dt);
     if (this.state === 'live') this.updateCharge(dt, input);
     else { this.hud.progress(null, 0); this.hud.hint(''); }
     if (this.buyOpen && !this.canShop()) this.buyOpen = false;
@@ -504,7 +555,7 @@ export class Match {
       for (const e of this.agents) {
         if (e.team === p.team || !e.alive) continue;
         if (e.sinceShot < 0.6) { this.spotted.add(e); continue; }
-        if (eye && this.map.world.clear(eye, e.chest(_h))) this.spotted.add(e);
+        if (eye && this.sightClear(eye, e.chest(_h))) this.spotted.add(e);
         for (const ally of this.bots) if (ally.team === p.team && ally.target === e) this.spotted.add(e);
       }
     }
@@ -515,13 +566,158 @@ export class Match {
     const planted = this.charge.state === 'planted';
     this.hud.setRound(planted ? this.charge.timer : this.timeLeft, this.score.attack, this.score.defend, this.agents, planted);
     this.hud.setLoadout(p, viewer);
-    this.hud.buyMenu(this.buyOpen ? p : null);
+    this.hud.buyMenu(this.buyOpen ? p : null, this.buyCat);
     const w = p.weapon.def;
     const sp = p.speed();
+    this.hud.scope(p.alive && p.scoped);
+    this.hud.blind(p.alive ? p.blind : 0);
+    this.hud.smoke(this.nades.smokeAt(this.player.camera.position));
     const kick = p.sinceShot < 0.06 ? 3 + w.recoil[0] * 60 : 0; // brief bloom on each shot
     this.hud.crosshair((w.moveSpread * Math.min(1, sp / RUN_SPEED) + (p.grounded ? 0 : w.airSpread) + Math.min(p.shotIndex, 10) * 0.0025) * 300 + kick, dt);
     this.hud.drawRadar(viewer.pos.x, viewer.pos.z, viewer.yaw, this.agents, this.spotted, p.team);
     this.hud.scoreboard(input.down('Tab'), this.agents);
+  }
+
+  /** Line of sight for people (walls and smoke). Bullets ignore smoke. */
+  sightClear(a: THREE.Vector3, b: THREE.Vector3) {
+    return this.map.world.clear(a, b) && !this.nades.blocks(a, b);
+  }
+
+  /** Knife: short reach, light slash or heavy stab; from behind it hits much harder. */
+  private knife(a: Agent, heavy: boolean) {
+    a.eye(_o);
+    if (a instanceof Player) a.aimDir(_aim); else a.forward(_aim);
+    const reach = heavy ? 1.7 : 2.0;
+    const tMap = this.map.world.ray(_o, _aim, reach, _n);
+    let best = tMap === Infinity ? reach : tMap;
+    let victim: Agent | null = null;
+    for (const e of this.agents) {
+      if (!e.alive || e.team === a.team) continue;
+      const th = raySphere(_o, _aim, e.head(_h), 0.28, best);
+      if (th < best) { best = th; victim = e; }
+      const tb = rayBox(_o, _aim, e.bodyMin(_bmin).subScalar(0.12), e.bodyMax(_bmax).addScalar(0.12), best).t;
+      if (tb < best) { best = tb; victim = e; }
+    }
+    this.sfx.knifeSwing(heavy);
+    if (victim) {
+      // behind: the victim faces the same way the attacker is swinging
+      victim.forward(_d);
+      const behind = _d.x * _aim.x + _d.z * _aim.z > 0.45;
+      const dmg = heavy ? (behind ? 180 : 65) : behind ? 90 : 34;
+      _p.copy(_o).addScaledVector(_aim, best);
+      this.fx.puff(_p, true);
+      this.sfx.knifeHit(this.player.camera, _p);
+      this.damage(a, victim, dmg, false, 'Knife');
+      for (const b of this.bots) b.hear(a.pos, a.team);
+    } else if (tMap !== Infinity) {
+      _p.copy(_o).addScaledVector(_aim, tMap);
+      this.fx.impact(_p, _n);
+      this.sfx.knifeWall();
+    }
+  }
+
+  /** Launch a grenade from an agent's eyes with the given velocity. */
+  private throwNade(a: Agent, type: NadeId, vel: THREE.Vector3) {
+    if (a.nades[type] <= 0 || !a.alive) return;
+    a.nades[type]--;
+    a.eye(_o);
+    a.forward(_d);
+    _p.copy(_o).addScaledVector(_d, 0.45).add(_n.set(0, -0.15, 0));
+    if (!this.map.world.clear(_o, _p)) _p.copy(_o);
+    this.nades.throw(a, type, _p, vel);
+    if (a.isPlayer) this.sfx.throwNade();
+    else this.sfx.throwNade(this.player.camera, _p);
+  }
+
+  /** Bots lob a grenade to land at a point: solve a ballistic arc. */
+  private botThrow(b: Bot, type: NadeId, at: THREE.Vector3) {
+    b.eye(_o);
+    const dx = at.x - _o.x, dz = at.z - _o.z;
+    const dist = Math.hypot(dx, dz) * (type === 'molotov' ? 1 : 0.85); // the others bounce on a bit
+    const h = at.y - _o.y;
+    for (const ang of [0.6, 0.85, 1.05]) {
+      const c = Math.cos(ang);
+      const den = 2 * c * c * (dist * Math.tan(ang) - h);
+      if (den <= 0) continue;
+      const v = Math.sqrt((GRAV * dist * dist) / den);
+      if (v > 22) continue;
+      const hd = Math.hypot(dx, dz) || 1;
+      b.yaw = Math.atan2(-dx, -dz);
+      _m.set((dx / hd) * v * c, v * Math.sin(ang), (dz / hd) * v * c);
+      this.throwNade(b, type, _m);
+      return true;
+    }
+    return false;
+  }
+
+  /** A grenade went off. */
+  private pop(n: Thrown) {
+    const cam = this.player.camera;
+    const at = n.pos;
+    for (const b of this.bots) b.hear(at, n.owner.team);
+    if (n.type === 'he') {
+      this.fx.blast(at);
+      this.sfx.blast(cam, at);
+      _o.copy(at).setY(at.y + 0.3);
+      for (const a of this.agents) {
+        if (!a.alive || (a.team === n.owner.team && a !== n.owner)) continue;
+        const d = a.chest(_h).distanceTo(_o);
+        if (d > 8 || !this.map.world.clear(_o, _h)) continue;
+        this.damage(n.owner, a, 98 * Math.pow(1 - d / 8, 1.3), false, NADE_NAME.he);
+      }
+    } else if (n.type === 'flash') {
+      this.fx.flashPop(at);
+      this.sfx.flashPop(cam, at);
+      for (const a of this.agents) {
+        if (!a.alive || (a === n.owner && !a.isPlayer)) continue;
+        a.eye(_o);
+        const d = _o.distanceTo(at);
+        if (d > 40 || !this.sightClear(at, _o)) continue;
+        a.forward(_d);
+        _h.subVectors(at, _o).normalize();
+        const dot = _d.dot(_h);
+        const facing = dot > 0.6 ? 1 : dot > 0.1 ? 0.6 : 0.18;
+        let dur = 4.2 * facing * (0.35 + 0.65 * (1 - d / 40));
+        if (a.team === n.owner.team && a !== n.owner) dur *= 0.5;
+        if (dur < 0.25) continue;
+        a.blind = Math.max(a.blind, dur);
+        a.blindMax = a.blind;
+        if (a instanceof Bot) a.target = null;
+        if (a.isPlayer) this.sfx.ring(dur);
+      }
+    } else if (n.type === 'smoke') {
+      const { extinguished } = this.nades.addCloud(_p.set(at.x, Math.max(0, at.y - 0.07), at.z));
+      this.sfx.smokePop(cam, at);
+      if (extinguished) this.sfx.extinguish(cam, at);
+    } else {
+      // molotov: burn on the floor below where it broke
+      const t = this.map.world.ray(at, _d.set(0, -1, 0), 12);
+      const floorY = Math.max(0, t === Infinity ? 0 : at.y - t);
+      const f = this.nades.addFire(_p.set(at.x, floorY, at.z), n.owner);
+      if (f) { this.sfx.ignite(cam, _p); this.fx.flash(_p.setY(floorY + 0.4)); }
+      else { this.sfx.extinguish(cam, _p); this.fx.puff(_p, false); }
+    }
+  }
+
+  private updateNades(dt: number) {
+    this.nades.update(dt, this.map.world);
+    for (const a of this.agents) a.blind = Math.max(0, a.blind - dt);
+    let newest: THREE.Vector3 | null = null, left = 0;
+    for (const f of this.nades.fires) {
+      if (f.t > left) { newest = f.pos; left = f.t; } // the light follows the newest fire
+      f.tick -= dt;
+      if (f.tick <= 0) {
+        f.tick = 0.25;
+        for (const a of this.agents) {
+          if (!a.alive || (a.team === f.owner.team && a !== f.owner)) continue;
+          if (this.nades.fireAt(a.pos)) this.damage(f.owner, a, 10, false, NADE_NAME.molotov, true);
+        }
+      }
+      if (Math.random() < dt * 7) this.sfx.crackle(this.player.camera, f.pos);
+      // dark smoke curling up off the flames
+      if (Math.random() < dt * 5) this.fx.smudge(_p.set(f.pos.x + (Math.random() - 0.5) * 3, f.pos.y + 1, f.pos.z + (Math.random() - 0.5) * 3));
+    }
+    this.fx.setFire(newest);
   }
 
   private spectateTarget(): Agent | null {

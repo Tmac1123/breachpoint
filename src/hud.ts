@@ -1,5 +1,7 @@
 import { Agent } from './agent';
-import { canBuy, ITEMS, owns, price } from './economy';
+import { available, canBuy, CATS, ITEMS, type ItemCat, NADE_MAX, type NadeId, NADES, owns, price } from './economy';
+
+const NADE_SHORT: Record<NadeId, string> = { flash: 'Flash', smoke: 'Smoke', he: 'HE', molotov: 'Molotov' };
 import { MAP } from './map';
 import { Box } from './physics';
 
@@ -88,11 +90,16 @@ export class Hud {
     $('ap').textContent = String(Math.ceil(a.armor));
     $('hpm').style.width = `${Math.max(0, a.health)}%`;
     $('apm').style.width = `${a.armor}%`;
-    $('slot1').className = a.hasRifle ? (a.current === 'rifle' ? 'on' : '') : 'gone';
-    $('slot2').className = a.current === 'pistol' ? 'on' : '';
     $('slot1n').textContent = a.weapons.rifle.def.name;
     $('slot2n').textContent = a.weapons.pistol.def.name;
     $('slot5').className = a.carrying ? '' : 'gone';
+    $('slot1').className = a.hasRifle ? (a.current === 'rifle' && a.hand === 'gun' ? 'on' : '') : 'gone';
+    $('slot2').className = a.current === 'pistol' && a.hand === 'gun' ? 'on' : '';
+    $('slot3').className = a.hand === 'knife' ? 'on' : '';
+    const nades = NADES.filter((n) => a.nades[n] > 0);
+    $('slot4').className = nades.length ? (a.hand === 'nade' ? 'on' : '') : 'gone';
+    $('slot4n').innerHTML = nades.map((n) => `<b class="${a.hand === 'nade' && a.nadeSel === n ? 'sel' : ''}">${NADE_SHORT[n]}${a.nades[n] > 1 ? '×' + a.nades[n] : ''}</b>`).join(' ');
+    $('kit').style.display = a.kit ? '' : 'none';
   }
 
   notice(text: string) {
@@ -115,17 +122,56 @@ export class Hud {
   }
 
   private buyKey = '';
-  buyMenu(a: Agent | null) {
+  buyMenu(a: Agent | null, cat: ItemCat | null = null) {
     const el = $('buy');
     if (!a) { if (this.buyKey) { el.style.display = 'none'; this.buyKey = ''; } return; }
-    const key = `${a.money}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${a.armor}|${a.helmet}`;
+    const key = `${cat}|${a.money}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${a.armor}|${a.helmet}|${a.kit}|${NADES.map((n) => a.nades[n]).join()}`;
     if (key === this.buyKey) return;
     this.buyKey = key;
     el.style.display = 'block';
-    el.innerHTML = `<h3>Buy <span>$${a.money}</span></h3>` + ITEMS.map((it) => {
-      const own = owns(a, it.id), ok = canBuy(a, it.id);
-      return `<div class="it${own ? ' owned' : ok ? '' : ' poor'}"><kbd>${it.key}</kbd><div>${it.name}<small>${own ? 'Owned' : it.desc}</small></div><b>$${price(a, it.id)}</b></div>`;
-    }).join('') + '<p>Press the number to buy, B to close. Dying loses what you bought.</p>';
+    let body: string, foot: string;
+    if (!cat) {
+      body = CATS.map((c, i) => {
+        const n = ITEMS.filter((it) => it.cat === c.id && canBuy(a, it.id)).length;
+        return `<div class="it cat${n ? '' : ' poor'}"><kbd>${i + 1}</kbd><div>${c.name}<small>${n ? `${n} you can buy` : 'Nothing affordable'}</small></div><b>›</b></div>`;
+      }).join('');
+      foot = 'Pick a category. B closes. Dying loses what you bought.';
+    } else {
+      const list = ITEMS.filter((it) => it.cat === cat && available(a, it.id));
+      body = list.map((it, i) => {
+        const own = owns(a, it.id), ok = canBuy(a, it.id);
+        const nade = (NADES as string[]).includes(it.id) ? ` (${a.nades[it.id as NadeId]}/${NADE_MAX[it.id as NadeId]})` : '';
+        return `<div class="it${own ? ' owned' : ok ? '' : ' poor'}"><kbd>${i + 1}</kbd><div>${it.name}${nade}<small>${own ? 'Owned' : it.desc}</small></div><b>$${price(a, it.id)}</b></div>`;
+      }).join('');
+      foot = 'Number buys. Backspace goes back. B closes.';
+    }
+    const title = cat ? CATS.find((c) => c.id === cat)!.name : 'Buy';
+    el.innerHTML = `<h3>${title} <span>$${a.money}</span></h3>${body}<p>${foot}</p>`;
+  }
+
+  private blindNow = -1;
+  /** Flashbang: solid white, fading out over the last 1.2 s. */
+  blind(t: number) {
+    const o = Math.min(1, t / 1.2);
+    if (Math.abs(o - this.blindNow) < 0.005) return;
+    this.blindNow = o;
+    $('flashov').style.opacity = o.toFixed(3);
+  }
+
+  private smokeNow = -1;
+  /** Standing inside smoke greys out the view. */
+  smoke(k: number) {
+    if (Math.abs(k - this.smokeNow) < 0.01) return;
+    this.smokeNow = k;
+    $('smokeov').style.opacity = (k * 0.94).toFixed(3);
+  }
+
+  private scopedNow = false;
+  scope(on: boolean) {
+    if (on === this.scopedNow) return;
+    this.scopedNow = on;
+    $('scope').classList.toggle('on', on);
+    $('hud').classList.toggle('scoped', on);
   }
 
   private gapNow = 0;
@@ -160,7 +206,7 @@ export class Hud {
     }
   }
 
-  kill(killer: Agent, victim: Agent, head: boolean) {
+  kill(killer: Agent, victim: Agent, head: boolean, weapon = '') {
     const row = document.createElement('div');
     const k = document.createElement('span');
     k.className = killer.team;
@@ -168,7 +214,10 @@ export class Hud {
     const v = document.createElement('span');
     v.className = victim.team;
     v.textContent = victim.name;
-    row.append(k, document.createTextNode(head ? ' ⌖ ' : ' → '), v);
+    const w = document.createElement('i');
+    w.textContent = ` ${weapon}${head ? ' ⌖' : ''} `;
+    if (killer === victim) { row.append(v, document.createTextNode(` ${weapon} `)); }
+    else row.append(k, w, v);
     if (killer.isPlayer || victim.isPlayer) row.classList.add('mine');
     this.feed.prepend(row);
     while (this.feed.children.length > 5) this.feed.lastChild!.remove();
