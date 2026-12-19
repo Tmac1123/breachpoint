@@ -197,6 +197,10 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
       slab(f, 'sandDark', 0.18, s - w / 2 - fr - 0.05, w + 2 * fr + 0.1, y - 0.1, 0.1); // sill
       slab(f, 'shutter', 0.06, s - w / 2 - fr - w / 2, w / 2, y, h); // open shutters
       slab(f, 'shutter', 0.06, s + w / 2 + fr, w / 2, y, h);
+      if (y < 2.5) { // iron bars on ground-floor windows
+        for (let b = s - w / 2 + 0.1; b < s + w / 2 - 0.05; b += 0.16) slab(f, 'iron', 0.12, b, 0.022, y, h);
+        for (const by of [y + 0.08, y + h - 0.1]) slab(f, 'iron', 0.13, s - w / 2, w, by, 0.025);
+      }
     }
   };
   const facades: Facade[] = [];
@@ -381,7 +385,7 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
 
   // ---- overhead cables from the house rows to the lane walls, some with bulbs
   const bulbs: THREE.Vector3[] = [];
-  for (const [x, zA, zB, sag, lit] of [[-20, 29.9, 10.5, 1.0, 1], [2, 29.9, 10.5, 1.2, 0], [20, 29.9, 10.5, 0.8, 1], [-14, -29.9, -10.5, 1.1, 1], [12, -29.9, -10.5, 0.9, 0], [32, -29.9, 29.9, 2.2, 1]] as [number, number, number, number, number][]) {
+  for (const [x, zA, zB, sag, lit] of [[-20, 29.9, 10.5, 1.0, 1], [2, 29.9, 10.5, 1.2, 0], [20, 29.9, 10.5, 0.8, 1], [-14, -29.9, -10.5, 1.1, 1], [12, -29.9, -10.5, 0.9, 0], [32, -29.9, 29.9, 2.2, 1], [-34, 29.9, -29.9, 2.6, 0], [8, 29.9, 10.5, 1.4, 0], [-26, -29.9, -10.5, 1.0, 0], [26, 29.9, 10.5, 1.3, 0], [-2, -29.9, -10.5, 1.5, 0]] as [number, number, number, number, number][]) {
     const yA = 6.2, yB = Math.abs(zB) < 11 ? 5.0 : 6.2;
     const xB = Math.abs(zB) < 11 ? x + 1 : x + 2;
     const c = new THREE.CatmullRomCurve3([new THREE.Vector3(x, yA, zA), new THREE.Vector3((x + xB) / 2, (yA + yB) / 2 - sag, (zA + zB) / 2), new THREE.Vector3(xB, yB, zB)]);

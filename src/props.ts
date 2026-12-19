@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { models, type PropId } from './assets';
 import type { World } from './physics';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** Facade info the map hands over so wall props line up with windows. */
 export interface PropFacade { axis: 'x' | 'z'; face: number; out: 1 | -1; a0: number; a1: number; base: number; h: number; floors: number }
@@ -47,6 +48,24 @@ function instanced(id: PropId, places: Place[], root: THREE.Object3D, shadow = t
     inst.computeBoundingSphere();
     root.add(inst);
   });
+}
+
+function mergeParts(parts: [THREE.BufferGeometry, number, number, number, number?, number?, number?][]) {
+  return mergeGeometries(parts.map(([g, x, y, z, rx = 0, ry = 0, rz = 0]) => {
+    const c = g.index ? g.toNonIndexed() : g;
+    c.deleteAttribute('uv');
+    return c.rotateX(rx).rotateY(ry).rotateZ(rz).translate(x, y, z);
+  }))!;
+}
+
+function instancedGeo(geo: THREE.BufferGeometry, mat: THREE.Material, places: Place[], root: THREE.Object3D) {
+  const inst = new THREE.InstancedMesh(geo, mat, places.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  places.forEach((pl, i) => inst.setMatrixAt(i, m.compose(p.set(pl.x, pl.y, pl.z), q.setFromAxisAngle(up, pl.ry ?? 0), s.setScalar(pl.s ?? 1))));
+  inst.castShadow = true;
+  inst.receiveShadow = true;
+  inst.computeBoundingSphere();
+  root.add(inst);
 }
 
 /** Rotation that turns a prop's +Z front to face out of a facade. */
@@ -103,6 +122,44 @@ export function placeProps(c: PropCtx) {
     block(x, z, 0.16, 0.16, 4.4, c.curbH);
   }
   instanced('lamp', lamps, root);
+
+  // parked cars along the curbs: cover in the lanes
+  const cars: [PropId, number, number, number][] = [['car1', -24, 27.05, Math.PI / 2], ['car2', -12, -27.2, -Math.PI / 2 + 0.06]];
+  for (const [id, x, z, ry] of cars) {
+    instanced(id, [{ x, y: 0, z, ry }], root);
+    const long = Math.abs(Math.sin(ry)) > 0.7;
+    const L = id === 'car1' ? 2.1 : 1.65, W = id === 'car1' ? 0.9 : 0.82;
+    block(x, z, long ? L : W, long ? W : L, 1.15);
+  }
+
+  // satellite dishes and TV antennas on the rooftops, a few dishes on walls
+  const dishGeo = mergeParts([
+    [new THREE.SphereGeometry(0.42, 18, 6, 0, Math.PI * 2, 0, 0.55), 0, 0, 0, Math.PI / 2],
+    [new THREE.CylinderGeometry(0.012, 0.012, 0.42, 5), 0, 0, 0.2, Math.PI / 2],
+    [new THREE.BoxGeometry(0.06, 0.06, 0.1), 0, 0, 0.42],
+    [new THREE.CylinderGeometry(0.025, 0.025, 0.8, 6), 0, -0.4, -0.12],
+  ]);
+  const antGeo = mergeParts([
+    [new THREE.CylinderGeometry(0.02, 0.025, 2.4, 6), 0, 1.2, 0],
+    [new THREE.CylinderGeometry(0.008, 0.008, 1.0, 4), 0, 2.2, 0, 0, 0, Math.PI / 2],
+    [new THREE.CylinderGeometry(0.008, 0.008, 0.8, 4), 0, 2.0, 0, 0, 0, Math.PI / 2],
+    [new THREE.CylinderGeometry(0.008, 0.008, 0.6, 4), 0, 1.8, 0, 0, 0, Math.PI / 2],
+    [new THREE.CylinderGeometry(0.006, 0.006, 0.9, 4), 0.25, 2.0, 0, 0, 0, 0],
+  ]);
+  const dishes: Place[] = [], ants: Place[] = [];
+  c.facades.forEach((f, i) => {
+    const back = f.face - f.out * (1.2 + (i % 3) * 0.9);
+    const along = f.a0 + (f.a1 - f.a0) * (0.25 + ((i * 37) % 50) / 100);
+    const at = (a: number, b: number, y: number, ry: number): Place => (f.axis === 'z' ? { x: a, y, z: b, ry } : { x: b, y, z: a, ry });
+    const roof = f.h + 0.4;
+    if (i % 2 === 0) dishes.push(at(along, back, roof + 0.8, faceRot(f) + 0.5));
+    if (i % 3 !== 2) ants.push(at(along + 1.6, back - f.out * 1.2, f.h, 0));
+    if (f.floors >= 2 && i % 4 === 3) dishes.push(at(f.a0 + 1.2, f.face + f.out * 0.45, f.h / f.floors + 1.6, faceRot(f)));
+  });
+  const dishMat = new THREE.MeshStandardMaterial({ color: 0xd9d6cf, roughness: 0.55, metalness: 0.3 });
+  const antMat = new THREE.MeshStandardMaterial({ color: 0x3c3b38, roughness: 0.6, metalness: 0.6 });
+  instancedGeo(dishGeo, dishMat, dishes, root);
+  instancedGeo(antGeo, antMat, ants, root);
 
   if (!c.extra) return;
   // palms rising behind the rooftops

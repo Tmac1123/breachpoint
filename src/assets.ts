@@ -23,6 +23,8 @@ export const PROP_FILES = {
   bush: 'models/bush.glb',
   tree: 'models/tree.glb',
   grass: 'models/grass.glb',
+  car1: 'models/car1.glb',
+  car2: 'models/car2.glb',
 } as const;
 export type PropId = keyof typeof PROP_FILES;
 
