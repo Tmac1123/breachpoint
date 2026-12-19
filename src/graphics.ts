@@ -47,8 +47,44 @@ const GradeShader = {
       gl_FragColor = vec4(clamp(c, 0., 1.), 1.); }`,
 };
 
+/**
+ * Contrast-adaptive sharpening (after AMD's FidelityFX CAS idea): sharpens more where local
+ * contrast is low, so far-away walls and players get their edges back without halos on
+ * edges that are already hard. Strength 0..1.
+ */
+const SharpenShader = {
+  uniforms: { tDiffuse: { value: null }, uTexel: { value: new THREE.Vector2(1 / 1920, 1 / 1080) }, uAmount: { value: 0.5 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uTexel; uniform float uAmount; varying vec2 vUv;
+    void main(){
+      vec3 e = texture2D(tDiffuse, vUv).rgb;
+      vec3 b = texture2D(tDiffuse, vUv + vec2(0., -uTexel.y)).rgb;
+      vec3 d = texture2D(tDiffuse, vUv + vec2(-uTexel.x, 0.)).rgb;
+      vec3 f = texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.)).rgb;
+      vec3 h = texture2D(tDiffuse, vUv + vec2(0., uTexel.y)).rgb;
+      vec3 mn = min(e, min(min(b, d), min(f, h)));
+      vec3 mx = max(e, max(max(b, d), max(f, h)));
+      vec3 amp = sqrt(clamp(min(mn, 1. - mx) / max(mx, 1e-4), 0., 1.));
+      vec3 w = -amp / mix(8., 5., uAmount);
+      vec3 c = (e + (b + d + f + h) * w) / (1. + 4. * w);
+      gl_FragColor = vec4(clamp(c, 0., 1.), 1.); }`,
+};
+
+/** Video options on top of a preset (the CS2-style advanced video settings). */
+export interface VideoOpts {
+  renderScale: number; // 0.5..1 of native resolution (below 1 turns auto resolution off)
+  sharpen: number; // 0..1
+  aa: boolean;
+  shadows: 0 | 1 | 2 | 3;
+  aniso: number;
+  ao: boolean;
+  bloom: boolean;
+  haze: 0 | 1 | 2;
+  brightness: number;
+}
+
 const SKY_FRAG = /* glsl */ `
-  uniform vec3 sunDir; varying vec3 vDir;
+  uniform vec3 sunDir; uniform float uDesat; varying vec3 vDir;
   float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float n2(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
     return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
@@ -66,14 +102,19 @@ const SKY_FRAG = /* glsl */ `
     float lit = smoothstep(0.3, 0.8, fbm(p * 1.7 + 4.));
     vec3 cc = mix(vec3(0.62, 0.66, 0.74), vec3(1.15, 1.12, 1.05), lit);
     col = mix(col, cc, c);
+    // the copy used for image-based lighting is less blue and warmer below the horizon:
+    // shade on pale stone otherwise went saturated blue (it lit soles and contact shadows blue)
+    float L = dot(col, vec3(.2126,.7152,.0722));
+    col = mix(col, vec3(L) * vec3(1.04, 1., .93), uDesat);
+    if (d.y < 0.) col = mix(col, vec3(.78, .68, .54), uDesat * .8);
     gl_FragColor = vec4(col, 1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }`;
 
-function skyDome(): THREE.Mesh {
+function skyDome(desat = 0): THREE.Mesh {
   const m = new THREE.ShaderMaterial({
-    uniforms: { sunDir: { value: SUN_DIR } },
+    uniforms: { sunDir: { value: SUN_DIR }, uDesat: { value: desat } },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }',
     fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
   });
@@ -115,6 +156,8 @@ export class Graphics {
   private frameTimes: number[] = [];
   private resT = 0;
   private camera: THREE.Camera = new THREE.PerspectiveCamera();
+  private sharpenPass: ShaderPass | null = null;
+  opts: VideoOpts = { renderScale: 1, sharpen: 0.5, aa: true, shadows: 3, aniso: 16, ao: true, bloom: true, haze: 1, brightness: 1 };
 
   constructor(host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
@@ -128,12 +171,12 @@ export class Graphics {
     const s = this.scene;
     s.add(skyDome());
     const envScene = new THREE.Scene();
-    envScene.add(skyDome());
+    envScene.add(skyDome(0.6));
     const pm = new THREE.PMREMGenerator(this.renderer);
     s.environment = pm.fromScene(envScene, 0.02).texture;
     s.environmentIntensity = 0.55;
     pm.dispose();
-    s.fog = new THREE.Fog(0xcfcfc8, 70, 300);
+    s.fog = new THREE.Fog(0xcfcfc8, 140, 520);
 
     this.hemi = new THREE.HemisphereLight(0xdde6ef, 0xc8a274, 0.9); // warm bounce off the sandy ground
     s.add(this.hemi);
@@ -147,10 +190,23 @@ export class Graphics {
     s.add(this.sun, this.sun.target);
   }
 
+  /** Apply video options; cheap ones take effect at once, the rest rebuild the post chain. */
+  configure(o: VideoOpts) {
+    this.opts = { ...o };
+    this.renderer.toneMappingExposure = o.brightness;
+    const fog = this.scene.fog as THREE.Fog;
+    // haze: off, clear (CS2-like: only the far end of long sightlines softens), or the old atmospheric look
+    [fog.near, fog.far] = o.haze === 0 ? [900, 2000] : o.haze === 1 ? [140, 520] : [70, 300];
+    if (this.quality) this.setQuality(this.quality);
+  }
+
   setQuality(q: Quality) {
     this.quality = q;
     this.preset = PRESETS[q];
-    const p = this.preset;
+    const o = this.opts;
+    const p = { ...this.preset, aniso: o.aniso, ao: o.ao ? this.preset.ao || 16 : 0, bloom: o.bloom, shadowSize: [0, 1024, 2048, Math.max(4096, this.preset.shadowSize)][o.shadows] };
+    p.post = this.preset.post || o.aa || p.ao > 0 || p.bloom || o.sharpen > 0;
+    this.preset = p;
     const r = this.renderer;
     const shadows = p.shadowSize > 0;
     r.shadowMap.enabled = shadows;
@@ -217,26 +273,52 @@ export class Graphics {
     // NaN/Inf guard: one bad pixel (a very bright light right next to a wall overflows half floats)
     // would otherwise be smeared by bloom into a black box
     c.addPass(new ShaderPass(SanitizeShader));
-    if (this.preset.bloom) c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.35, 0.5, 0.92));
+    // bloom only on what is brighter than sunlit plaster (lamps, muzzle flashes, fire, flashbangs):
+    // a low threshold made every sunny wall glow, which read as blur at a distance
+    if (this.preset.bloom) c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.45, 2.2));
     c.addPass(new OutputPass());
     c.addPass(new ShaderPass(GradeShader));
-    c.addPass(new SMAAPass(innerWidth, innerHeight));
+    if (this.opts.aa) c.addPass(new SMAAPass(innerWidth, innerHeight));
+    this.sharpenPass = null;
+    if (this.opts.sharpen > 0) {
+      const sp = new ShaderPass(SharpenShader);
+      sp.uniforms.uAmount.value = this.opts.sharpen;
+      c.addPass(sp);
+      this.sharpenPass = sp;
+    }
     this.composer = c;
   }
 
+  /**
+   * Render resolution in device pixels per CSS pixel. High presets supersample (up to 1.5x);
+   * auto resolution only trims that and never drops below native, because going lower
+   * is what made far-away detail smear on laptops. A fixed render scale below 100% overrides it.
+   */
+  private ratio() {
+    const dpr = devicePixelRatio || 1;
+    if (this.opts.renderScale < 1) return dpr * this.opts.renderScale;
+    const top = Math.max(dpr, Math.min(dpr * 1.5, this.preset.maxRatio));
+    return Math.max(dpr, top * this.scale);
+  }
+
   resize() {
-    const ratio = Math.min(devicePixelRatio * 1.5, this.preset.maxRatio) * this.scale;
+    const ratio = this.ratio();
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(innerWidth, innerHeight);
     if (this.composer) {
       this.composer.setPixelRatio(ratio);
       this.composer.setSize(innerWidth, innerHeight);
     }
+    // sharpening amount rises a little when rendering below native, like FSR's upscale sharpening
+    if (this.sharpenPass) {
+      this.sharpenPass.uniforms.uTexel.value.set(1 / (innerWidth * ratio), 1 / (innerHeight * ratio));
+      this.sharpenPass.uniforms.uAmount.value = Math.min(1, this.opts.sharpen + (ratio < (devicePixelRatio || 1) ? 0.2 : 0));
+    }
   }
 
   /** Measure frame time and adjust render scale. Call once per frame with real dt. */
   adapt(dt: number) {
-    if (!this.autoRes) return;
+    if (!this.autoRes || this.opts.renderScale < 1) return;
     this.frameTimes.push(dt);
     this.resT += dt;
     if (this.resT < 1.2) return;
@@ -245,7 +327,7 @@ export class Graphics {
     this.frameTimes.length = 0;
     this.resT = 0;
     let next = this.scale;
-    if (p75 > 1 / 50) next = Math.max(0.55, this.scale - (p75 > 1 / 30 ? 0.15 : 0.08));
+    if (p75 > 1 / 50) next = Math.max(0.5, this.scale - (p75 > 1 / 30 ? 0.15 : 0.08));
     else if (p75 < 1 / 75 && this.scale < 1) next = Math.min(1, this.scale + 0.05);
     if (next !== this.scale) {
       this.scale = next;

@@ -11,24 +11,14 @@ import { applySurfaces, buildMap, BuiltMap, MAPS } from './map';
 import { drawPlan, nextTip } from './ui';
 import { loadSurfaces, type SurfaceSet } from './textures';
 import { loadModels } from './assets';
-import { Match, Settings, WIN_ROUNDS } from './match';
+import { Match, WIN_ROUNDS } from './match';
+import { loadSettings, saveSettings, keyLabel, ACTIONS, type Settings } from './settings';
+import { SettingsUI, type ChangeKind } from './settingsui';
+import { setPlayerContrast } from './models';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-// ---- settings (remembered per browser) ----
-const KEY = 'breachpoint.settings.v1';
-const defaults: Settings = { difficulty: 'normal', teamSize: 5, sensitivity: 1, quality: 'high', autoRes: true, volume: 0.6, knifeSkin: 'standard', map: 'sunhold' };
-function loadSettings(): Settings {
-  try {
-    const s = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') } as Settings;
-    if (!['low', 'medium', 'high', 'ultra'].includes(s.quality)) s.quality = 'high';
-    if (!MAPS.some((m) => m.id === s.map)) s.map = defaults.map;
-    return s;
-  } catch { return { ...defaults }; }
-}
-function saveSettings(s: Settings) {
-  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* storage may be blocked */ }
-}
+// ---- settings (remembered per browser, CS2 units: see settings.ts) ----
 const settings = loadSettings();
 // ?q=low|medium|high|ultra forces a preset (handy for comparisons); ?map=<id> picks a map
 const params = new URLSearchParams(location.search);
@@ -56,30 +46,15 @@ function paintCards() {
 
 setRadio('difficulty', settings.difficulty);
 setRadio('teamSize', String(settings.teamSize));
-setRadio('quality', settings.quality);
-setRadio('autoRes', settings.autoRes ? '1' : '0');
 setRadio('knifeSkin', KNIFE_SKINS.some((k) => k.id === settings.knifeSkin) ? settings.knifeSkin : 'standard');
-$<HTMLInputElement>('sensitivity').value = String(settings.sensitivity);
-$<HTMLInputElement>('volume').value = String(settings.volume);
-function showRanges() {
-  $('sensOut').textContent = settings.sensitivity.toFixed(2);
-  $('volOut').textContent = String(Math.round(settings.volume * 100));
-}
 
 function readSettings() {
   settings.difficulty = (radio('difficulty') || settings.difficulty) as Settings['difficulty'];
   settings.teamSize = Number(radio('teamSize') || settings.teamSize);
-  settings.quality = (radio('quality') || settings.quality) as Quality;
-  settings.autoRes = radio('autoRes') !== '0';
-  settings.sensitivity = Number($<HTMLInputElement>('sensitivity').value);
-  settings.volume = Number($<HTMLInputElement>('volume').value);
   settings.knifeSkin = (radio('knifeSkin') || settings.knifeSkin) as KnifeSkin;
   saveSettings(settings);
-  showRanges();
-  applyGraphics();
 }
-document.querySelectorAll('#menu input').forEach((i) => i.addEventListener('change', readSettings));
-for (const id of ['sensitivity', 'volume']) $(id).addEventListener('input', readSettings);
+document.querySelectorAll('#tab-play input, #tab-loadout input').forEach((i) => i.addEventListener('change', readSettings));
 
 // tabs
 const tabs = [...document.querySelectorAll<HTMLButtonElement>('.tab')];
@@ -94,10 +69,21 @@ for (const t of tabs) t.addEventListener('click', () => openTab(t.dataset.tab!))
 const host = $('game');
 const gfx = new Graphics(host);
 const scene = gfx.scene;
+gfx.opts = videoOpts();
+gfx.configure(gfx.opts);
 gfx.setQuality(settings.quality);
 gfx.autoRes = settings.autoRes;
+setPlayerContrast(settings.playerContrast);
 const sfx = new Sfx();
+sfx.setEq(settings.eq);
+sfx.ambienceLevel = settings.ambience;
 const input = new Input(host);
+input.setBinds(settings.binds);
+input.rawInput = settings.rawInput;
+function videoOpts() {
+  const s = settings;
+  return { renderScale: s.renderScale, sharpen: s.sharpen, aa: s.aa, shadows: s.shadows, aniso: s.aniso, ao: s.ao, bloom: s.bloom, haze: s.haze, brightness: s.brightness };
+}
 let map: BuiltMap | null = null;
 let builtId = '';
 let fx: Effects | null = null;
@@ -191,13 +177,39 @@ function prepareWorld(): Promise<void> {
 }
 
 function applyGraphics() {
-  if (gfx.quality !== settings.quality) {
-    gfx.setQuality(settings.quality);
-    if (!loading) prepareWorld();
-  }
   gfx.autoRes = settings.autoRes;
-  if (!settings.autoRes && gfx.scale !== 1) { gfx.scale = 1; gfx.resize(); }
+  gfx.opts = videoOpts();
+  if (gfx.quality !== settings.quality) gfx.setQuality(settings.quality);
+  gfx.configure(gfx.opts);
+  gfx.scale = 1;
+  gfx.resize();
+  setPlayerContrast(settings.playerContrast);
+  // texture detail needs the map rebuilt: never mid-match, it waits for the menu
+  if (!match && !loading) prepareWorld();
 }
+
+// ---- settings screen
+const settingsUI = new SettingsUI($('tab-settings'), settings, input, (kind: ChangeKind) => {
+  saveSettings(settings);
+  if (kind === 'video' || kind === 'quality') applyGraphics();
+  if (kind === 'audio') { sfx.setVolume(settings.volume); sfx.setAmbience(settings.ambience); sfx.setEq(settings.eq); }
+  if (kind === 'binds') { input.setBinds(settings.binds); input.rawInput = settings.rawInput; paintControls(); }
+  match?.applySettings(settings);
+});
+void settingsUI;
+
+/** The controls list shows the keys as they are bound now. */
+function paintControls() {
+  const k = (id: string) => (settings.binds[id as keyof Settings['binds']] ?? []).map(keyLabel).join(' / ') || 'Unbound';
+  const rows: [string, string][] = [
+    [`${k('forward')} ${k('left')} ${k('back')} ${k('right')}`, 'Move'],
+    ['Mouse', 'Aim'],
+    ...ACTIONS.filter((a) => !['forward', 'back', 'left', 'right'].includes(a.id)).map((a) => [k(a.id), a.name] as [string, string]),
+    ['Esc', 'Pause, settings'],
+  ];
+  $('keylist').innerHTML = rows.map(([key, what]) => `<kbd>${key}</kbd><span>${what}</span>`).join('');
+}
+paintControls();
 
 for (const c of mapCards) c.addEventListener('click', async () => {
   if (settings.map === c.dataset.map) return;
@@ -207,7 +219,6 @@ for (const c of mapCards) c.addEventListener('click', async () => {
   if (loading) await loading;
   prepareWorld();
 });
-showRanges();
 paintCards();
 prepareWorld();
 
@@ -272,9 +283,11 @@ async function startMatch() {
   if (!map || !fx || !hud) return;
   sfx.unlock();
   sfx.setVolume(settings.volume);
+  sfx.setEq(settings.eq);
+  sfx.setAmbience(settings.ambience);
   match?.dispose();
   const h = hud;
-  match = new Match(scene, map, h, fx, sfx, { ...settings }, innerWidth / innerHeight);
+  match = new Match(scene, map, h, fx, sfx, settings, innerWidth / innerHeight);
   match.ambient = ambient;
   ambient?.reset();
   sfx.startAmbience();
@@ -326,13 +339,32 @@ function toMenu() {
   hud?.show(false);
   show('pause', false);
   show('over', false);
+  $('menu').classList.remove('ingame');
   show('menu', true);
+  applyGraphics(); // texture detail picked mid-match applies now
 }
 
 $('play').addEventListener('click', startMatch);
 $('again').addEventListener('click', startMatch);
 $('resume').addEventListener('click', resume);
 $('quit').addEventListener('click', toMenu);
+// settings from the pause menu: the same screen, over the paused game
+function openGameSettings() {
+  show('pause', false);
+  $('menu').classList.add('ingame');
+  openTab('settings');
+  show('menu', true);
+}
+function closeGameSettings() {
+  $('menu').classList.remove('ingame');
+  show('menu', false);
+  if (match) show('pause', true);
+}
+$('psettings').addEventListener('click', openGameSettings);
+$('backgame').addEventListener('click', closeGameSettings);
+addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && $('menu').classList.contains('ingame') && !input.capture) closeGameSettings();
+});
 $('toMenu').addEventListener('click', toMenu);
 host.addEventListener('click', () => { if (match && paused) resume(); });
 input.onLockChange = (locked) => {
@@ -348,9 +380,14 @@ addEventListener('resize', () => {
 
 // ---- main loop ----
 const clock = new THREE.Clock();
+let capAcc = 0;
 function frame() {
   requestAnimationFrame(frame);
-  const raw = clock.getDelta();
+  // frame rate limit (fps_max): skip animation frames until enough time has passed
+  capAcc += clock.getDelta();
+  if (settings.fpsMax > 0 && capAcc < 1 / settings.fpsMax - 0.0015) return;
+  const raw = capAcc;
+  capAcc = 0;
   const dt = Math.min(0.05, raw);
   tickLoading(dt);
   map?.tick(dt);
@@ -390,4 +427,4 @@ function frame() {
 frame();
 
 // handle for automated smoke tests and debugging in the console
-(window as unknown as Record<string, unknown>).__bp = { get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };
+(window as unknown as Record<string, unknown>).__bp = { setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };

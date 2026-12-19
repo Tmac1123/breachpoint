@@ -440,18 +440,8 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     root.add(rock);
   }
 
-  // ---- team zones painted at each spawn
-  const zone = (x: number, z: number, color: number) => {
-    const p = new THREE.Mesh(new THREE.PlaneGeometry(6, 14), new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2 }));
-    p.rotation.x = -Math.PI / 2;
-    p.position.set(x, 0.01, z);
-    p.receiveShadow = true;
-    root.add(p);
-  };
-  const mid = (l: [number, number][]) => l.reduce((a, [x, z]) => [a[0] + x / l.length, a[1] + z / l.length], [0, 0]);
-  const [ax, az] = mid(def.spawns.attack), [dx, dz] = mid(def.spawns.defend);
-  zone(ax, az, 0x3d8bff);
-  zone(dx, dz, 0xff8a3d);
+  // (no painted spawn zones: the tinted plane read as blue glowing boots wherever a soldier's
+  // shadow fell on it; the buy-zone ring already marks spawn)
 
   // ---- site markings: sprayed letter and ring, like a stencil on the dirt
   for (const site of SITES) {

@@ -31,7 +31,12 @@ export class Sfx {
         this.ctx = new AudioContext();
         this.master = this.ctx.createGain();
         this.master.gain.value = this.volume;
-        this.master.connect(this.ctx.destination);
+        // EQ profile (CS2 has Natural and Crisp): Crisp lifts the highs where footsteps and
+        // reloads live and trims the low rumble
+        this.low = this.ctx.createBiquadFilter(); this.low.type = 'lowshelf'; this.low.frequency.value = 220;
+        this.high = this.ctx.createBiquadFilter(); this.high.type = 'highshelf'; this.high.frequency.value = 2800;
+        this.master.connect(this.low).connect(this.high).connect(this.ctx.destination);
+        this.setEq(this.eq);
         const len = this.ctx.sampleRate * 0.5;
         this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const d = this.noiseBuf.getChannelData(0);
@@ -39,6 +44,19 @@ export class Sfx {
       } catch { this.ctx = null; }
     }
     this.ctx?.resume().catch(() => {});
+  }
+
+  private low: BiquadFilterNode | null = null;
+  private high: BiquadFilterNode | null = null;
+  eq: 'natural' | 'crisp' = 'natural';
+  ambienceLevel = 0.8;
+  setEq(mode: 'natural' | 'crisp') {
+    this.eq = mode;
+    if (this.low && this.high) { this.low.gain.value = mode === 'crisp' ? -4 : 0; this.high.gain.value = mode === 'crisp' ? 4.5 : 0; }
+  }
+  setAmbience(v: number) {
+    this.ambienceLevel = v;
+    if (this.amb && this.ctx) this.amb.bus.gain.setTargetAtTime(v, this.ctx.currentTime, 0.1);
   }
 
   setVolume(v: number) {
@@ -307,7 +325,7 @@ export class Sfx {
     }
     const bus = ctx.createGain();
     bus.gain.value = 0;
-    bus.gain.setTargetAtTime(1, ctx.currentTime, 1.5);
+    bus.gain.setTargetAtTime(this.ambienceLevel, ctx.currentTime, 1.5);
     bus.connect(this.master);
     const srcs: AudioBufferSourceNode[] = [];
     const loop = (rate: number) => {

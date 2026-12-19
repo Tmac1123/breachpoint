@@ -21,6 +21,19 @@ const shared = {
   accentKnife: new THREE.MeshStandardMaterial({ color: 0x2ad4ff, emissive: 0x2ad4ff, emissiveIntensity: 1.6, roughness: 0.4 }),
 };
 
+/** Soldier materials, for the player-contrast setting. */
+const SOLDIER_MATS = new Set<THREE.MeshStandardMaterial>();
+let playerContrast = true;
+/**
+ * Boost player contrast (CS2 has the same option): soldiers skip the distance haze, so a far
+ * enemy stays a dark, sharp shape against the bright walls instead of fading into them.
+ */
+export function setPlayerContrast(on: boolean) {
+  if (on === playerContrast) return;
+  playerContrast = on;
+  for (const m of SOLDIER_MATS) { m.fog = !on; m.needsUpdate = true; }
+}
+
 const teamMats = new Map<Team, Record<'cloth' | 'joint' | 'vest' | 'accent' | 'helmet', THREE.MeshStandardMaterial>>();
 function mats(team: Team) {
   if (!teamMats.has(team)) {
@@ -112,6 +125,11 @@ function template(team: Team): Template {
         // its normal map also bends the sole normals up into the sky light (blue soles at
         // some angles), and at bot distance it adds nothing
         t.normalMap = null;
+        // grazing-angle reflections of the blue sky still tinted the sole edges blue; cloth
+        // and rubber barely reflect, so keep only a little of the sky light
+        t.envMapIntensity = 0.3;
+        t.fog = !playerContrast;
+        SOLDIER_MATS.add(t);
         tinted.set(base, t);
       }
       m.material = tinted.get(base)!;

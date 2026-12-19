@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Agent, Team } from './agent';
-import { Bot, BotCtx, DIFFICULTY, DifficultyId } from './bot';
+import { Bot, BotCtx, DIFFICULTY } from './bot';
 import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
@@ -12,19 +12,9 @@ import { GUNS, type GunId } from './weapons';
 import { rayBox, raySphere } from './physics';
 import { Player, RUN_SPEED } from './player';
 import { Sfx } from './audio';
-import type { Quality } from './graphics';
-import type { KnifeSkin } from './skins';
 
-export interface Settings {
-  difficulty: DifficultyId;
-  teamSize: number;
-  sensitivity: number;
-  quality: Quality;
-  autoRes: boolean;
-  volume: number;
-  knifeSkin: KnifeSkin;
-  map: string;
-}
+import type { Settings } from './settings';
+export type { Settings };
 
 export const WIN_ROUNDS = 7;
 const ROUND_TIME = 115; // CS2: 1:55
@@ -127,8 +117,8 @@ export class Match {
     aspect: number,
   ) {
     this.player = new Player(aspect);
-    this.player.sensitivity = settings.sensitivity;
     this.player.setKnifeSkin(settings.knifeSkin);
+    this.applySettings(settings);
     this.nades = new Grenades(scene, fx.particles);
     this.nades.onPop = (n) => this.pop(n);
     fx.onTink = () => this.sfx.tink();
@@ -163,6 +153,20 @@ export class Match {
     this.bots.push(b);
     this.agents.push(b);
     this.scene.add(b.model.root);
+  }
+
+  private pxPerTan() { return innerHeight / 2 / Math.tan((this.player.camera.fov * Math.PI) / 360); }
+
+  /** Mouse, view and crosshair settings can change mid-match from the pause menu. */
+  applySettings(st: Settings) {
+    this.settings = st;
+    const p = this.player;
+    p.sensitivity = st.sensitivity;
+    p.zoomRatio = st.zoomRatio;
+    p.invertY = st.invertY;
+    p.setFov(st.fov);
+    p.setViewmodel(st.vmFov, st.vmX, st.vmY, st.vmZ, st.vmLeft, st.vmBob);
+    this.hud.applySettings(st);
   }
 
   dispose() {
@@ -551,11 +555,11 @@ export class Match {
       if (input.mouseClicked && this.hud.buyHovered) this.playerBuy(this.hud.buyHovered);
       input.mouseClicked = false; input.mouseDown = false;
       // two levels: digit picks a category, then a digit buys an item in it; Backspace goes back
-      if (input.pressed.has('Backspace') || input.pressed.has('Escape')) { input.pressed.delete('Backspace'); this.buyCat = null; }
+      if (input.raw.has('Backspace') || input.raw.has('Escape')) { input.consume('Backspace'); this.buyCat = null; }
       for (let i = 1; i <= 9; i++) {
         const k = 'Digit' + i;
-        if (!input.pressed.has(k)) continue;
-        input.pressed.delete(k);
+        if (!input.raw.has(k)) continue;
+        input.consume(k);
         if (!this.buyCat) { if (CATS[i - 1]) this.buyCat = CATS[i - 1].id; }
         else {
           const list = ITEMS.filter((it) => it.cat === this.buyCat && available(p, it.id));
@@ -638,7 +642,10 @@ export class Match {
     this.hud.blind(p.alive ? p.blind : 0);
     this.hud.smoke(this.nades.smokeAt(this.player.camera.position));
     const kick = p.sinceShot < 0.06 ? 3 + w.recoil[0] * 60 : 0; // brief bloom on each shot
-    this.hud.crosshair((w.moveSpread * Math.min(1, sp / RUN_SPEED) + (p.grounded ? 0 : w.airSpread) + Math.min(p.shotIndex, 10) * 0.0025) * 300 + kick, dt);
+    this.hud.crosshair((w.moveSpread * Math.min(1, sp / RUN_SPEED) + (p.grounded ? 0 : w.airSpread) + Math.min(p.shotIndex, 10) * 0.0025) * 300 + kick, dt,
+      // follow recoil: the view shows 60% of the kick, the shots go where the other 40% points
+      this.settings.xRecoil ? -Math.tan(p.recoilYaw * 0.4) * this.pxPerTan() : 0,
+      this.settings.xRecoil ? -Math.tan(p.recoilPitch * 0.4) * this.pxPerTan() : 0);
     this.hud.drawRadar(viewer.pos.x, viewer.pos.z, viewer.yaw, this.agents, this.spotted, p.team);
     this.hud.scoreboard(input.down('Tab'), this.agents);
   }

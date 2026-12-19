@@ -113,13 +113,7 @@ input[type=range]{width:100%;accent-color:var(--sun)}
 #overScore .a{color:var(--a)}#overScore .d{color:var(--d)}
 /* HUD */
 #hud{display:none;pointer-events:none;position:fixed;inset:0;z-index:5;text-shadow:0 1px 2px rgba(0,0,0,.6)}
-#cross{--gap:4px;--len:7px;--th:2px;--col:#5dffb4;position:absolute;left:50%;top:50%}
-#cross i{position:absolute;background:var(--col);outline:1px solid rgba(0,0,0,.65)}
-#cross i:nth-child(1){width:var(--th);height:var(--len);left:calc(var(--th)/-2);top:calc(-1*var(--len) - var(--gap))}
-#cross i:nth-child(2){width:var(--th);height:var(--len);left:calc(var(--th)/-2);top:var(--gap)}
-#cross i:nth-child(3){height:var(--th);width:var(--len);top:calc(var(--th)/-2);left:calc(-1*var(--len) - var(--gap))}
-#cross i:nth-child(4){height:var(--th);width:var(--len);top:calc(var(--th)/-2);left:var(--gap)}
-#cross i:nth-child(5){width:var(--th);height:var(--th);left:calc(var(--th)/-2);top:calc(var(--th)/-2);display:var(--dot,none)}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}
 #hitm{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px;opacity:0;transition:opacity .1s;background:linear-gradient(45deg,transparent 45%,#fff 45%,#fff 55%,transparent 55%),linear-gradient(-45deg,transparent 45%,#fff 45%,#fff 55%,transparent 55%);-webkit-mask:radial-gradient(circle,transparent 5px,#000 6px);mask:radial-gradient(circle,transparent 5px,#000 6px)}
 #hitm.head{filter:drop-shadow(0 0 2px #ffd27a) sepia(1) saturate(6)}
 #hitm.kill{filter:sepia(1) saturate(8) hue-rotate(-40deg)}
@@ -290,6 +284,70 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 #banner.defend #center{background:linear-gradient(90deg,transparent,rgba(196,104,36,.9) 18%,rgba(196,104,36,.9) 82%,transparent)}
 #sub{font-size:17px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ---- settings-driven HUD: size (hud_scaling), colour of the numbers, sniper line width */
+#radar,#top,#feed,#money,#hud .bar,#slots,#buyzone,#prog,#notice,#banner,#spec{zoom:var(--hs,1)}
+#hud .bar .num{color:var(--hudc,#fff)}
+#hud .bar .ico{fill:var(--hudc,#fff)}
+#scope i:nth-child(1){height:var(--sniperw,1px)}
+#scope i:nth-child(2){width:var(--sniperw,1px)}
+
+/* ---- settings screen (CS2 layout: sub-tabs, named rows, slider plus number on the right) */
+#tab-settings.pane{width:min(1180px,100%);max-height:calc(100vh - 120px);display:none;flex-direction:column;padding:0}
+#tab-settings.pane.on{display:flex}
+.sethead{display:flex;align-items:flex-end;gap:28px;padding:18px 24px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+.sethead h2{margin:0 0 12px}
+.subtabs{display:flex;gap:2px;flex-wrap:wrap}
+.subtab{background:none;color:#a9b0ba;font:600 14px/1 'Chakra Petch',sans-serif;letter-spacing:.05em;text-transform:uppercase;padding:12px 14px;border-bottom:2px solid transparent;border-radius:0}
+.subtab:hover{color:#fff}
+.subtab[aria-selected=true]{color:#fff;border-bottom-color:var(--sun)}
+.setbody{overflow:auto;padding:4px 24px 24px}
+.setcols{display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
+.setcols.withprev{grid-template-columns:minmax(0,1fr) 340px}
+.setlist h3{font:700 13px 'Chakra Petch',sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--sun);margin:22px 0 6px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08)}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:18px;align-items:center;padding:9px 10px;border-radius:2px}
+.srow:hover{background:rgba(255,255,255,.035)}
+.slab span{font-weight:600}
+.slab small{display:block;color:#98a0ab;font-size:13px;line-height:1.35;margin-top:2px}
+.sctl{justify-self:end}
+.sctl.range{display:flex;align-items:center;gap:12px;width:100%;max-width:400px}
+.sctl.range input[type=range]{flex:1;accent-color:var(--sun)}
+.sctl.range input[type=number]{width:74px;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.14);color:#fff;font:600 14px 'Chakra Petch';padding:5px 7px;border-radius:2px;text-align:right}
+.sctl.seg{flex-wrap:wrap;justify-content:flex-end}
+.sctl.seg span{padding:7px 12px;font-size:14px}
+.segbtn{background:none;color:var(--dust);font:600 14px 'Chakra Petch';padding:7px 12px}
+.segbtn:hover{background:rgba(255,255,255,.08);color:#fff}
+.xcols{display:flex;gap:6px;align-items:center}
+.xcol{width:26px;height:26px;padding:0;border:2px solid rgba(0,0,0,.5);border-radius:2px}
+.xcol[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
+.xcols input[type=color]{width:34px;height:28px;padding:0;border:0;background:none}
+.xprev{position:sticky;top:12px;align-self:start;display:grid;gap:10px}
+.xbg{height:260px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.1);border-radius:2px;overflow:hidden}
+.xbg[data-bg=street]{background:linear-gradient(180deg,#9fc3e8 0 34%,#e9dcc2 34% 62%,#c9a77a 62% 100%)}
+.xbg[data-bg=sky]{background:linear-gradient(180deg,#5d8fd1,#bcd3ea)}
+.xbg[data-bg=shade]{background:linear-gradient(180deg,#3b3a37,#6b6152)}
+.xbgpick{justify-self:center}
+.xnote{color:#98a0ab;font-size:13px;margin:0;text-align:center}
+.binds{grid-column:1/-1;display:grid;gap:2px;width:100%}
+.srow:has(.binds),.srow:has(.console){grid-template-columns:1fr}
+.srow:has(.binds) .slab:empty{display:none}
+.bindrow{display:grid;grid-template-columns:minmax(0,1fr) 150px 150px;gap:8px;align-items:center;padding:5px 10px;border-radius:2px}
+.bindrow:hover{background:rgba(255,255,255,.035)}
+.bindrow span{font-weight:600}
+.keybtn{background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.14);color:#fff;font:600 14px 'Chakra Petch';padding:7px 10px;min-height:34px;border-radius:2px}
+.keybtn:hover{border-color:rgba(255,255,255,.35)}
+.keybtn.wait{border-color:var(--sun);color:var(--sun)}
+.bindfoot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 10px 0}
+.bindfoot small{color:#98a0ab}
+.console textarea{width:100%;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.14);color:#e6e6e6;font:13px/1.5 ui-monospace,Consolas,monospace;padding:10px;border-radius:2px;resize:vertical}
+.console .btns{display:flex;gap:8px;margin-top:8px}
+.console .msg{color:#b8e0a0;font-size:14px;min-height:1.3em;margin:8px 0 0}
+.resetb{justify-self:end}
+#backgame{display:none;margin-left:auto;background:var(--sun);color:var(--harbour);font:700 14px 'Chakra Petch';letter-spacing:.05em;text-transform:uppercase;padding:10px 18px}
+#menu.ingame{background:rgba(5,8,12,.55)}
+#menu.ingame .rail nav,#menu.ingame .rail .foot{display:none}
+#menu.ingame #backgame{display:block}
+@media(max-width:980px){.setcols.withprev{grid-template-columns:1fr}.xprev{position:static}.srow{grid-template-columns:1fr}.sctl{justify-self:stretch}.bindrow{grid-template-columns:1fr 1fr 1fr}}
 </style>
 </head>
 <body>
@@ -300,7 +358,7 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
   <div id="top"><div class="dots" id="aliveA"></div><span class="sc" id="scoreA">0</span><div class="mid"><span id="timer">1:45</span></div><span class="sc" id="scoreD">0</span><div class="dots" id="aliveD"></div></div>
   <div id="feed"></div>
   <div id="banner"><div id="center"></div><div id="sub"></div></div>
-  <div id="cross"><i></i><i></i><i></i><i></i><i></i></div>
+  <canvas id="cross" aria-hidden="true"></canvas>
   <div id="hitm"></div>
   <div id="smokeov"></div><div id="flashov"></div><div id="scope"><i></i><i></i></div><div id="dmg"></div><div id="dmgdir"></div>
   <div id="money"></div>
@@ -327,6 +385,7 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
       <button class="tab" role="tab" aria-selected="false" data-tab="settings">Settings<small>Graphics, mouse, sound</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="controls">Controls</button>
     </nav>
+    <button id="backgame">Back to game</button>
     <p class="foot">You play Breach: get the charge to site A or B and plant it. Hold stops you.</p>
   </aside>
   <main class="stage">
@@ -375,22 +434,8 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
     </section>
     <section class="pane" id="tab-controls" role="tabpanel">
       <h2>Controls</h2>
-      <p class="lead">Press Esc any time to pause.</p>
-      <div class="keys">
-        <kbd>W A S D</kbd><span>Move</span>
-        <kbd>Mouse</kbd><span>Aim, left click to shoot</span>
-        <kbd>Right click</kbd><span>Scope (sniper), heavy stab (knife)</span>
-        <kbd>Shift</kbd><span>Walk, steadier aim</span>
-        <kbd>C</kbd><span>Crouch</span>
-        <kbd>Space</kbd><span>Jump</span>
-        <kbd>R</kbd><span>Reload</span>
-        <kbd>F</kbd><span>Inspect weapon</span>
-        <kbd>1 2 3 4</kbd><span>Main gun, pistol, knife, grenades</span>
-        <kbd>Q</kbd><span>Swap to last weapon</span>
-        <kbd>B</kbd><span>Buy menu, early in the round</span>
-        <kbd>E</kbd><span>Hold to plant or defuse</span>
-        <kbd>Tab</kbd><span>Scoreboard</span>
-      </div>
+      <p class="lead">Change any key under Settings, Keyboard / mouse. Press Esc any time to pause.</p>
+      <div class="keys" id="keylist"></div>
     </section>
   </main>
 </div>
@@ -411,7 +456,7 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
   <div class="mini">
     <h2>Paused</h2>
     <p id="pauseHint">Click Resume to grab the mouse again.</p>
-    <div class="btns"><button id="resume">Resume</button><button class="ghost" id="quit">Quit to menu</button></div>
+    <div class="btns"><button id="resume">Resume</button><button class="ghost" id="psettings">Settings</button><button class="ghost" id="quit">Quit to menu</button></div>
   </div>
 </div>
 

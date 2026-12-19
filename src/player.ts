@@ -11,6 +11,8 @@ import { spriteTex } from './textures';
 
 export const RUN_SPEED = 5.6;
 export const BASE_FOV = 74;
+/** CS2's m_yaw: 0.022 degrees of turn per mouse count at sensitivity 1. */
+export const YAW_PER_COUNT = (0.022 * Math.PI) / 180;
 /** Viewmodel camera: CS2 draws the gun with a 60° (4:3 horizontal) view, about 47° vertical, so guns look big and close. */
 const VM_FOV = 49;
 const WALK_SPEED = 2.9;
@@ -51,7 +53,28 @@ export class Player extends Agent {
   scoped = false;
   private flashT = 0;
   private switchT = 0;
-  sensitivity = 1;
+  sensitivity = 1.25;
+  zoomRatio = 1;
+  invertY = false;
+  baseFov = BASE_FOV;
+  vmBob = true;
+  vmLeft = false;
+  private vmOffset = new THREE.Vector3();
+  /** CS2 viewmodel settings: viewmodel_fov and viewmodel_offset_x/y/z (1, 1, -1 is the default look). */
+  setViewmodel(fovH: number, x: number, y: number, z: number, left: boolean, bob: boolean) {
+    const K = 0.025; // one CS2 offset unit in viewmodel space (a rifle is about 30 of them long)
+    this.vmOffset.set((x - 1) * K, (z + 1) * K, -(y - 1) * K);
+    this.vmCamera.fov = 2 * Math.atan(Math.tan((fovH * Math.PI) / 360) * 0.75) * 180 / Math.PI;
+    this.vmCamera.updateProjectionMatrix();
+    this.vmLeft = left;
+    this.vmBob = bob;
+    this.vmRoot.scale.set(left ? -0.8 : 0.8, 0.8, 0.8);
+  }
+  /** World field of view, given like CS2 as horizontal degrees on a 4:3 screen (90 = 73.7 vertical). */
+  setFov(fovH: number) {
+    this.baseFov = 2 * Math.atan(Math.tan((fovH * Math.PI) / 360) * 0.75) * 180 / Math.PI;
+    if (!this.scoped) { this.camera.fov = this.baseFov; this.camera.updateProjectionMatrix(); }
+  }
   fireRequest = false;
   /** Knife swing / grenade throw wanted this frame (the match resolves them). */
   knifeRequest: 'light' | 'heavy' | null = null;
@@ -155,11 +178,13 @@ export class Player extends Agent {
   /** Movement, look and weapon handling. Firing is requested via fireRequest; the match resolves it. */
   update(dt: number, input: Input, world: World, frozen: boolean, onReload: () => void) {
     // look
-    const s = 0.0022 * this.sensitivity * (this.camera.fov / BASE_FOV);
+    // CS2 units: 0.022 degrees per mouse count times sensitivity; scoped, scaled by the zoom ratio
+    const zoomed = this.camera.fov < this.baseFov - 0.5;
+    const s = this.sensitivity * YAW_PER_COUNT * (zoomed ? this.zoomRatio * (this.camera.fov / this.baseFov) : 1);
     this.lookDX = input.dx;
     this.lookDY = input.dy;
     this.yaw -= input.dx * s;
-    this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - input.dy * s));
+    this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - input.dy * s * (this.invertY ? -1 : 1)));
 
     for (const w of Object.values(this.weapons)) w.update(dt);
     this.sinceShot += dt;
@@ -170,7 +195,16 @@ export class Player extends Agent {
     if (input.pressed.has('Digit2')) this.switchTo('pistol');
     if (input.pressed.has('Digit3')) this.equip('knife');
     if (input.pressed.has('Digit4')) this.equip('nade');
-    if (input.pressed.has('KeyQ') || input.pressed.has('WheelUp') || input.pressed.has('WheelDown')) {
+    const step = input.pressed.has('WheelDown') ? 1 : input.pressed.has('WheelUp') ? -1 : 0;
+    if (step) {
+      // scroll wheel walks through the slots like CS2 (main gun, pistol, knife, grenades)
+      const slots: string[] = [...(this.hasRifle ? ['rifle'] : []), 'pistol', 'knife', ...(Object.values(this.nades).some((n) => n > 0) ? ['nade'] : [])];
+      const cur = this.hand === 'gun' ? this.current : this.hand;
+      const next = slots[(slots.indexOf(cur) + step + slots.length) % slots.length];
+      if (next === 'knife' || next === 'nade') this.equip(next);
+      else this.switchTo(next as WeaponId, this.hand !== 'gun');
+    }
+    if (input.pressed.has('KeyQ')) {
       if (this.hand !== 'gun') this.switchTo(this.current, true);
       else if (this.hasRifle) this.switchTo(this.current === 'rifle' ? 'pistol' : 'rifle');
     }
@@ -232,7 +266,7 @@ export class Player extends Agent {
       if (input.down('KeyA')) fx -= 1;
       if (input.down('KeyD')) fx += 1;
     }
-    const crouching = input.down('KeyC') || input.down('ControlLeft');
+    const crouching = input.down('KeyC');
     const target = crouching ? 1 : 0;
     // uncrouch only if there's headroom
     if (target < this.crouch && world.overlap(this.pos.x, this.pos.y, this.pos.z, RADIUS * 0.95, STAND_H)) {
@@ -240,7 +274,7 @@ export class Player extends Agent {
     } else {
       this.crouch += (target - this.crouch) * Math.min(1, dt * 12);
     }
-    const walking = input.down('ShiftLeft') || input.down('ShiftRight');
+    const walking = input.down('ShiftLeft');
     const handSpeed = this.hand === 'knife' ? 1.06 : this.hand === 'nade' ? 1 : w.def.speed ?? 1;
     const max = (this.crouch > 0.5 ? CROUCH_SPEED : walking ? WALK_SPEED : RUN_SPEED) * handSpeed * (this.scoped ? 0.6 : 1);
     const len = Math.hypot(fx, fz);
@@ -304,7 +338,7 @@ export class Player extends Agent {
 
   updateCamera(dt: number) {
     this.eye(this.camera.position);
-    const fov = this.scoped ? this.weapon.def.scope ?? BASE_FOV : BASE_FOV;
+    const fov = this.scoped ? this.weapon.def.scope ?? this.baseFov : this.baseFov;
     if (Math.abs(this.camera.fov - fov) > 0.01) {
       this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 22);
       this.camera.updateProjectionMatrix();
@@ -322,8 +356,9 @@ export class Player extends Agent {
     // rifles play the real reload on the arms; pistols just dip
     const reload = w.reloading > 0 && this.hand === 'gun' ? Math.sin((1 - w.reloading / w.def.reloadTime) * Math.PI) * (isRifleNow(this) ? 0.25 : 1) : 0;
     const sw = this.switchT / 0.35;
-    const bx = Math.sin(this.bob) * 0.012 * Math.min(1, spd / 3);
-    const by = Math.abs(Math.cos(this.bob)) * 0.01 * Math.min(1, spd / 3);
+    const bobK = this.vmBob ? Math.min(1, spd / 3) : 0;
+    const bx = Math.sin(this.bob) * 0.012 * bobK;
+    const by = Math.abs(Math.cos(this.bob)) * 0.01 * bobK;
     // gentle sway against mouse movement
     this.swayX += (-this.lookDX * 0.00035 - this.swayX) * Math.min(1, dt * 10);
     this.swayY += (this.lookDY * 0.00035 - this.swayY) * Math.min(1, dt * 10);
@@ -355,12 +390,14 @@ export class Player extends Agent {
       bx + this.swayX - slash * 0.16 + draw * 0.06,
       -by - reload * 0.12 - draw * 0.22 + this.swayY + back * 0.08 + slash * 0.03 - gone * 0.5 - land + air,
       this.kick * this.kickAmp * 0.035 + back * 0.12 - fwd * 0.2 - stab * 0.22,
-    );
+    ).add(this.vmOffset);
+    if (this.vmLeft) this.vmRoot.position.x = -this.vmRoot.position.x;
     this.vmRoot.rotation.set(
       this.kick * this.kickAmp * 0.07 + reload * 0.5 - back * 0.6 + fwd * 0.9 - stab * 0.3 - draw * 0.5 + land * 1.5,
       this.swayX * 2 + slash * 1.1,
       reload * 0.4 + slash * 0.7 + this.rollSway + bx * 1.5 - draw * 0.4,
     );
+    if (this.vmLeft) { this.vmRoot.rotation.y = -this.vmRoot.rotation.y; this.vmRoot.rotation.z = -this.vmRoot.rotation.z; }
     this.vm.arms.inspect(ins, insWob);
     this.vm.arms.update(dt);
     const f = this.vm.flash;
@@ -385,7 +422,7 @@ export class Player extends Agent {
     // approximate: slightly right/below the eye along the aim
     this.aimDir(out);
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    return out.multiplyScalar(0.8).add(this.camera.position).addScaledVector(right, 0.15).add(new THREE.Vector3(0, -0.12, 0));
+    return out.multiplyScalar(0.8).add(this.camera.position).addScaledVector(right, this.vmLeft ? -0.15 : 0.15).add(new THREE.Vector3(0, -0.12, 0));
   }
 }
 

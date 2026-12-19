@@ -1,3 +1,5 @@
+import { paintCrosshair } from './crosshair';
+import type { Settings } from './settings';
 import { Agent } from './agent';
 import { available, canBuy, CATS, ITEMS, type ItemCat, type ItemId, NADE_MAX, NADE_NAME, type NadeId, NADES, owns, price } from './economy';
 import { GUNS, type GunId } from './weapons';
@@ -37,7 +39,9 @@ export class Hud {
   private feed = $('feed');
   private center = $('center');
   private sub = $('sub');
-  private cross = $('cross');
+  private cross = $('cross') as HTMLCanvasElement;
+  private st: Settings | null = null;
+  private xKey = '';
   private hitm = $('hitm');
   private dmg = $('dmg');
   private fps = $('fps');
@@ -240,12 +244,32 @@ export class Hud {
   }
 
   private gapNow = 0;
-  /** Dynamic crosshair: opens with spread, eases back smoothly. */
-  crosshair(gap: number, dt = 1 / 60) {
+  /** Dynamic crosshair: opens with spread, eases back smoothly. Offsets move it with recoil. */
+  crosshair(gap: number, dt = 1 / 60, offX = 0, offY = 0) {
     const k = gap > this.gapNow ? 1 : Math.min(1, dt * 12); // open instantly, close smoothly
     this.gapNow += (gap - this.gapNow) * k;
-    this.cross.style.setProperty('--gap', `${(3 + this.gapNow).toFixed(1)}px`);
+    if (!this.st) return;
+    const dyn = this.st.xStyle === 'dynamic' || this.st.xStyle === 'circle';
+    const key = `${dyn ? this.gapNow.toFixed(1) : 0}|${offX.toFixed(1)}|${offY.toFixed(1)}|${innerHeight}`;
+    if (key === this.xKey) return;
+    this.xKey = key;
+    paintCrosshair(this.cross, this.st, this.gapNow, offX, offY);
   }
+
+  /** Crosshair, HUD size and colour, radar and fps counter from the settings. */
+  applySettings(st: Settings) {
+    this.st = st;
+    this.xKey = '';
+    paintCrosshair(this.cross, st, this.gapNow);
+    const h = $('hud');
+    h.style.setProperty('--hs', String(st.hudScale));
+    h.style.setProperty('--hudc', st.hudColor);
+    h.style.setProperty('--sniperw', `${st.xSniperWidth}px`);
+    this.fps.style.display = st.showFps ? '' : 'none';
+    this.scale = 3 * st.radarZoom;
+    this.radarRotate = st.radarRotate;
+  }
+  private radarRotate = true;
 
   /** Centre message; a team colour turns it into the round-end banner. */
   message(text: string, sub = '', team: 'attack' | 'defend' | null = null) {
@@ -321,8 +345,9 @@ export class Hud {
     g.fillStyle = 'rgba(10,12,16,0.7)';
     g.fillRect(0, 0, R * 2, R * 2);
     g.translate(R, R);
-    g.rotate(yaw);
-    g.drawImage(this.mapImg, (MAP.minX - cx) * s, (MAP.minZ - cz) * s);
+    if (this.radarRotate) g.rotate(yaw);
+    // the map image is drawn once at 3 px per metre; zoom scales it
+    g.drawImage(this.mapImg, (MAP.minX - cx) * s, (MAP.minZ - cz) * s, this.mapImg.width * (s / 3), this.mapImg.height * (s / 3));
     for (const a of agents) {
       if (!a.alive) continue;
       const mine = a.team === team;
@@ -335,9 +360,13 @@ export class Hud {
     g.restore();
     // view cone
     g.strokeStyle = 'rgba(255,255,255,0.35)';
+    g.save();
+    g.translate(R, R);
+    if (!this.radarRotate) g.rotate(-yaw);
     g.beginPath();
-    g.moveTo(R - 18, R - 30); g.lineTo(R, R); g.lineTo(R + 18, R - 30);
+    g.moveTo(-18, -30); g.lineTo(0, 0); g.lineTo(18, -30);
     g.stroke();
+    g.restore();
   }
 
   frame(dt: number) {
