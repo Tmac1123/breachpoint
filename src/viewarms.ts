@@ -42,8 +42,18 @@ const CURL_FIST: Curl = [[75, 85, 50], [80, 85, 50], [85, 85, 50], [88, 85, 50],
 const CURL_GUARD: Curl = [[45, 55, 30], [50, 55, 30], [55, 55, 30], [60, 55, 30], [5, 15, 10]];
 /** Support hand cupped round the firing hand. */
 const CURL_CUP: Curl = [[55, 60, 30], [60, 60, 30], [65, 60, 30], [70, 60, 30], [0, 10, 10]];
+/** Upper limits for contact fitting (same layout as Curl). */
+const MAX_TRIGGER: Curl = [[35, 70, 45], [100, 105, 80], [100, 105, 80], [100, 105, 80], [25, 45, 40]];
+const MAX_FIST: Curl = [[100, 105, 80], [100, 105, 80], [100, 105, 80], [100, 105, 80], [30, 50, 45]];
+const MAX_GRASP: Curl = [[95, 100, 75], [95, 100, 75], [95, 100, 75], [95, 100, 75], [20, 40, 35]];
+/** Contact fitting, world units: surface sample spacing, hash cell, skin-to-surface touch distance. */
+const STEP = 0.0018, CELL = 0.004, TOUCH = 0.0026;
+/** Middle knuckle bone this far under the trigger guard (item space): a finger's half-width and a little air. */
+const GUARD_GAP = 0.012;
 /** A hand placement in item space: palm centre, wrist-to-knuckle direction, palm normal. */
 interface Grip { p: THREE.Vector3; f: THREE.Vector3; n: THREE.Vector3 }
+/** The same grip with its palm point moved. */
+const at = (g: Grip, p: THREE.Vector3): Grip => ({ p, f: g.f, n: g.n });
 const grip = (p: THREE.Vector3, f: THREE.Vector3, n: THREE.Vector3): Grip => {
   f.normalize();
   n.addScaledVector(f, -n.dot(f)).normalize();
@@ -57,6 +67,64 @@ const PISTOL_CUP = grip(v3(-0.03, -0.03, 0.004), v3(0.25, -0.45, -1), v3(1, 0.25
 const SHOULDER_SHIFT: Record<Side, THREE.Vector3> = { Right: v3(-0.01, -0.12, 0), Left: v3(0.04, -0.14, 0) };
 /** Elbow direction per side (root space). */
 const POLE: Record<Side, THREE.Vector3> = { Right: v3(0.9, -1, 0.3), Left: v3(-0.8, -1, 0.15) };
+
+interface VRef { m: THREE.SkinnedMesh; i: number }
+/** Bump when the fitting rules or the models change, so stale cached fits are redone. */
+const FIT_VERSION = 1;
+const fitStore = (team: string) => `bp.grips.v${FIT_VERSION}.${team}`;
+function loadFits(team: string) {
+  const out = new Map<string, Fit>();
+  try {
+    const raw = JSON.parse(localStorage.getItem(fitStore(team)) ?? '{}') as Record<string, { pR: number[]; cR: Curl; pL: number[] | null; cL: Curl | null }>;
+    for (const [k, f] of Object.entries(raw)) out.set(k, { pR: new THREE.Vector3().fromArray(f.pR), cR: f.cR, pL: f.pL ? new THREE.Vector3().fromArray(f.pL) : null, cL: f.cL });
+  } catch { /* no cache */ }
+  return out;
+}
+function saveFits(team: string, fits: Map<string, Fit>) {
+  const o: Record<string, unknown> = {};
+  for (const [k, f] of fits) o[k] = { pR: f.pR.toArray(), cR: f.cR, pL: f.pL?.toArray() ?? null, cL: f.cL };
+  try { localStorage.setItem(fitStore(team), JSON.stringify(o)); } catch { /* storage full or blocked */ }
+}
+interface Fit { pR: THREE.Vector3; cR: Curl; pL: THREE.Vector3 | null; cL: Curl | null }
+
+/** Spatial hash of surface sample points (world space) for skin contact tests. */
+class Cloud {
+  private cells = new Map<string, number[]>();
+  private pts: number[] = [];
+  constructor(private h: number) {}
+  private key(x: number, y: number, z: number) { return `${Math.floor(x / this.h)},${Math.floor(y / this.h)},${Math.floor(z / this.h)}`; }
+  add(v: THREE.Vector3) {
+    const k = this.key(v.x, v.y, v.z);
+    let c = this.cells.get(k);
+    if (!c) this.cells.set(k, (c = []));
+    c.push(this.pts.length);
+    this.pts.push(v.x, v.y, v.z);
+  }
+  get size() { return this.pts.length / 3; }
+  /** Is any sample within r (r <= cell size) of v? */
+  near(v: THREE.Vector3, r: number) {
+    const h = this.h, cx = Math.floor(v.x / h), cy = Math.floor(v.y / h), cz = Math.floor(v.z / h), r2 = r * r;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+      const c = this.cells.get(`${cx + i},${cy + j},${cz + k}`);
+      if (!c) continue;
+      for (const n of c) {
+        const dx = this.pts[n] - v.x, dy = this.pts[n + 1] - v.y, dz = this.pts[n + 2] - v.z;
+        if (dx * dx + dy * dy + dz * dz < r2) return true;
+      }
+    }
+    return false;
+  }
+  /** Sample a triangle's surface every `step`. */
+  tri(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, step: number) {
+    const n = Math.min(80, Math.max(1, Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / step)));
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
+      const u = i / n, w = j / n;
+      _t.copy(a).multiplyScalar(1 - u - w).addScaledVector(b, u).addScaledVector(c, w);
+      this.add(_t);
+    }
+  }
+}
+const _t = new THREE.Vector3();
 
 interface ArmRig {
   side: Side;
@@ -78,7 +146,8 @@ interface ArmRig {
 }
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
-const _q2 = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
+const _t2 = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 
 
@@ -102,8 +171,19 @@ export class ViewArms {
   private mats: THREE.MeshStandardMaterial[] = [];
   private reloadT = 0;
   private reloadDur = 1;
+  /** Skin vertices per hand part, for contact fitting: palm, then [finger][joint]. */
+  private parts = {} as Record<Side, { palm: VRef[]; fing: VRef[][][]; all: VRef[] }>;
+  /** Per held item: palm points moved onto the surface, and finger curls stopped at contact. */
+  private fits = new Map<string, Fit>();
+  /** Which item is in hand, as a stable name (gun id, knife, grenade id). */
+  private shownKey = '';
+  /** World scale while fitting, so contact distances stay the same in item space. */
+  private fs = 1;
+  private team: 'attack' | 'defend';
 
   constructor(knifeModel: THREE.Object3D, team: 'attack' | 'defend' = 'attack', tint: [number, number, number] = [1, 1, 1]) {
+    this.team = team;
+    this.fits = loadFits(team);
     this.body = SkeletonUtils.clone((team === 'attack' ? models().soldierAttack : models().soldier).scene);
     this.root.add(this.body);
     this.body.traverse((o) => {
@@ -144,7 +224,10 @@ export class ViewArms {
     for (const side of ['Left', 'Right'] as Side[]) this.moveBone(this.bones[side + 'Shoulder'], SHOULDER_SHIFT[side]);
     for (const b of Object.values(this.bones)) this.rest.set(b, { p: b.position.clone(), q: b.quaternion.clone() });
 
-    for (const side of ['Left', 'Right'] as Side[]) this.rig[side] = this.measure(side, sideMeshes[side]);
+    for (const side of ['Left', 'Right'] as Side[]) {
+      this.rig[side] = this.measure(side, sideMeshes[side]);
+      this.parts[side] = this.handParts(side, sideMeshes[side] as THREE.SkinnedMesh[]);
+    }
 
     // items
     for (const s of Object.keys(HOLD) as Stance[]) {
@@ -191,6 +274,17 @@ export class ViewArms {
       this.holder.nade.add(g);
     }
     this.setStance('pistol');
+    // fit every item once, now, so switching weapons never stalls a frame (cached per browser)
+    const all: { key: string; item: { gun?: GunId; knife?: boolean; nade?: NadeId } }[] = [
+      ...(Object.keys(GUNS) as GunId[]).map((g) => ({ key: g, item: { gun: g } })),
+      { key: 'knife', item: { knife: true } },
+      ...(['flash', 'smoke', 'he', 'molotov'] as NadeId[]).map((n) => ({ key: n, item: { nade: n } })),
+    ];
+    for (const { key, item } of all) if (!this.fits.has(key)) { this.hold(item); this.update(0); }
+    if (this.shown) this.shown.visible = false;
+    this.shown = null;
+    this.gripPts.clear();
+    this.setStance('pistol');
   }
 
   /** Bone axes that IK needs, measured in the rest (T) pose. */
@@ -215,6 +309,29 @@ export class ViewArms {
     return { side, shoulder: B('Shoulder'), arm, fore, hand, hinge, n: nl, f: fl, palm, foreN, meshes };
   }
 
+
+  /** Group each hand's skin vertices by the bone that moves them most. */
+  private handParts(side: Side, meshes: THREE.SkinnedMesh[]) {
+    const palm: VRef[] = [], all: VRef[] = [];
+    const fing: VRef[][][] = FINGERS.map(() => [[], [], []]);
+    const re = new RegExp(`^${side}Hand(Index|Middle|Ring|Pinky|Thumb)?(\\d)?$`);
+    for (const m of meshes) {
+      const g = m.geometry, si = g.getAttribute('skinIndex'), sw = g.getAttribute('skinWeight');
+      const used = new Set<number>(Array.from(g.getIndex()!.array as ArrayLike<number>));
+      for (const i of used) {
+        let best = -1, bw = 0;
+        for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; best = si.getComponent(i, k); } }
+        const mm = re.exec(m.skeleton.bones[best]?.name ?? '');
+        if (!mm) continue;
+        const ref = { m, i };
+        all.push(ref);
+        if (!mm[1]) { palm.push(ref); continue; }
+        const f = FINGERS.indexOf(mm[1] as typeof FINGERS[number]);
+        fing[f][Math.min(2, Math.max(0, +(mm[2] ?? 1) - 1))].push(ref);
+      }
+    }
+    return { palm, fing, all };
+  }
 
   /** Split a skinned mesh into left/right arm geometry (triangles whose vertices all lean on arm bones). */
   private cut(m: THREE.SkinnedMesh): Record<Side, THREE.BufferGeometry | null> {
@@ -257,6 +374,7 @@ export class ViewArms {
     const obj = item.knife ? this.knife : item.nade ? this.nades[item.nade] : this.guns[item.gun!];
     const stance: Stance = item.knife ? 'knife' : item.nade ? 'nade' : GUNS[item.gun!].id === 'rifle' ? 'rifle' : 'pistol';
     this.gun = item.gun ?? null;
+    this.shownKey = item.knife ? 'knife' : item.nade ?? item.gun!;
     if (stance !== this.stance) this.setStance(stance);
     if (obj === this.shown) return;
     if (this.shown) this.shown.visible = false;
@@ -288,7 +406,17 @@ export class ViewArms {
     holder.position.set(hold.pos.x - k * 0.05, hold.pos.y + k * 0.06, hold.pos.z + k * 0.05);
     holder.rotation.set(hold.rot.x + k * 0.25, hold.rot.y + k * 0.85 + kw, hold.rot.z + k * 0.6);
     holder.updateMatrixWorld(true);
-    this.place(this.rig.Right, holder, RIGHT_GRIP, null, null);
+    const key = this.shownKey;
+    let fit = this.fits.get(key);
+    if (!fit && this.shown && this.reloadT === 0 && k === 0 && kw === 0) {
+      fit = this.solve(holder);
+      this.fits.set(key, fit);
+      saveFits(this.team, this.fits);
+      for (const [b, r] of this.rest) { b.position.copy(r.p); b.quaternion.copy(r.q); }
+      this.root.updateMatrixWorld(true);
+    }
+    const melee = this.stance === 'knife' || this.stance === 'nade';
+    this.place(this.rig.Right, holder, fit ? at(RIGHT_GRIP, fit.pR) : RIGHT_GRIP, null, null);
     if (hold.twoHand) {
       let mag: THREE.Vector3 | null = null;
       let away: THREE.Vector3 | null = null;
@@ -302,13 +430,207 @@ export class ViewArms {
         if (down > 0) away = v3(-0.12, -0.35, 0.12).multiplyScalar(down);
         this.reloadMix = toMag;
       } else this.reloadMix = 0;
-      this.place(this.rig.Left, holder, this.gun ? this.leftGrip[this.gun] : PISTOL_CUP, mag, away);
+      const lg = this.baseLeft();
+      this.place(this.rig.Left, holder, fit?.pL ? at(lg, fit.pL) : lg, mag, away);
     }
-    const melee = this.stance === 'knife' || this.stance === 'nade';
-    this.curl(this.rig.Right, melee ? CURL_FIST : CURL_TRIGGER);
-    if (hold.twoHand) this.curl(this.rig.Left, this.stance === 'rifle' ? CURL_GUARD : CURL_CUP);
+    this.curl(this.rig.Right, fit?.cR ?? (melee ? CURL_FIST : CURL_TRIGGER));
+    // the support hand opens while it fetches the magazine
+    if (hold.twoHand) this.curl(this.rig.Left, this.reloadMix > 0 ? CURL_GUARD : fit?.cL ?? (this.stance === 'rifle' ? CURL_GUARD : CURL_CUP));
     this.rig.Right.hand.updateMatrixWorld(true);
     this.rig.Left.hand.updateMatrixWorld(true);
+  }
+
+  private baseLeft() { return this.gun ? this.leftGrip[this.gun] : PISTOL_CUP; }
+
+  /**
+   * Fit the hands to the item in hand: slide each palm along its normal until the skin meets
+   * the item's surface, then close every finger joint until that part of the finger touches it.
+   * The result lives in item space, so it is solved once per item.
+   */
+  private solve(holder: THREE.Object3D): Fit {
+    const melee = this.stance === 'knife' || this.stance === 'nade';
+    this.fs = this.root.getWorldScale(_d).x;
+    const cloud = new Cloud(CELL * this.fs);
+    this.place(this.rig.Right, holder, RIGHT_GRIP, null, null);
+    const c = this.rig.Right.hand.getWorldPosition(new THREE.Vector3());
+    const reach = 0.3 * this.root.getWorldScale(_d).x;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3();
+    this.shown!.updateMatrixWorld(true);
+    this.shown!.traverseVisible((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const pos = m.geometry.getAttribute('position'), idx = m.geometry.getIndex();
+      const n = idx ? idx.count : pos.count;
+      for (let i = 0; i < n; i += 3) {
+        const ia = idx ? idx.getX(i) : i, ib = idx ? idx.getX(i + 1) : i + 1, ic = idx ? idx.getX(i + 2) : i + 2;
+        a.fromBufferAttribute(pos, ia).applyMatrix4(m.matrixWorld);
+        b.fromBufferAttribute(pos, ib).applyMatrix4(m.matrixWorld);
+        cc.fromBufferAttribute(pos, ic).applyMatrix4(m.matrixWorld);
+        if (a.distanceTo(c) > reach && b.distanceTo(c) > reach && cc.distanceTo(c) > reach) continue;
+        cloud.tri(a, b, cc, STEP * this.fs);
+      }
+    });
+    let pR = this.slidePalm(this.rig.Right, holder, RIGHT_GRIP, cloud);
+    this.place(this.rig.Right, holder, at(RIGHT_GRIP, pR), null, null);
+    if (!melee) {
+      const re = (p: THREE.Vector3) => { this.place(this.rig.Right, holder, at(RIGHT_GRIP, p), null, null); return p; };
+      // knuckles level with the front of the grip, so the fingers wrap round it instead of lying along its side
+      pR = re(this.knucklesToFront(holder, at(RIGHT_GRIP, pR)));
+      // middle finger just under the trigger guard, so the index finger lines up with the trigger
+      pR = re(this.underGuard(holder, at(RIGHT_GRIP, pR)));
+      pR = re(this.slidePalm(this.rig.Right, holder, at(RIGHT_GRIP, pR), cloud));
+      pR = re(this.knucklesToFront(holder, at(RIGHT_GRIP, pR)));
+    }
+    const cR = this.grasp(this.rig.Right, melee ? MAX_FIST : MAX_TRIGGER, cloud);
+    let pL: THREE.Vector3 | null = null, cL: Curl | null = null;
+    if (HOLD[this.stance].twoHand) {
+      // the support hand can also rest on the firing hand
+      this.handSurface(this.rig.Right, cloud);
+      const lg = this.baseLeft();
+      this.place(this.rig.Left, holder, lg, null, null);
+      pL = this.slidePalm(this.rig.Left, holder, lg, cloud);
+      this.place(this.rig.Left, holder, at(lg, pL), null, null);
+      cL = this.grasp(this.rig.Left, MAX_GRASP, cloud);
+    }
+    return { pR, cR, pL, cL };
+  }
+
+  private skin(v: VRef, out: THREE.Vector3) {
+    return v.m.getVertexPosition(v.i, out).applyMatrix4(v.m.matrixWorld);
+  }
+
+  private touches(list: VRef[], cloud: Cloud, shift: THREE.Vector3 | null) {
+    for (const v of list) {
+      this.skin(v, _t2);
+      if (shift) _t2.add(shift);
+      if (cloud.near(_t2, TOUCH * this.fs)) return true;
+    }
+    return false;
+  }
+
+  /** Move the palm point along the palm normal to where the palm skin first meets the item. */
+  private slidePalm(r: ArmRig, holder: THREE.Object3D, g: Grip, cloud: Cloud) {
+    const s = this.root.getWorldScale(_d).x;
+    const n = g.n.clone().applyQuaternion(holder.getWorldQuaternion(new THREE.Quaternion())).normalize();
+    const palm = this.parts[r.side].palm;
+    const sh = new THREE.Vector3();
+    let found: number | null = null;
+    // start backed off; give up if it is touching even there (deep inside) or never touches
+    for (let t = -0.045; t <= 0.045; t += 0.0015) {
+      sh.copy(n).multiplyScalar(t * s);
+      if (this.touches(palm, cloud, sh)) { found = t; break; }
+    }
+    if (found === null || found <= -0.045) return g.p.clone();
+    const w = holder.localToWorld(g.p.clone()).addScaledVector(n, (found - 0.0015) * s);
+    return holder.worldToLocal(w);
+  }
+
+  /** Item vertices in holder space near the grip (cached per item). */
+  private gripPts = new Map<string, THREE.Vector3[]>();
+  private gripPoints(holder: THREE.Object3D) {
+    const key = this.shownKey;
+    let pts = this.gripPts.get(key);
+    if (pts) return pts;
+    pts = [];
+    const inv = holder.matrixWorld.clone().invert();
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), q = new THREE.Vector3();
+    const cx = this.gun ? this.muzzles[this.gun].position.x : 0;
+    const keep = (v: THREE.Vector3) => Math.abs(v.x - cx) < 0.012 && v.y > -0.12 && v.y < 0.06 && v.z > -0.09 && v.z < 0.08;
+    this.shown!.traverseVisible((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const pos = m.geometry.getAttribute('position'), idx = m.geometry.getIndex();
+      const mm = inv.clone().multiply(m.matrixWorld);
+      const n = idx ? idx.count : pos.count;
+      for (let i = 0; i < n; i += 3) {
+        a.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(mm);
+        b.fromBufferAttribute(pos, idx ? idx.getX(i + 1) : i + 1).applyMatrix4(mm);
+        c.fromBufferAttribute(pos, idx ? idx.getX(i + 2) : i + 2).applyMatrix4(mm);
+        if (Math.max(a.y, b.y, c.y) < -0.12 || Math.min(a.y, b.y, c.y) > 0.06 || Math.max(a.z, b.z, c.z) < -0.09 || Math.min(a.z, b.z, c.z) > 0.08) continue;
+        const k = Math.min(60, Math.max(1, Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / 0.002)));
+        for (let u = 0; u <= k; u++) for (let w = 0; w <= k - u; w++) {
+          q.copy(a).multiplyScalar(1 - (u + w) / k).addScaledVector(b, u / k).addScaledVector(c, w / k);
+          if (keep(q)) pts!.push(q.clone());
+        }
+      }
+    });
+    this.gripPts.set(key, pts);
+    return pts;
+  }
+
+  /** Lowest point of the trigger guard: where the grip's front edge, read bottom up, jumps forward. */
+  private guardBottom(holder: THREE.Object3D) {
+    const pts = this.gripPoints(holder);
+    let prev = Infinity;
+    for (let y = -0.08; y < 0.04; y += 0.0025) {
+      let mz = Infinity;
+      for (const q of pts) if (Math.abs(q.y - y) < 0.00125 && q.z < mz) mz = q.z;
+      if (!isFinite(mz)) continue;
+      if (isFinite(prev) && mz < prev - 0.012) return y;
+      prev = mz;
+    }
+    return null;
+  }
+
+  /** Slide the hand up or down its grip until the middle knuckle sits just under the trigger guard. */
+  private underGuard(holder: THREE.Object3D, g: Grip) {
+    const gb = this.guardBottom(holder);
+    const m = holder.worldToLocal(this.bones.RightHandMiddle1.getWorldPosition(new THREE.Vector3()));
+    if (gb === null) return g.p.clone();
+    const up = g.f.clone().cross(g.n).normalize();
+    return g.p.clone().addScaledVector(up, (gb - GUARD_GAP - m.y) / up.y);
+  }
+
+  /** Slide the hand along its knuckle direction until the middle knuckle sits at the grip's front edge. */
+  private knucklesToFront(holder: THREE.Object3D, g: Grip) {
+    const m = holder.worldToLocal(this.bones.RightHandMiddle1.getWorldPosition(new THREE.Vector3()));
+    let front = Infinity;
+    for (const q of this.gripPoints(holder)) if (Math.abs(q.y - m.y) < 0.006 && q.z > -0.045 && q.z < front) front = q.z;
+    if (!isFinite(front)) return g.p.clone();
+    // the knuckle bone is inside the finger: put it a finger's half-width ahead of the strap
+    const t = (front - 0.006 - m.z) / g.f.z;
+    return g.p.clone().addScaledVector(g.f, t);
+  }
+
+  /**
+   * Close each finger joint by joint, knuckle first: each joint turns until its own segment
+   * touches the item, so the finger boxes round a grip (across the front, then along the far side).
+   */
+  private grasp(r: ArmRig, max: Curl, cloud: Cloud): Curl {
+    const out = [] as unknown as Curl;
+    FINGERS.forEach((_, i) => {
+      const segs = this.parts[r.side].fing[i];
+      const ang = [0, 0, 0];
+      for (let j = 0; j < 3; j++) {
+        this.finger(r, i, ang);
+        if (this.touches(segs[j], cloud, null)) continue;
+        while (ang[j] < max[i][j]) {
+          ang[j] = Math.min(max[i][j], ang[j] + 2.5);
+          this.finger(r, i, ang);
+          if (this.touches(segs[j], cloud, null)) { ang[j] -= 2.5; break; }
+        }
+      }
+      this.finger(r, i, ang);
+      out[i] = ang;
+    });
+    return out;
+  }
+
+  /** Add one hand's skin surface to the contact cloud. */
+  private handSurface(r: ArmRig, cloud: Cloud) {
+    const pos = new Map<THREE.SkinnedMesh, Map<number, THREE.Vector3>>();
+    for (const v of this.parts[r.side].all) {
+      let m = pos.get(v.m);
+      if (!m) pos.set(v.m, (m = new Map()));
+      m.set(v.i, this.skin(v, new THREE.Vector3()));
+    }
+    for (const [mesh, m] of pos) {
+      const idx = mesh.geometry.getIndex()!;
+      for (let i = 0; i < idx.count; i += 3) {
+        const a = m.get(idx.getX(i)), b = m.get(idx.getX(i + 1)), c = m.get(idx.getX(i + 2));
+        if (a && b && c) cloud.tri(a, b, c, STEP * this.fs);
+      }
+    }
   }
   private reloadMix = 0;
 
@@ -367,22 +689,26 @@ export class ViewArms {
 
   /** Bend each finger toward the palm, every joint about the same axis so the finger stays in one plane. */
   private curl(r: ArmRig, c: Curl) {
-    const handQ = r.hand.getWorldQuaternion(new THREE.Quaternion());
-    const n = r.n.clone().applyQuaternion(handQ);
-    const pre = r.side + 'Hand';
-    FINGERS.forEach((name, i) => {
-      const b1 = this.bones[pre + name + '1'], b2 = this.bones[pre + name + '2'];
-      if (!b1 || !b2) return;
-      const d = b2.getWorldPosition(_a).sub(b1.getWorldPosition(_b)).normalize();
-      // the thumb closes across the palm, toward the index side
-      const axis = new THREE.Vector3().crossVectors(d, n).normalize();
-      for (let j = 0; j < 3; j++) {
-        const b = this.bones[pre + name + (j + 1)];
-        if (!b) continue;
-        const q = new THREE.Quaternion().setFromAxisAngle(axis, c[i][j] * deg);
-        this.setWorldQ(b, q.multiply(b.getWorldQuaternion(new THREE.Quaternion())));
-      }
-    });
+    for (let i = 0; i < FINGERS.length; i++) this.finger(r, i, c[i]);
+  }
+
+  /** Pose one finger from straight: joint angles in degrees. */
+  private finger(r: ArmRig, i: number, a: number[]) {
+    const pre = r.side + 'Hand' + FINGERS[i];
+    const b1 = this.bones[pre + '1'], b2 = this.bones[pre + '2'];
+    if (!b1 || !b2) return;
+    for (let j = 1; j <= 3; j++) { const b = this.bones[pre + j]; if (b) b.quaternion.copy(this.rest.get(b)!.q); }
+    b1.updateMatrixWorld(true);
+    const n = r.n.clone().applyQuaternion(r.hand.getWorldQuaternion(_q3));
+    const d = b2.getWorldPosition(_a).sub(b1.getWorldPosition(_b)).normalize();
+    // the thumb closes across the palm, toward the index side
+    const axis = new THREE.Vector3().crossVectors(d, n).normalize();
+    for (let j = 0; j < 3; j++) {
+      const b = this.bones[pre + (j + 1)];
+      if (!b || !a[j]) continue;
+      const q = new THREE.Quaternion().setFromAxisAngle(axis, a[j] * deg);
+      this.setWorldQ(b, q.multiply(b.getWorldQuaternion(_q3)));
+    }
   }
 
   /** Rotate bone (in world space) so its child at `from` swings to `to`. */
