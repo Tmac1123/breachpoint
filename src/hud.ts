@@ -1,5 +1,6 @@
 import { Agent } from './agent';
-import { available, canBuy, CATS, ITEMS, type ItemCat, type ItemId, NADE_MAX, type NadeId, NADES, owns, price } from './economy';
+import { available, canBuy, CATS, ITEMS, type ItemCat, type ItemId, NADE_MAX, NADE_NAME, type NadeId, NADES, owns, price } from './economy';
+import { GUNS, type GunId } from './weapons';
 import { itemThumbs } from './thumbs';
 
 const NADE_SHORT: Record<NadeId, string> = { flash: 'Flash', smoke: 'Smoke', he: 'HE', molotov: 'Molotov' };
@@ -7,6 +8,21 @@ import { MAP } from './map';
 import { Box } from './physics';
 
 const $ = (id: string) => document.getElementById(id)!;
+
+const svgUrl = (vb: string, body: string) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" fill="#f4efe6">${body}</svg>`);
+const ICON = {
+  knife: svgUrl('0 0 120 40', '<path d="M4 22c18-9 46-14 70-13l6 3v7l-6 2C52 21 26 24 4 22z"/><rect x="80" y="12" width="6" height="12" rx="1"/><rect x="86" y="14" width="30" height="8" rx="3"/>'),
+  charge: svgUrl('0 0 60 40', '<rect x="4" y="10" width="52" height="24" rx="3"/><rect x="10" y="4" width="14" height="8" rx="1"/><rect x="38" y="15" width="12" height="7" rx="1" fill="#d8453a"/>'),
+  headshot: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="9" r="6.5" fill="none" stroke="#f2f2f2" stroke-width="2"/><circle cx="10" cy="9" r="2"/><path d="M10 0v4M10 14v6M0 9h4M16 9h4" stroke="#f2f2f2" stroke-width="2"/></svg>',
+};
+/** Kill-feed picture for a weapon's display name. */
+function weaponIcon(name: string): string | undefined {
+  if (name === 'Knife') return ICON.knife;
+  const pics = itemThumbs();
+  for (const id of Object.keys(GUNS) as GunId[]) if (GUNS[id].name === name) return pics[id];
+  for (const n of NADES) if (NADE_NAME[n] === name) return pics[n];
+  return undefined;
+}
 
 export class Hud {
   private health = $('hp');
@@ -74,11 +90,13 @@ export class Hud {
     this.timer.classList.toggle('planted', planted);
     this.sA.textContent = String(scoreA);
     this.sD.textContent = String(scoreD);
-    const dots = (team: string) => agents.filter((a) => a.team === team).map((a) => `<i class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}">${a.isPlayer ? '★' : a.name[0]}</i>`).join('');
+    const dots = (team: string) => agents.filter((a) => a.team === team).map((a) => `<i class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}">${a.isPlayer ? '★' : a.name[0]}<b style="width:${Math.max(0, Math.min(100, a.health))}%"></b></i>`).join('');
     this.aliveA.innerHTML = dots('attack');
     this.aliveD.innerHTML = dots('defend');
   }
 
+  private slotKey = '';
+  private slotT = 0;
   private lastMoney = -1;
   private noticeT = 0;
   /** Money (yours), armor and weapon slots (whoever you're watching). */
@@ -93,6 +111,15 @@ export class Hud {
     $('apm').style.width = `${a.armor}%`;
     $('slot1n').textContent = a.weapons.rifle.def.name;
     $('slot2n').textContent = a.weapons.pistol.def.name;
+    const pics = itemThumbs();
+    const pic = (id: string, src: string | undefined) => { const im = $(id).querySelector('img'); if (im && src && im.getAttribute('src') !== src) im.setAttribute('src', src); };
+    pic('slot1', pics[a.weapons.rifle.def.gun]);
+    pic('slot2', pics[a.weapons.pistol.def.gun]);
+    pic('slot3', ICON.knife);
+    pic('slot5', ICON.charge);
+    // like CS: the weapon list shows when it changes, then fades back
+    const slotKey = `${a.current}|${a.hand}|${a.nadeSel}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${NADES.map((n) => a.nades[n]).join()}|${a.carrying}`;
+    if (slotKey !== this.slotKey) { this.slotKey = slotKey; this.slotT = 2.5; $('slots').classList.remove('idle'); }
     $('slot5').className = a.carrying ? '' : 'gone';
     $('slot1').className = a.hasRifle ? (a.current === 'rifle' && a.hand === 'gun' ? 'on' : '') : 'gone';
     $('slot2').className = a.current === 'pistol' && a.hand === 'gun' ? 'on' : '';
@@ -220,9 +247,11 @@ export class Hud {
     this.cross.style.setProperty('--gap', `${(3 + this.gapNow).toFixed(1)}px`);
   }
 
-  message(text: string, sub = '') {
+  /** Centre message; a team colour turns it into the round-end banner. */
+  message(text: string, sub = '', team: 'attack' | 'defend' | null = null) {
     this.center.textContent = text;
     this.sub.textContent = sub;
+    $('banner').className = team ?? '';
   }
 
   hit(head: boolean, kill: boolean) {
@@ -246,20 +275,20 @@ export class Hud {
 
   kill(killer: Agent, victim: Agent, head: boolean, weapon = '') {
     const row = document.createElement('div');
-    const k = document.createElement('span');
-    k.className = killer.team;
-    k.textContent = killer.name;
-    const v = document.createElement('span');
-    v.className = victim.team;
-    v.textContent = victim.name;
-    const w = document.createElement('i');
-    w.textContent = ` ${weapon}${head ? ' ⌖' : ''} `;
-    if (killer === victim) { row.append(v, document.createTextNode(` ${weapon} `)); }
-    else row.append(k, w, v);
+    const name = (a: Agent) => { const e = document.createElement('span'); e.className = a.team; e.textContent = a.isPlayer ? 'You' : a.name; return e; };
+    // the weapon as a silhouette, like CS; fall back to its name
+    const src = weaponIcon(weapon);
+    let w: HTMLElement;
+    if (src) { const im = document.createElement('img'); im.src = src; im.alt = weapon; w = im; }
+    else { w = document.createElement('span'); w.className = 'w'; w.textContent = weapon; }
+    const parts: Node[] = killer === victim ? [w, name(victim)] : [name(killer), w];
+    if (head && killer !== victim) { const h = document.createElement('span'); h.innerHTML = ICON.headshot; h.title = 'Headshot'; parts.push(h.firstChild!); }
+    if (killer !== victim) parts.push(name(victim));
+    row.append(...parts);
     if (killer.isPlayer || victim.isPlayer) row.classList.add('mine');
     this.feed.prepend(row);
     while (this.feed.children.length > 5) this.feed.lastChild!.remove();
-    setTimeout(() => row.remove(), 6000);
+    setTimeout(() => row.remove(), 7000);
   }
 
   clearFeed() { this.feed.innerHTML = ''; }
@@ -287,7 +316,7 @@ export class Hud {
     g.clearRect(0, 0, R * 2, R * 2);
     g.save();
     g.beginPath();
-    g.arc(R, R, R - 1, 0, Math.PI * 2);
+    g.roundRect(1, 1, R * 2 - 2, R * 2 - 2, 10);
     g.clip();
     g.fillStyle = 'rgba(10,12,16,0.7)';
     g.fillRect(0, 0, R * 2, R * 2);
@@ -313,6 +342,7 @@ export class Hud {
 
   frame(dt: number) {
     if (this.hitT > 0) { this.hitT -= dt; if (this.hitT <= 0) this.hitm.style.opacity = '0'; }
+    if (this.slotT > 0) { this.slotT -= dt; if (this.slotT <= 0) $('slots').classList.add('idle'); }
     if (this.noticeT > 0) { this.noticeT -= dt; if (this.noticeT <= 0) $('notice').style.opacity = '0'; }
     if (this.dmgT > 0) { this.dmgT -= dt; this.dmg.style.opacity = String(Math.max(0, this.dmgT / 0.35)); }
     if (this.dirT > 0) { this.dirT -= dt; $('dmgdir').style.opacity = String(Math.max(0, Math.min(1, this.dirT / 0.5))); }

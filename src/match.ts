@@ -5,7 +5,7 @@ import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
 import { BuiltMap, LANES, SITES, SPAWNS, type Site } from './map';
-import { available, botBuy, buy, CATS, earn, ITEMS, ItemId, type ItemCat, KILL_REWARD, lossBonus, NADE_NAME, NADES, type NadeId, REWARD } from './economy';
+import { available, botBuy, buy, teamPlan, CATS, earn, ITEMS, ItemId, type ItemCat, KILL_REWARD, lossBonus, NADE_NAME, NADES, type NadeId, REWARD } from './economy';
 import type { Ambient } from './ambient';
 import { Grenades, GRAV, type Thrown } from './grenades';
 import { GUNS, type GunId } from './weapons';
@@ -341,7 +341,12 @@ export class Match {
     const dSpawns = shuffle(SPAWNS.defend.slice());
     const [px, pz] = SPAWNS.attack[0];
     this.player.respawn(px, pz, -Math.PI / 2);
-    for (const b of this.bots) botBuy(b);
+    for (const team of ['attack', 'defend'] as const) {
+      const mates = this.bots.filter((b) => b.team === team);
+      const them = team === 'attack' ? 'defend' : 'attack';
+      const plan = teamPlan(mates, this.round === 1, this.score[them] === WIN_ROUNDS - 1);
+      for (const b of mates) botBuy(b, plan);
+    }
     // attackers push one site together, with one player on another route
     const site = SITES[Math.random() < 0.5 ? 0 : 1];
     const toSite = LANES.map((l) => Math.min(...l.map(([x, z]) => Math.hypot(x - site.x, z - site.z))) < site.r + 4);
@@ -525,7 +530,7 @@ export class Match {
     const won = winner === this.player.team;
     this.sfx.roundEnd(won);
     const over = this.score[winner] >= WIN_ROUNDS;
-    this.hud.message(won ? 'Round won' : 'Round lost', `${reason} · ${this.score.attack} – ${this.score.defend}`);
+    this.hud.message(`${winner === 'attack' ? 'Breach' : 'Hold'} wins the round`, `${reason}. Breach ${this.score.attack}, Hold ${this.score.defend}`, winner);
     if (over) {
       this.state = 'over';
       setTimeout(() => this.onOver(won), 2500);

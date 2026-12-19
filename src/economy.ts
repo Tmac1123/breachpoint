@@ -106,8 +106,35 @@ export function earn(a: Agent, amount: number) {
 }
 
 /** Bots: a primary first (rifle when rich, SMG/shotgun when not), then armor, kit, grenades. */
-export function botBuy(a: Agent) {
+/**
+ * How a team of bots spends this round, like a CS team: a full buy when most can afford a rifle
+ * and armour, an eco (save) when they can't, so the loss bonus builds a proper buy next round,
+ * and a force buy when there's no next round to save for.
+ */
+export type BuyPlan = 'full' | 'force' | 'eco';
+export function teamPlan(team: Agent[], pistolRound: boolean, mustWin: boolean): BuyPlan {
+  if (pistolRound || !team.length) return 'full';
+  const ready = team.filter((a) => a.hasRifle || a.money >= FULL_BUY).length;
+  if (ready >= Math.ceil(team.length * 0.6)) return 'full';
+  if (mustWin) return 'force';
+  const avg = team.reduce((s, a) => s + a.money, 0) / team.length;
+  return avg >= 2900 ? 'force' : 'eco';
+}
+/** Rifle plus kevlar and helmet. */
+export const FULL_BUY = 3700;
+
+export function botBuy(a: Agent, plan: BuyPlan = 'full') {
   const r = Math.random();
+  if (plan === 'eco' && !a.hasRifle) {
+    // save: at most a cheap upgrade, so next round is a full buy
+    if (a.money >= 2400 && r < 0.3) buy(a, 'armor');
+    else if (a.money >= 1600 && r < 0.25) buy(a, 'deagle');
+    if (a.money >= 1200 && Math.random() < 0.3) buy(a, a.team === 'attack' ? 'flash' : 'he');
+    return;
+  }
+  if (plan === 'force' && !a.hasRifle && a.money < 2700 + 650) {
+    buy(a, r < 0.45 ? 'mp9' : r < 0.85 ? 'mp5' : 'm870');
+  }
   if (!a.hasRifle) {
     const rifle: GunId = a.money >= 6200 && r < 0.18 ? 'awm' : r < (a.team === 'attack' ? 0.6 : 0.3) ? 'ak47' : r < 0.75 ? 'm4' : 'scar';
     if (!buy(a, rifle)) buy(a, 'ak47');

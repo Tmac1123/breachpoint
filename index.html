@@ -12,7 +12,7 @@
 :root{--a:#4f8dff;--d:#ff8a3d;--ink:#f4efe6;--dust:#9aa6b5;--sun:#e8b85c;--harbour:#0f1c2e;--bg:#0f1c2e;--panel:rgba(15,28,46,.84);--line:rgba(244,239,230,.14)}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif}
-#game{position:fixed;inset:0}
+#game{position:fixed;inset:0;background:#05080d}
 #game canvas{display:block;width:100%;height:100%}
 h1,h2,.num,button{font-family:'Chakra Petch',Inter,sans-serif}
 button{font-size:16px;font-weight:700;border:0;border-radius:6px;padding:12px 22px;min-height:44px;cursor:pointer;background:var(--a);color:#fff}
@@ -215,6 +215,80 @@ input[type=range]{width:100%;accent-color:var(--sun)}
 #buyzone svg{width:18px;height:18px;color:#9fe28a;fill:#9fe28a}
 #buyzone kbd{font:700 12px 'Chakra Petch';background:#9fe28a;color:#0f1c2e;border-radius:3px;padding:0 5px;margin-right:4px}
 #buyzone b{font:700 13px 'Chakra Petch';color:#9fe28a}
+
+/* ---- CS2-style menu: a bar across the top, the map playing behind, square dark glass panels */
+#menu{flex-direction:column;background:linear-gradient(180deg,rgba(5,8,12,.35) 0,rgba(5,8,12,0) 22%,rgba(5,8,12,.1) 55%,rgba(5,8,12,.78) 100%)}
+.rail{width:auto;flex-direction:row;align-items:center;gap:0;padding:0 28px;height:64px;background:linear-gradient(rgba(6,8,12,.92),rgba(6,8,12,.72));border-bottom:1px solid rgba(255,255,255,.07)}
+.logo{flex-direction:row;font-size:25px;letter-spacing:.01em}
+.logo span:last-child{margin-left:1px}
+.rail .sub{display:none}
+.rail nav{flex-direction:row;gap:2px;margin-left:40px;align-self:stretch}
+.tab{display:flex;align-items:center;padding:0 16px;border-left:0;border-bottom:2px solid transparent;font:600 15px/1 'Chakra Petch',sans-serif;letter-spacing:.07em;text-transform:uppercase;color:#a9b0ba}
+.tab[aria-selected=true]{border-bottom-color:var(--sun);color:#fff;background:linear-gradient(0deg,rgba(232,184,92,.12),transparent 70%)}
+.tab small{display:none}
+.rail .foot{margin:0 0 0 auto;max-width:34ch;text-align:right;font-size:13px;line-height:1.35;color:#a9b0ba}
+.stage{padding:28px 32px}
+.pane{background:rgba(10,13,18,.84);border:1px solid rgba(255,255,255,.08);border-radius:3px;padding:22px 24px;backdrop-filter:blur(8px)}
+.pane h2{font:700 22px 'Chakra Petch',sans-serif;letter-spacing:.02em}
+.mapc{border-radius:3px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06)}
+.mapc[aria-checked=true]{border:1px solid var(--sun);box-shadow:inset 0 0 0 1px var(--sun);background:rgba(232,184,92,.07)}
+.mapc canvas{border-radius:2px}
+.seg{border-radius:3px;background:rgba(0,0,0,.35)}
+.seg span{border-radius:2px}
+#play{border-radius:3px;font:700 19px 'Chakra Petch';letter-spacing:.06em;text-transform:uppercase;padding:15px 34px}
+.mini{border-radius:3px;background:rgba(10,13,18,.9);border:1px solid rgba(255,255,255,.08)}
+button{border-radius:3px}
+@media(max-width:860px){.rail{height:auto;flex-wrap:wrap;padding:12px 16px}.rail nav{margin-left:0;width:100%;overflow:auto}.tab{padding:10px 12px}.rail .foot{display:none}}
+
+/* ---- CS2-style HUD: edge-anchored gradients instead of boxes, team-coloured score blocks */
+#top{top:8px;gap:0;align-items:stretch}
+#top .sc{min-width:46px;display:grid;place-items:center;font:700 22px 'Chakra Petch';color:#fff;padding:0 10px;text-shadow:0 1px 2px rgba(0,0,0,.4)}
+#scoreA{background:linear-gradient(#3d72d6,#26498f)}#scoreD{background:linear-gradient(#dc7a2c,#8f4716)}
+#top .mid{background:rgba(8,10,14,.82);border-radius:0;min-width:80px;padding:4px 14px;justify-content:center}
+#timer{font:700 23px/1.1 'Chakra Petch';letter-spacing:.02em}
+.dots{gap:2px;padding:0 6px}
+.dots i{position:relative;width:32px;height:40px;border-radius:2px;background:rgba(10,13,18,.78)!important;border-top:3px solid var(--tc);color:var(--tc);font:700 15px 'Chakra Petch';display:grid;place-items:center;border-bottom:0;overflow:hidden}
+#aliveA i{--tc:#5b93ff}#aliveD i{--tc:#ff9a4d}
+.dots i b{position:absolute;left:0;bottom:0;height:3px;background:#e8e8e8}
+.dots i.dead{opacity:.4;color:#7a808a;border-top-color:#555}
+.dots i.dead b{display:none}
+.dots i.me{outline:1px solid rgba(255,255,255,.85);outline-offset:-1px}
+#feed{top:10px;right:12px;gap:3px}
+#feed div{display:flex;align-items:center;gap:7px;background:rgba(0,0,0,.5);padding:3px 10px;border-radius:2px;font:600 14px Barlow,system-ui}
+#feed div.mine{background:rgba(0,0,0,.62);box-shadow:inset 0 0 0 2px #d8453a;outline:0}
+#feed img{height:17px;display:block}
+#feed svg{width:15px;height:15px;fill:#f2f2f2;display:block}
+#feed .w{font:600 12px Barlow,system-ui;opacity:.75}
+.bar{background:none;border-radius:0;padding:0;bottom:0;align-items:center}
+#hpbox{left:0;padding:16px 34px 16px 18px;background:linear-gradient(90deg,rgba(0,0,0,.55) 40%,rgba(0,0,0,0))}
+#ammobox{right:0;padding:16px 18px 16px 40px;background:linear-gradient(270deg,rgba(0,0,0,.55) 40%,rgba(0,0,0,0));flex-wrap:nowrap;position:absolute}
+#ammobox .rl{position:absolute;left:40px;right:18px;bottom:10px;width:auto}
+svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
+.num{font:700 34px/1 'Chakra Petch'}
+.res{font:700 18px 'Chakra Petch';opacity:.7}
+#wname{font:600 13px Barlow,system-ui;opacity:.7;margin-right:8px}
+#hpbox .meter{width:64px;height:3px;background:rgba(255,255,255,.2)}
+#hpbox.low .num{color:#ff5a4a}#hpbox.low .meter b{background:#ff5a4a}
+#money{top:186px;left:12px;font:700 20px 'Chakra Petch';color:#9fe28a;background:rgba(0,0,0,.42);padding:1px 10px;border-radius:2px}
+#money small{display:inline;margin-left:8px;font:600 13px 'Chakra Petch';color:#9fe28a;opacity:.85}
+#buyzone{top:222px}
+#slots{right:14px;bottom:86px;gap:3px;transition:opacity .5s}
+#slots.idle{opacity:.28}
+#slots div{background:none;padding:1px 0;gap:8px;opacity:.55;font:600 13px Barlow,system-ui;border-radius:0}
+#slots div span{display:none}
+#slots div.on{opacity:1;color:#fff}
+#slots div.on span{display:inline}
+#slots #slot4 span,#slots #slot4 b{display:inline}
+#slots img{height:28px;display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.7))}
+#slots div:not(.on) img{filter:brightness(.75) drop-shadow(0 1px 1px rgba(0,0,0,.7))}
+#slots kbd{font:700 11px 'Chakra Petch';background:none;border:0;color:#fff;opacity:.7;padding:0;min-width:8px;text-align:right}
+#banner{position:absolute;top:21%;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:6px}
+#center,#sub{position:static;width:auto;top:auto}
+#center{font:700 32px 'Chakra Petch';padding:6px 70px;letter-spacing:.01em}
+#center:empty{display:none}
+#banner.attack #center{background:linear-gradient(90deg,transparent,rgba(46,96,196,.9) 18%,rgba(46,96,196,.9) 82%,transparent)}
+#banner.defend #center{background:linear-gradient(90deg,transparent,rgba(196,104,36,.9) 18%,rgba(196,104,36,.9) 82%,transparent)}
+#sub{font-size:17px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -223,20 +297,20 @@ input[type=range]{width:100%;accent-color:var(--sun)}
 
 <div id="hud">
   <canvas id="radar" width="170" height="170"></canvas>
-  <div id="top"><div class="dots" id="aliveA"></div><div class="mid"><span id="timer">1:45</span><div><span class="sc" id="scoreA">0</span><span class="sc" id="scoreD">0</span></div></div><div class="dots" id="aliveD"></div></div>
+  <div id="top"><div class="dots" id="aliveA"></div><span class="sc" id="scoreA">0</span><div class="mid"><span id="timer">1:45</span></div><span class="sc" id="scoreD">0</span><div class="dots" id="aliveD"></div></div>
   <div id="feed"></div>
-  <div id="center"></div><div id="sub"></div>
+  <div id="banner"><div id="center"></div><div id="sub"></div></div>
   <div id="cross"><i></i><i></i><i></i><i></i><i></i></div>
   <div id="hitm"></div>
   <div id="smokeov"></div><div id="flashov"></div><div id="scope"><i></i><i></i></div><div id="dmg"></div><div id="dmgdir"></div>
   <div id="money"></div>
-  <div class="bar" id="hpbox"><span class="ico">✚</span><span class="num" id="hp">100</span><span class="meter"><b id="hpm"></b></span><span class="sep"></span><span class="ico">⛨</span><span class="num" id="ap">0</span><span class="meter"><b id="apm"></b></span></div>
-  <div id="slots"><div id="slot1"><span id="slot1n">AK-47</span> <kbd>1</kbd></div><div id="slot2"><span id="slot2n">Glock 17</span> <kbd>2</kbd></div><div id="slot3">Knife <kbd>3</kbd></div><div id="slot4"><span id="slot4n"></span> <kbd>4</kbd></div><div id="slot5">Charge <kbd>5</kbd></div><div id="kit" style="display:none">Defuse kit</div></div>
+  <div class="bar" id="hpbox"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 2h5v5.5H18v5h-5.5V18h-5v-5.5H2v-5h5.5z"/></svg><span class="num" id="hp">100</span><span class="meter"><b id="hpm"></b></span><span class="sep"></span><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.5l7 2.6v5.2c0 4.4-2.9 7.9-7 9.2-4.1-1.3-7-4.8-7-9.2V4.1z"/></svg><span class="num" id="ap">0</span><span class="meter"><b id="apm"></b></span></div>
+  <div id="slots"><div id="slot1"><img alt=""><span id="slot1n">AK-47</span><kbd>1</kbd></div><div id="slot2"><img alt=""><span id="slot2n">Glock 17</span><kbd>2</kbd></div><div id="slot3"><img alt=""><span>Knife</span><kbd>3</kbd></div><div id="slot4"><span id="slot4n"></span><kbd>4</kbd></div><div id="slot5"><img alt=""><span>Charge</span><kbd>5</kbd></div><div id="kit" style="display:none">Defuse kit</div></div>
   <div id="prog"><span id="progl"></span><div><b id="progb"></b></div></div>
   <div id="hintline"></div>
   <div id="notice"></div>
   <div id="buy"></div><div id="bcur"></div><div id="buyzone"></div>
-  <div class="bar" id="ammobox"><span class="num" id="ammo">30</span><span class="res">| <span id="reserve">90</span></span><span class="lbl" id="wname"></span><i class="rl"><b id="rlb"></b></i></div>
+  <div class="bar" id="ammobox"><span class="lbl" id="wname"></span><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7h3v11H4zM8.5 7h3v11h-3zM13 7h3v11h-3zM4 6c0-2 1.5-4 1.5-4S7 4 7 6zm4.5 0c0-2 1.5-4 1.5-4s1.5 2 1.5 4zM13 6c0-2 1.5-4 1.5-4S16 4 16 6z"/></svg><span class="num" id="ammo">30</span><span class="res">/ <span id="reserve">90</span></span><i class="rl"><b id="rlb"></b></i></div>
   <div id="fps"></div>
   <div id="spec"></div>
   <div id="board"></div>

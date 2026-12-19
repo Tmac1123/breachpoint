@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { MapDef } from './maps/types';
 import { KNIFE_SKINS, type KnifeSkin } from './skins';
 import { Sfx } from './audio';
 import { Ambient } from './ambient';
@@ -215,7 +216,52 @@ let paused = false;
 
 // slow fly-by camera behind the menu
 const menuCam = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 500);
-let menuT = 0.6;
+let menuT = 0;
+/** Camera moves for the menu: from as far back along each lane as still sees the site it leads to. */
+let shotCache: { id: string; shots: [[number, number], [number, number]][] } | null = null;
+function menuShots(def: MapDef): [[number, number], [number, number]][] {
+  if (shotCache?.id === def.id + builtId) return shotCache.shots;
+  const shots: [[number, number], [number, number]][] = [];
+  const eye = new THREE.Vector3(), tgt = new THREE.Vector3();
+  for (const l of def.lanes) {
+    if (!map) break;
+    const to = l[l.length - 1];
+    tgt.set(to[0], 3.4, to[1]);
+    // farthest open spot with a clear view of the site, preferring wide streets over alleys
+    let best: [number, number] | null = null, bestScore = -1;
+    const side = new THREE.Vector3();
+    const room = (x: number, z: number, sx: number, sz: number) => {
+      let r = 0;
+      while (r < 8 && map!.world.clear(eye.set(x, 2.4, z), side.set(x + sx * (r + 1), 2.4, z + sz * (r + 1)))) r++;
+      return r;
+    };
+    const roomy = (x: number, z: number) => {
+      for (let a = 0; a < 8; a++) {
+        const ang = a * Math.PI / 4;
+        if (!map!.world.clear(eye.set(x, 2.4, z), side.set(x + Math.cos(ang) * 2.5, 2.4, z + Math.sin(ang) * 2.5))) return false;
+      }
+      return true;
+    };
+    for (let i = l.length - 2; i >= 0; i--) {
+      const [ax, az] = l[i], [bx, bz] = l[i + 1];
+      for (let t = 1; t >= 0; t -= 0.2) {
+        const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+        const d = Math.hypot(x - to[0], z - to[1]);
+        if (d < 9) continue;
+        if (!map.world.clear(eye.set(x, 2.4, z), tgt)) continue;
+        const nx = -(to[1] - z) / d, nz = (to[0] - x) / d;
+        const rl = room(x, z, nx, nz), rr = room(x, z, -nx, -nz);
+        // keep two units off any wall so the near plane never cuts a facade
+        const score = Math.min(d, 30) + 2 * (rl + rr) + (Math.min(rl, rr) >= 2 && roomy(x, z) ? 100 : 0);
+        if (score > bestScore) { bestScore = score; best = [x, z]; }
+      }
+    }
+    if (best) shots.push([best, to]);
+  }
+  if (!shots.length) for (const s of def.sites) shots.push([[s.x - 14, s.z], [s.x, s.z]]);
+  shotCache = { id: def.id + builtId, shots };
+  return shots;
+}
 
 function show(id: string, on: boolean) { $(id).classList.toggle('on', on); }
 
@@ -309,6 +355,7 @@ function frame() {
   tickLoading(dt);
   map?.tick(dt);
   if (match) {
+    if (host.style.opacity !== '1') host.style.opacity = '1';
     if (!paused) {
       match.update(dt, input);
       ambient?.update(dt, match.player.camera, match.agents, true);
@@ -319,11 +366,21 @@ function frame() {
     const p = match.player;
     gfx.render(p.camera, p.alive ? { scene: p.vmScene, camera: p.vmCamera } : undefined);
   } else {
-    menuT += dt * 0.04;
-    const b = mapDef().bounds, cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
-    menuCam.position.set(cx + Math.cos(menuT) * 24, 12 + Math.sin(menuT * 0.7) * 2, cz + Math.sin(menuT) * 16);
-    menuCam.lookAt(cx, 1.5, cz);
+    // slow street-level dollies along the attack lanes into each site, like a match intro
+    menuT += dt;
+    const shots = menuShots(mapDef());
+    const SHOT = 14;
+    const i = Math.floor(menuT / SHOT) % shots.length, k = (menuT % SHOT) / SHOT;
+    const [from, to] = shots[i];
+    const e = k * k * (3 - 2 * k) * 0.35 + k * 0.65;
+    // short push-in (at most 3 units) so the camera never drifts into crates or awnings
+    const dl = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1, push = Math.min(3, dl * 0.2) * e / dl;
+    menuCam.position.set(from[0] + (to[0] - from[0]) * push, 2.3 + e * 0.25, from[1] + (to[1] - from[1]) * push);
+    menuCam.lookAt(to[0], 1.6, to[1]);
     menuCam.updateMatrixWorld();
+    // fade through black between shots
+    const fade = Math.min(1, Math.min(k, 1 - k) * SHOT / 0.6);
+    host.style.opacity = calm ? '1' : fade.toFixed(3);
     ambient?.update(dt, menuCam, [], false);
     fx?.update(dt, menuCam.position);
     gfx.render(menuCam);
@@ -333,4 +390,4 @@ function frame() {
 frame();
 
 // handle for automated smoke tests and debugging in the console
-(window as unknown as Record<string, unknown>).__bp = { get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, fx, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };
+(window as unknown as Record<string, unknown>).__bp = { get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };
