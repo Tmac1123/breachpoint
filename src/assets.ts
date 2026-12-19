@@ -88,6 +88,34 @@ function fitGun(g: GLTF) {
   return { g: out, muzzle };
 }
 
+/**
+ * Artifact build: models are glTF JSON with the binary as base64. The artifact
+ * page refuses fetch() of data: URIs, so decode it here, rebuild a GLB in
+ * memory and parse that (images are separate files next to the JSON).
+ */
+async function loadJsonModel(loader: GLTFLoader, u: string): Promise<GLTF> {
+  const url = new URL(servedPath(u), document.baseURI).href;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${u}: HTTP ${res.status}`);
+  const json = await res.json();
+  const uri: string = json.buffers[0].uri;
+  const raw = atob(uri.slice(uri.indexOf(',') + 1));
+  delete json.buffers[0].uri;
+  const pad4 = (n: number) => (n + 3) & ~3;
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(json));
+  const jLen = pad4(jsonBytes.length), bLen = pad4(raw.length);
+  const glb = new Uint8Array(12 + 8 + jLen + 8 + bLen);
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true); dv.setUint32(4, 2, true); dv.setUint32(8, glb.length, true);
+  dv.setUint32(12, jLen, true); dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.length; i < jLen; i++) glb[20 + i] = 0x20;
+  const b0 = 20 + jLen;
+  dv.setUint32(b0, bLen, true); dv.setUint32(b0 + 4, 0x004e4942, true);
+  for (let i = 0; i < raw.length; i++) glb[b0 + 8 + i] = raw.charCodeAt(i);
+  return loader.parseAsync(glb.buffer, url.slice(0, url.lastIndexOf('/') + 1));
+}
+
 /** Load every model once; safe to call repeatedly. */
 export function loadModels(onProgress?: (done: number, total: number) => void): Promise<LoadedModels> {
   if (loaded) return Promise.resolve(loaded);
@@ -105,7 +133,7 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
   const urls = [...Object.values(MODEL_FILES), ...gunUrls, ...Object.values(PROP_FILES)];
   let done = 0;
   const get = (u: string) =>
-    loader.loadAsync(new URL(servedPath(u), document.baseURI).href).then((g) => {
+    (__MODEL_EXT__ === '.json' ? loadJsonModel(loader, u) : loader.loadAsync(new URL(u, document.baseURI).href)).then((g) => {
       onProgress?.(++done, urls.length);
       return g;
     });
