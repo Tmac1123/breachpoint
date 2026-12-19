@@ -438,7 +438,7 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
       for (const side of [-1, 1]) grime(b.x, b.z + side * (b.d / 2 + 0.06), b.w, side > 0 ? 0 : Math.PI, 0);
     }
     // stones and grit along curbs and wall bases
-    const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 1), mats.sandDark, 2600);
+    const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), mats.sandDark, 1800); // tiny: low-poly, no shadow casting
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -457,7 +457,7 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
       m4.compose(p, q, sc);
       rock.setMatrixAt(i, m4);
     }
-    rock.castShadow = true; rock.receiveShadow = true;
+    rock.receiveShadow = true;
     root.add(rock);
   }
 

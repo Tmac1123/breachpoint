@@ -360,7 +360,7 @@ export class Match {
     let head = false;
     for (const e of this.agents) {
       if (!e.alive || e.team === a.team) continue;
-      const th = raySphere(_o, _d, e.head(_h), 0.17, best);
+      const th = raySphere(_o, _d, e.head(_h), 0.19, best);
       if (th < best) { best = th; victim = e; head = true; }
       const tb = rayBox(_o, _d, e.bodyMin(_bmin), e.bodyMax(_bmax), best).t;
       if (tb < best) { best = tb; victim = e; head = false; }
@@ -373,15 +373,16 @@ export class Match {
       a.muzzleWorld(_m);
       this.fx.muzzleLight(_m);
       this.fx.casing(_m, _h.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw)));
-      this.sfx.shot(w.def.id);
+      this.sfx.shot(w.def.gun);
     } else {
       a.shotIndex++;
       (a as Bot).muzzleWorld(_m);
       this.fx.flash(_m);
-      this.sfx.shot(w.def.id, this.player.camera, _m);
+      this.sfx.shot(w.def.gun, this.player.camera, _m);
     }
     a.sinceShot = 0;
-    if (Math.random() < 0.6) this.fx.tracer(_m, _p);
+    // tracers: every third player bullet (cleaner view), most bot bullets (shows where fire comes from)
+    if (a instanceof Player ? a.shotIndex % 3 === 1 : Math.random() < 0.6) this.fx.tracer(_m, _p);
     for (const b of this.bots) b.hear(a.pos, a.team);
 
     if (victim) {
@@ -405,7 +406,9 @@ export class Match {
       this.sfx.hit(head);
     }
     if (to.isPlayer) {
-      this.hud.hurt();
+      // angle to the shooter relative to where the player looks (0 ahead, + right)
+      const ang = Math.atan2(-(from.pos.x - to.pos.x), -(from.pos.z - to.pos.z)) - to.yaw;
+      this.hud.hurt(-Math.atan2(Math.sin(ang), Math.cos(ang)));
       this.sfx.hurt();
     }
     if (to instanceof Bot) to.onHurt(from);
@@ -515,7 +518,8 @@ export class Match {
     this.hud.buyMenu(this.buyOpen ? p : null);
     const w = p.weapon.def;
     const sp = p.speed();
-    this.hud.crosshair((w.moveSpread * Math.min(1, sp / RUN_SPEED) + (p.grounded ? 0 : w.airSpread) + Math.min(p.shotIndex, 10) * 0.0025) * 300);
+    const kick = p.sinceShot < 0.06 ? 3 + w.recoil[0] * 60 : 0; // brief bloom on each shot
+    this.hud.crosshair((w.moveSpread * Math.min(1, sp / RUN_SPEED) + (p.grounded ? 0 : w.airSpread) + Math.min(p.shotIndex, 10) * 0.0025) * 300 + kick, dt);
     this.hud.drawRadar(viewer.pos.x, viewer.pos.z, viewer.yaw, this.agents, this.spotted, p.team);
     this.hud.scoreboard(input.down('Tab'), this.agents);
   }

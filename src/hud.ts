@@ -55,7 +55,11 @@ export class Hud {
     const w = a.weapon;
     this.health.textContent = String(Math.max(0, Math.ceil(a.health)));
     this.health.parentElement!.classList.toggle('low', a.health <= 30);
-    this.ammo.textContent = w.reloading > 0 ? '…' : String(w.ammo);
+    this.ammo.textContent = String(w.ammo);
+    const box = $('ammobox');
+    box.classList.toggle('reloading', w.reloading > 0);
+    box.classList.toggle('lowammo', w.ammo <= Math.ceil(w.def.mag * 0.25));
+    if (w.reloading > 0) $('rlb').style.width = `${(1 - w.reloading / w.def.reloadTime) * 100}%`;
     this.reserve.textContent = String(w.reserve);
     this.wname.textContent = w.def.name;
   }
@@ -124,8 +128,12 @@ export class Hud {
     }).join('') + '<p>Press the number to buy, B to close. Dying loses what you bought.</p>';
   }
 
-  crosshair(gap: number) {
-    this.cross.style.setProperty('--gap', `${Math.round(4 + gap)}px`);
+  private gapNow = 0;
+  /** Dynamic crosshair: opens with spread, eases back smoothly. */
+  crosshair(gap: number, dt = 1 / 60) {
+    const k = gap > this.gapNow ? 1 : Math.min(1, dt * 12); // open instantly, close smoothly
+    this.gapNow += (gap - this.gapNow) * k;
+    this.cross.style.setProperty('--gap', `${(3 + this.gapNow).toFixed(1)}px`);
   }
 
   message(text: string, sub = '') {
@@ -139,9 +147,17 @@ export class Hud {
     this.hitm.style.opacity = '1';
   }
 
-  hurt() {
+  private dirT = 0;
+  /** Red screen edge, plus an arc pointing at the shooter (angle in radians, 0 = ahead, + = right). */
+  hurt(fromAngle?: number) {
     this.dmgT = 0.35;
     this.dmg.style.opacity = '1';
+    if (fromAngle !== undefined) {
+      const d = $('dmgdir');
+      d.style.setProperty('--a', `${(fromAngle * 180) / Math.PI}deg`);
+      d.style.opacity = '1';
+      this.dirT = 1.2;
+    }
   }
 
   kill(killer: Agent, victim: Agent, head: boolean) {
@@ -212,6 +228,7 @@ export class Hud {
     if (this.hitT > 0) { this.hitT -= dt; if (this.hitT <= 0) this.hitm.style.opacity = '0'; }
     if (this.noticeT > 0) { this.noticeT -= dt; if (this.noticeT <= 0) $('notice').style.opacity = '0'; }
     if (this.dmgT > 0) { this.dmgT -= dt; this.dmg.style.opacity = String(Math.max(0, this.dmgT / 0.35)); }
+    if (this.dirT > 0) { this.dirT -= dt; $('dmgdir').style.opacity = String(Math.max(0, Math.min(1, this.dirT / 0.5))); }
     this.fpsAcc += dt; this.fpsN++;
     if (this.fpsAcc >= 0.5) {
       this.fps.textContent = `${Math.round(this.fpsN / this.fpsAcc)} fps`;

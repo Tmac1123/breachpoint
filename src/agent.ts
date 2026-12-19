@@ -4,8 +4,8 @@ import { DEFAULT_PISTOL, GUNS, GunId, WeaponId, WeaponState } from './weapons';
 export type Team = 'attack' | 'defend';
 
 export const RADIUS = 0.35;
-export const STAND_H = 1.8;
-export const CROUCH_DROP = 0.55;
+export const STAND_H = 2.1; // soldiers are drawn at this height too (models.ts)
+export const CROUCH_DROP = 0.65;
 
 /** Shared state for the player and bots: position, health, weapons, hitboxes. */
 export class Agent {
@@ -43,13 +43,13 @@ export class Agent {
 
   get weapon() { return this.weapons[this.current]; }
   get height() { return STAND_H - CROUCH_DROP * this.crouch; }
-  get eyeHeight() { return this.height - 0.16; }
+  get eyeHeight() { return this.height - 0.15; }
 
   eye(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z); }
   head(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.height - 0.2, this.pos.z); }
   chest(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.height * 0.65, this.pos.z); }
   bodyMin(out: THREE.Vector3) { return out.set(this.pos.x - 0.3, this.pos.y, this.pos.z - 0.3); }
-  bodyMax(out: THREE.Vector3) { return out.set(this.pos.x + 0.3, this.pos.y + this.height - 0.38, this.pos.z + 0.3); }
+  bodyMax(out: THREE.Vector3) { return out.set(this.pos.x + 0.3, this.pos.y + this.height - 0.4, this.pos.z + 0.3); }
 
   /** Direction the agent is looking. */
   forward(out: THREE.Vector3) {

@@ -19,7 +19,9 @@ function buildViewmodels() {
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex('flash'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   flash.scale.setScalar(0.22);
   flash.visible = false;
-  return { guns, flash, muzzle };
+  // light that flashes on the gun and hands with each shot
+  const light = new THREE.PointLight(0xffb060, 0, 1.2, 2);
+  return { guns, flash, muzzle, light };
 }
 
 export class Player extends Agent {
@@ -33,6 +35,7 @@ export class Player extends Agent {
   recoilYaw = 0;
   private bob = 0;
   private kick = 0;
+  private kickAmp = 1;
   private flashT = 0;
   private switchT = 0;
   sensitivity = 1;
@@ -44,15 +47,15 @@ export class Player extends Agent {
 
   constructor(aspect: number) {
     super('You', 'attack', true);
-    this.camera = new THREE.PerspectiveCamera(78, aspect, 0.05, 500);
+    this.camera = new THREE.PerspectiveCamera(74, aspect, 0.05, 500);
     this.vmCamera = new THREE.PerspectiveCamera(60, aspect, 0.01, 10);
     this.vmScene.add(new THREE.HemisphereLight(0xdbe8ff, 0x6b5d4c, 0.6));
     this.vmSun.position.set(0.6, 1, 0.4);
     this.vmScene.add(this.vmSun);
     this.vmRoot.add(...Object.values(this.vm.guns));
-    this.vmRoot.scale.setScalar(0.62);
+    this.vmRoot.scale.setScalar(0.8);
     this.vmScene.add(this.vmRoot);
-    this.vmScene.add(this.vm.flash);
+    this.vmScene.add(this.vm.flash, this.vm.light);
     this.setWeaponModel();
   }
 
@@ -179,7 +182,9 @@ export class Player extends Agent {
     this.shotIndex++;
     this.sinceShot = 0;
     this.kick = 1;
-    this.flashT = 0.04;
+    this.kickAmp = 0.7 + w.recoil[0] * 28; // heavier guns punch harder (Deagle ~2.4, rifles ~1.1)
+    this.flashT = 0.045;
+    this.vm.flash.scale.setScalar((w.id === 'rifle' ? 0.24 : 0.19) * (0.8 + Math.random() * 0.45));
   }
 
   speed() { return Math.hypot(this.vel.x, this.vel.z); }
@@ -199,7 +204,7 @@ export class Player extends Agent {
     // viewmodel animation
     const spd = this.grounded ? this.speed() : 0;
     this.bob += dt * spd * 1.6;
-    this.kick = Math.max(0, this.kick - dt * 12);
+    this.kick = Math.max(0, this.kick - dt * (this.weapon.def.id === 'rifle' ? 16 : 9));
     this.flashT -= dt;
     const w = this.weapon;
     const reload = w.reloading > 0 ? Math.sin((1 - w.reloading / w.def.reloadTime) * Math.PI) : 0;
@@ -211,18 +216,20 @@ export class Player extends Agent {
     this.swayX += (-this.lookDX * 0.00035 - this.swayX) * Math.min(1, dt * 10);
     this.swayY += (this.lookDY * 0.00035 - this.swayY) * Math.min(1, dt * 10);
     this.vmRoot.position.set(
-      (isRifle ? 0.15 : 0.12) + bx + this.swayX,
-      (isRifle ? -0.165 : -0.14) - by - reload * 0.12 - sw * 0.25 + this.swayY,
-      (isRifle ? -0.45 : -0.36) + this.kick * 0.03,
+      (isRifle ? 0.17 : 0.14) + bx + this.swayX,
+      (isRifle ? -0.2 : -0.17) - by - reload * 0.12 - sw * 0.25 + this.swayY,
+      (isRifle ? -0.52 : -0.4) + this.kick * this.kickAmp * 0.035,
     );
-    this.vmRoot.rotation.set(this.kick * 0.05 + reload * 0.5, this.swayX * 2, reload * 0.4);
+    this.vmRoot.rotation.set(this.kick * this.kickAmp * 0.07 + reload * 0.5, this.swayX * 2, reload * 0.4);
     const f = this.vm.flash;
     f.visible = this.flashT > 0;
     if (f.visible) {
       this.vmRoot.updateMatrix();
       f.position.copy(this.vm.muzzle[w.def.gun]).applyMatrix4(this.vmRoot.matrix);
-      f.rotation.z = Math.random() * Math.PI;
+      f.material.rotation = Math.random() * Math.PI * 2;
+      this.vm.light.position.copy(f.position);
     }
+    this.vm.light.intensity = f.visible ? 3 : 0;
   }
 
   setAspect(a: number) {

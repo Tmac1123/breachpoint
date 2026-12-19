@@ -54,6 +54,9 @@ type LocoId = (typeof LOCO)[number];
 const CLIP_SPEED: Partial<Record<LocoId, number>> = { Walk: 1.2, Back: 1.2, Run: 3.1, StrafeL: 1.4, StrafeR: 0.75, CrouchWalk: 1.4 };
 const UPPER = /Spine1|Spine2|Neck|Head|Shoulder|Arm|Hand/;
 
+/** Mixamo characters are ~1.79m; drawn at the game's 2.1m stand height (see agent.ts). */
+const SOLDIER_SCALE = 2.1 / 1.79;
+
 const TEAM_TINT: Record<Team, number> = { attack: 0xdde3ee, defend: 0xf2e6d0 }; // light: each team has its own character
 
 interface Template {
@@ -184,10 +187,20 @@ export class SoldierModel {
     const t = template(team);
     const body = SkeletonUtils.clone(t.scene);
     body.rotation.y = Math.PI; // model faces +Z, game forward is -Z
+    body.scale.setScalar(SOLDIER_SCALE);
     this.root.add(body);
     body.traverse((o) => {
       if (o.name.startsWith('gun:')) this.guns[o.name.slice(4) as GunId] = o;
       if ((o as THREE.Bone).isBone && /^Spine[12]?$/.test(o.name)) this.spine.push(o as THREE.Bone);
+    });
+    // cull soldiers outside the view: bind-pose bounds, padded for animation
+    body.updateMatrixWorld(true);
+    body.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (!m.isSkinnedMesh) return;
+      m.frustumCulled = true;
+      m.computeBoundingSphere();
+      m.boundingSphere!.radius *= 1.4;
     });
     this.muzzle = this.guns.ak47.getObjectByName('muzzle')!;
     this.mixer = new THREE.AnimationMixer(body);
