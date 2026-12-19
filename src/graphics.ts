@@ -4,89 +4,133 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface Preset {
-  maxRatio: number; // cap on device pixel ratio
-  shadows: boolean;
-  shadowSize: number;
-  post: boolean; // composer with MSAA + tone mapping
-  msaa: number;
+  tex: number; // texture resolution
+  maxRatio: number; // render resolution (device pixel ratio cap)
+  shadowSize: number; // 0 = no shadows
+  post: boolean; // tone mapping in a composer, colour grade, SMAA
+  ao: number; // GTAO samples, 0 = off
   bloom: boolean;
-  ao: boolean;
+  extra: boolean; // stones, wall grime, rounded crates
   aniso: number;
 }
 
+/** "high" is level 5 from the graphics comparison, the default look. */
 export const PRESETS: Record<Quality, Preset> = {
-  low: { maxRatio: 0.85, shadows: false, shadowSize: 0, post: false, msaa: 0, bloom: false, ao: false, aniso: 2 },
-  medium: { maxRatio: 1, shadows: true, shadowSize: 1024, post: true, msaa: 2, bloom: false, ao: false, aniso: 4 },
-  high: { maxRatio: 1.5, shadows: true, shadowSize: 2048, post: true, msaa: 4, bloom: true, ao: false, aniso: 8 },
-  ultra: { maxRatio: 2, shadows: true, shadowSize: 4096, post: true, msaa: 4, bloom: true, ao: true, aniso: 16 },
+  low: { tex: 512, maxRatio: 0.85, shadowSize: 0, post: false, ao: 0, bloom: false, extra: false, aniso: 2 },
+  medium: { tex: 1024, maxRatio: 1, shadowSize: 2048, post: true, ao: 0, bloom: false, extra: false, aniso: 4 },
+  high: { tex: 2048, maxRatio: 1.5, shadowSize: 4096, post: true, ao: 16, bloom: true, extra: true, aniso: 8 },
+  ultra: { tex: 2048, maxRatio: 2, shadowSize: 8192, post: true, ao: 32, bloom: true, extra: true, aniso: 16 },
 };
 
-export const SUN_DIR = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 48), THREE.MathUtils.degToRad(125));
-const FOG = 0xbfd3e6;
+export const SUN_DIR = new THREE.Vector3(0.42, 0.85, 0.32).normalize();
+
+/** Warm grade: a touch more saturation and contrast, warm tint, soft vignette. */
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float l = dot(c, vec3(.2126,.7152,.0722));
+      c = mix(vec3(l), c, 1.12);
+      c = (c - .5) * 1.06 + .5;
+      c *= vec3(1.03, 1.0, .96);
+      float v = smoothstep(.95, .35, length(vUv - .5));
+      c *= mix(.78, 1., v);
+      gl_FragColor = vec4(clamp(c, 0., 1.), 1.); }`,
+};
+
+const SKY_FRAG = /* glsl */ `
+  uniform vec3 sunDir; varying vec3 vDir;
+  float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float n2(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
+  float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<6;i++){ s+=a*n2(p); p*=2.03; a*=.5; } return s; }
+  void main(){
+    vec3 d = normalize(vDir);
+    float h = max(d.y, 0.);
+    vec3 zen = vec3(0.06, 0.22, 0.62), hor = vec3(0.55, 0.68, 0.85);
+    vec3 col = mix(hor, zen, pow(h, 0.45));
+    if (d.y < 0.) col = hor * 0.85;
+    float sd = max(dot(d, sunDir), 0.);
+    col += vec3(1., .92, .75) * pow(sd, 900.) * 40. + vec3(1., .85, .6) * pow(sd, 6.) * 0.25;
+    vec2 p = d.xz / (d.y + 0.12) * 1.3;
+    float c = smoothstep(0.48, 0.78, fbm(p)) * smoothstep(0.0, 0.18, d.y);
+    float lit = smoothstep(0.3, 0.8, fbm(p * 1.7 + 4.));
+    vec3 cc = mix(vec3(0.62, 0.66, 0.74), vec3(1.15, 1.12, 1.05), lit);
+    col = mix(col, cc, c);
+    gl_FragColor = vec4(col, 1.);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+
+function skyDome(): THREE.Mesh {
+  const m = new THREE.ShaderMaterial({
+    uniforms: { sunDir: { value: SUN_DIR } },
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }',
+    fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
+  });
+  const s = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24), m);
+  s.frustumCulled = false;
+  s.renderOrder = -1;
+  return s;
+}
 
 /**
- * Owns the WebGL renderer, lighting, sky, post effects and dynamic resolution.
- * Dynamic resolution lowers the render scale when frames get slow so the game
- * stays smooth on laptops, and raises it again when there is headroom.
+ * Owns the renderer, lighting, sky, post effects and dynamic resolution.
+ * Dynamic resolution lowers the render scale when frames get slow (busy firefights)
+ * and raises it again when there is headroom.
  */
 export class Graphics {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
-  preset: Preset;
-  quality: Quality = 'high';
+  preset: Preset = PRESETS.high;
+  quality: Quality | null = null;
   autoRes = true;
-  scale = 1; // dynamic resolution factor 0.5..1
+  scale = 1; // dynamic resolution factor 0.55..1
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
   private aoPass: GTAOPass | null = null;
   private frameTimes: number[] = [];
   private resT = 0;
-  private camera: THREE.Camera | null = null;
+  private camera: THREE.Camera = new THREE.PerspectiveCamera();
 
   constructor(host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.autoClear = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.9;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(this.renderer.domElement);
 
     const s = this.scene;
-    s.fog = new THREE.Fog(FOG, 90, 320);
-
-    // sky dome, and an environment map baked from it for reflections and soft fill light
-    s.add(makeSky());
-    const pm = new THREE.PMREMGenerator(this.renderer);
+    s.add(skyDome());
     const envScene = new THREE.Scene();
-    envScene.add(makeSky());
-    // warm ground in the env so reflections are not sky-blue from below
-    const g = new THREE.Mesh(new THREE.CircleGeometry(400, 16), new THREE.MeshBasicMaterial({ color: 0x8c7658, side: THREE.DoubleSide }));
-    g.rotation.x = -Math.PI / 2;
-    g.position.y = -1;
-    envScene.add(g);
-    s.environment = pm.fromScene(envScene, 0.03).texture;
-    s.environmentIntensity = 0.6;
+    envScene.add(skyDome());
+    const pm = new THREE.PMREMGenerator(this.renderer);
+    s.environment = pm.fromScene(envScene, 0.02).texture;
+    s.environmentIntensity = 0.55;
     pm.dispose();
+    s.fog = new THREE.Fog(0xb4c6dc, 90, 320);
 
-    this.hemi = new THREE.HemisphereLight(0xbcd4f5, 0xb08a5e, 0.6);
+    this.hemi = new THREE.HemisphereLight(0xcfe0ff, 0xc89a64, 0.9); // warm bounce off the sandy ground
     s.add(this.hemi);
-    this.sun = new THREE.DirectionalLight(0xffeccc, 3.4);
+    this.sun = new THREE.DirectionalLight(0xfff0d8, 3.8);
     this.sun.position.copy(SUN_DIR).multiplyScalar(80);
     this.sun.target.position.set(0, 0, 0);
     const sc = this.sun.shadow.camera;
-    sc.left = -52; sc.right = 52; sc.top = 52; sc.bottom = -52; sc.near = 20; sc.far = 180;
+    sc.left = -52; sc.right = 52; sc.top = 52; sc.bottom = -52; sc.near = 10; sc.far = 180;
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.03;
     s.add(this.sun, this.sun.target);
-
-    this.preset = PRESETS.high;
   }
 
   setQuality(q: Quality) {
@@ -94,15 +138,16 @@ export class Graphics {
     this.preset = PRESETS[q];
     const p = this.preset;
     const r = this.renderer;
-    r.shadowMap.enabled = p.shadows;
-    this.sun.castShadow = p.shadows;
-    if (p.shadows && this.sun.shadow.mapSize.x !== p.shadowSize) {
-      this.sun.shadow.mapSize.set(p.shadowSize, p.shadowSize);
+    const shadows = p.shadowSize > 0;
+    r.shadowMap.enabled = shadows;
+    this.sun.castShadow = shadows;
+    const size = Math.min(p.shadowSize, r.capabilities.maxTextureSize);
+    if (shadows && this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.mapSize.set(size, size);
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null as unknown as THREE.WebGLRenderTarget;
     }
-    // without shadows, give the scene more fill so it isn't flat
-    this.hemi.intensity = p.shadows ? 0.6 : 0.95;
+    this.hemi.intensity = shadows ? 0.9 : 1.2;
     this.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
       if (!m) return;
@@ -124,23 +169,26 @@ export class Graphics {
     this.composer = null;
     this.aoPass = null;
     if (!this.preset.post) return;
-    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.preset.msaa });
-    const c = new EffectComposer(this.renderer, rt);
-    this.renderPass = new RenderPass(this.scene, this.camera ?? new THREE.PerspectiveCamera());
+    const c = new EffectComposer(this.renderer);
+    this.renderPass = new RenderPass(this.scene, this.camera);
     c.addPass(this.renderPass);
     if (this.preset.ao) {
-      this.aoPass = new GTAOPass(this.scene, this.camera ?? new THREE.PerspectiveCamera(), innerWidth, innerHeight);
-      this.aoPass.blendIntensity = 0.8;
-      this.aoPass.updateGtaoMaterial({ radius: 0.6, distanceFallOff: 1, thickness: 1 });
-      c.addPass(this.aoPass);
+      const ao = new GTAOPass(this.scene, this.camera, innerWidth, innerHeight);
+      ao.blendIntensity = 0.9;
+      ao.updateGtaoMaterial({ radius: 1.0, distanceExponent: 1.2, thickness: 1, scale: 1, samples: this.preset.ao });
+      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: this.preset.ao });
+      c.addPass(ao);
+      this.aoPass = ao;
     }
-    if (this.preset.bloom) c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.45, 0.25, 3.5));
+    if (this.preset.bloom) c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.35, 0.5, 0.92));
     c.addPass(new OutputPass());
+    c.addPass(new ShaderPass(GradeShader));
+    c.addPass(new SMAAPass(innerWidth, innerHeight));
     this.composer = c;
   }
 
   resize() {
-    const ratio = Math.min(devicePixelRatio, this.preset.maxRatio) * this.scale;
+    const ratio = Math.min(devicePixelRatio * 1.5, this.preset.maxRatio) * this.scale;
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(innerWidth, innerHeight);
     if (this.composer) {
@@ -154,13 +202,13 @@ export class Graphics {
     if (!this.autoRes) return;
     this.frameTimes.push(dt);
     this.resT += dt;
-    if (this.resT < 1.5) return;
+    if (this.resT < 1.2) return;
     const sorted = this.frameTimes.slice().sort((a, b) => a - b);
     const p75 = sorted[Math.floor(sorted.length * 0.75)];
     this.frameTimes.length = 0;
     this.resT = 0;
     let next = this.scale;
-    if (p75 > 1 / 48) next = Math.max(0.5, this.scale - 0.1);
+    if (p75 > 1 / 50) next = Math.max(0.55, this.scale - (p75 > 1 / 30 ? 0.15 : 0.08));
     else if (p75 < 1 / 75 && this.scale < 1) next = Math.min(1, this.scale + 0.05);
     if (next !== this.scale) {
       this.scale = next;
@@ -188,42 +236,9 @@ export class Graphics {
     }
   }
 
-  /** Compile every shader up front so the first shot or first bot on screen doesn't stutter. */
+  /** Compile shaders up front so the first shot or first bot on screen doesn't stutter. */
   warmup(camera: THREE.Camera, extra?: THREE.Scene) {
     this.renderer.compile(this.scene, camera);
     if (extra) this.renderer.compile(extra, camera);
   }
-}
-
-/** Gradient sky with a soft sun glow: deep blue overhead, pale near the horizon. */
-function makeSky(): THREE.Mesh {
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      top: { value: new THREE.Color(0x1f5fbf) },
-      mid: { value: new THREE.Color(0x5d9be0) },
-      horizon: { value: new THREE.Color(0xc9dcef) },
-      ground: { value: new THREE.Color(0x9a8a74) },
-      sun: { value: SUN_DIR.clone() },
-    },
-    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * p; gl_Position.z = gl_Position.w; }`,
-    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 ground; uniform vec3 sun; varying vec3 vDir;
-      void main(){
-        vec3 d = normalize(vDir);
-        float h = d.y;
-        vec3 c = h > 0.0 ? mix(horizon, mid, smoothstep(0.0, 0.25, h)) : mix(horizon, ground, smoothstep(0.0, 0.1, -h));
-        c = h > 0.25 ? mix(mid, top, smoothstep(0.25, 0.85, h)) : c;
-        float s = max(dot(d, normalize(sun)), 0.0);
-        c += vec3(1.0, 0.9, 0.7) * (pow(s, 600.0) * 18.0 + pow(s, 12.0) * 0.25);
-        gl_FragColor = vec4(c, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-  const m = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), mat);
-  m.frustumCulled = false;
-  m.renderOrder = -1;
-  return m;
 }

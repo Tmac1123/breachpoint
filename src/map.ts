@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { World } from './physics';
-import { makeSurfaces, PbrSet, spriteTex } from './textures';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { SurfaceSet } from './textures';
+import type { SurfaceKey } from './texgen';
 
 /**
  * "Sunhold": an original three-lane sun-baked town map. Attackers spawn west, defenders east.
@@ -65,10 +67,10 @@ const DEFS: BoxDef[] = [
 
 /** Barrels: [x, z, colorIndex]. Each gets a collision box. */
 const BARRELS: [number, number, number][] = [
-  [-8, 27.6, 0], [-7.3, 28.3, 1], [-8.7, 28.4, 0],
-  [4, -28, 2], [4.7, -27.4, 2],
+  [-8, 27.2, 0], [-7.3, 27.7, 1], [-8.7, 27.8, 0],
+  [4, -27.2, 2], [4.7, -26.7, 2],
   [-6, -7.6, 1], [-5.3, -8.2, 0],
-  [40, 16, 0], [40.7, 16.6, 2], [41, -17, 1], [24.5, 28, 0],
+  [40, 16, 0], [40.7, 16.6, 2], [41, -17, 1], [24.5, 27.4, 0],
   [-41, 14, 2], [-40.4, 14.7, 0], [-41, -15, 1],
 ];
 
@@ -113,309 +115,419 @@ export interface BuiltMap {
   group: THREE.Group;
   world: World;
   nav: NavGrid;
+  /** Materials keyed by surface, so textures can be swapped when quality changes. */
+  materials: Partial<Record<SurfaceKey, THREE.MeshStandardMaterial[]>>;
 }
 
-/** Building tints for stucco blocks (the old container slots). */
-const TINT: Record<'contBlue' | 'contRed' | 'contGreen', number> = { contRed: 0xe0806a, contBlue: 0xf0cf98, contGreen: 0xfff1dc };
+type MatKey = SurfaceKey | 'glass' | 'iron' | 'beam' | 'lamp' | 'pot' | 'leaf' | 'bulb';
+const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 2.4, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1 };
 
-function stripeTex(a: string, b: string) {
-  const c = document.createElement('canvas');
-  c.width = 64; c.height = 8;
-  const g = c.getContext('2d')!;
-  for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? a : b; g.fillRect(i * 8, 0, 8, 8); }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
+const SIDEWALK = 1.7; // depth of the raised walkway along the north and south houses
+const CURB_H = 0.22;
 
-export function buildMap(): BuiltMap {
-  const S = makeSurfaces(512, 8);
-  const world = new THREE.Group();
+/**
+ * Build the map in the level-5 look: weathered sandstone and plaster houses with
+ * shuttered windows, cornices, beams, sidewalks, cables, scaffolding and loose stones.
+ */
+export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
+  const root = new THREE.Group();
   const phys = new World();
-  const std = (set: PbrSet, extra: THREE.MeshStandardMaterialParameters = {}) =>
-    new THREE.MeshStandardMaterial({ map: set.map, normalMap: set.normalMap, roughnessMap: set.roughnessMap, ...extra });
-
-  const mats = {
-    ground: std(S.paving, { normalScale: new THREE.Vector2(0.9, 0.9) }),
-    stone: std(S.sandstone),
-    stucco: std(S.stucco, { color: 0xfff4e2 }),
-    stuccoRed: std(S.stucco, { color: TINT.contRed }),
-    stuccoOchre: std(S.stucco, { color: TINT.contBlue }),
-    stuccoCream: std(S.stucco, { color: TINT.contGreen }),
-    trimStone: std(S.sandstone, { color: 0xf4e6cc }),
-    wood: std(S.wood),
-    shutter: new THREE.MeshStandardMaterial({ color: 0x3f7a7c, roughness: 0.7, map: S.wood.map, normalMap: S.wood.normalMap }),
-    darkMetal: new THREE.MeshStandardMaterial({ color: 0x2a2826, metalness: 0.75, roughness: 0.5 }),
-    window: new THREE.MeshStandardMaterial({ color: 0x15191d, metalness: 0.3, roughness: 0.15 }),
-    lamp: new THREE.MeshStandardMaterial({ color: 0xfff2d0, emissive: 0xffd9a0, emissiveIntensity: 2.2 }),
+  const used: Partial<Record<SurfaceKey, THREE.MeshStandardMaterial[]>> = {};
+  const texMat = (k: SurfaceKey, o: THREE.MeshStandardMaterialParameters = {}) => {
+    const m = new THREE.MeshStandardMaterial({ map: S[k].map, normalMap: S[k].normalMap, roughnessMap: S[k].roughnessMap, roughness: 1, ...o });
+    (used[k] ??= []).push(m);
+    return m;
+  };
+  const mats: Record<MatKey, THREE.MeshStandardMaterial> = {
+    sand: texMat('sand'), sandDark: texMat('sandDark'), cream: texMat('cream'), red: texMat('red'), floor: texMat('floor'),
+    crate: texMat('crate'), shutter: texMat('shutter'), door: texMat('door'), metal: texMat('metal', { metalness: 0.6 }), awning: texMat('awning', { side: THREE.DoubleSide }),
+    glass: new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.08, metalness: 0.2 }),
+    iron: new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.5, metalness: 0.8 }),
+    beam: texMat('door', { color: 0x8a7060 }),
+    lamp: new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffc070, emissiveIntensity: 6 }),
+    bulb: new THREE.MeshStandardMaterial({ color: 0xfff0c8, emissive: 0xffd890, emissiveIntensity: 5 }),
     pot: new THREE.MeshStandardMaterial({ color: 0xb4583a, roughness: 0.85 }),
-    leaf: new THREE.MeshStandardMaterial({ color: 0x4f7a32, roughness: 0.9 }),
-    awningA: new THREE.MeshStandardMaterial({ map: stripeTex('#c8452f', '#f1e6d2'), roughness: 0.9, side: THREE.DoubleSide }),
-    awningB: new THREE.MeshStandardMaterial({ map: stripeTex('#2f6a8a', '#f1e6d2'), roughness: 0.9, side: THREE.DoubleSide }),
-  };
-  const contMat = { contRed: mats.stuccoRed, contBlue: mats.stuccoOchre, contGreen: mats.stuccoCream };
-
-  const geos = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const put = (m: THREE.Material, g: THREE.BufferGeometry) => {
-    if (!geos.has(m)) geos.set(m, []);
-    geos.get(m)!.push(g);
-  };
-  const boxAt = (m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, tex = 2) => {
-    const g = tiledBox(w, h, d, tex);
-    g.translate(x, y, z);
-    put(m, g);
+    leaf: new THREE.MeshStandardMaterial({ color: 0x5a7f34, roughness: 0.9 }),
   };
 
-  /** Window with sill, frame and two shutters, on a face pointing along +normal. */
-  const windowAt = (x: number, y: number, z: number, nx: number, nz: number, w = 1.1, h = 1.4) => {
-    const alongX = nz !== 0; // face is perpendicular to z, so the window spans x
-    const o = 0.03;
-    const sx = alongX ? w : 0.08, sz = alongX ? 0.08 : w;
-    boxAt(mats.window, alongX ? w : 0.04, h, alongX ? 0.04 : w, x + nx * o, y, z + nz * o, 1);
-    boxAt(mats.trimStone, sx + 0.2, 0.1, sz + 0.2, x + nx * 0.08, y - h / 2 - 0.05, z + nz * 0.08, 1); // sill
-    boxAt(mats.trimStone, alongX ? w + 0.24 : 0.06, 0.12, alongX ? 0.06 : w + 0.24, x + nx * 0.05, y + h / 2 + 0.06, z + nz * 0.05, 1); // lintel
-    for (const side of [-1, 1]) {
-      const off = side * (w / 2 + w * 0.27);
-      boxAt(mats.shutter, alongX ? w * 0.5 : 0.05, h, alongX ? 0.05 : w * 0.5, x + (alongX ? off : nx * 0.06), y, z + (alongX ? nz * 0.06 : off), 1);
+  const buckets = new Map<MatKey, THREE.BufferGeometry[]>();
+  const push = (m: MatKey, g: THREE.BufferGeometry) => {
+    const ng = g.index ? g.toNonIndexed() : g;
+    for (const k of Object.keys(ng.attributes)) if (!['position', 'normal', 'uv'].includes(k)) ng.deleteAttribute(k);
+    if (!ng.attributes.uv) ng.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(ng.attributes.position.count * 2), 2));
+    if (!buckets.has(m)) buckets.set(m, []);
+    buckets.get(m)!.push(ng);
+  };
+  /** Box by center and size. */
+  const boxC = (m: MatKey, cx: number, cy: number, cz: number, w: number, h: number, d: number, rotY = 0) => {
+    const g = tiledBox(w, h, d, TEX_SCALE[m]);
+    if (rotY) g.rotateY(rotY);
+    g.translate(cx, cy, cz);
+    push(m, g);
+  };
+  /** Box by min corner and size. */
+  const box = (m: MatKey, x: number, y: number, z: number, w: number, h: number, d: number) => boxC(m, x + w / 2, y + h / 2, z + d / 2, w, h, d);
+  const cyl = (m: MatKey, x: number, y0: number, z: number, r: number, h: number, seg: number, dir: 'y' | 'x' | 'z' = 'y') => {
+    const g = new THREE.CylinderGeometry(r, r, h, seg);
+    if (dir === 'x') g.rotateZ(Math.PI / 2);
+    if (dir === 'z') g.rotateX(Math.PI / 2);
+    if (dir === 'y') g.translate(x, y0 + h / 2, z); else g.translate(x, y0, z);
+    push(m, g);
+  };
+
+  /**
+   * A facade face. The face lies in the plane at `face` along axis (x or z), spanning
+   * [a0, a1] along the other axis, pointing toward `out` (+1/-1) along the face axis.
+   */
+  interface Facade { axis: 'x' | 'z'; face: number; out: 1 | -1; a0: number; a1: number; base: number; h: number; m: MatKey; floors: number }
+  // put a thin slab against a facade: depth t from the face, along-span [s0, s0+len], height y..y+hh
+  const slab = (f: Facade, m: MatKey, t: number, s0: number, len: number, y: number, hh: number) => {
+    const p0 = f.out > 0 ? f.face : f.face - t;
+    if (f.axis === 'x') box(m, p0, y, s0, t, hh, len);
+    else box(m, s0, y, p0, len, hh, t);
+  };
+  const windowAt = (f: Facade, s: number, y: number, w = 1.1, h = 1.6, isDoor = false) => {
+    const fr = 0.14;
+    slab(f, isDoor ? 'door' : 'glass', 0.02, s - w / 2, w, y, h);
+    slab(f, 'sandDark', 0.1, s - w / 2 - fr, w + 2 * fr, y + h, fr); // lintel
+    slab(f, 'sandDark', 0.08, s - w / 2 - fr, fr, y, h);
+    slab(f, 'sandDark', 0.08, s + w / 2, fr, y, h);
+    if (!isDoor) {
+      slab(f, 'sandDark', 0.18, s - w / 2 - fr - 0.05, w + 2 * fr + 0.1, y - 0.1, 0.1); // sill
+      slab(f, 'shutter', 0.06, s - w / 2 - fr - w / 2, w / 2, y, h); // open shutters
+      slab(f, 'shutter', 0.06, s + w / 2 + fr, w / 2, y, h);
     }
   };
+  const facades: Facade[] = [];
+  const dressFacade = (f: Facade, k: number) => {
+    const len = f.a1 - f.a0;
+    const fh = f.h / f.floors;
+    // windows and a door on the ground floor
+    for (let f2 = 0; f2 < f.floors; f2++) {
+      for (let s = f.a0 + 2.2; s < f.a1 - 1.5; s += 3.4) {
+        const mid = Math.abs(s - (f.a0 + f.a1) / 2) < 1.8;
+        if (f2 === 0 && mid) windowAt(f, s, f.base, 1.3, 2.3, true);
+        else if (f2 > 0 || ((Math.round(s) * 7 + k) % 5) > 1) windowAt(f, s, f2 * fh + fh * 0.32, 1.1, Math.min(1.7, fh * 0.48));
+      }
+    }
+    slab(f, 'sandDark', 0.12, f.a0, len, f.base, 0.7); // plinth
+    for (let i = 1; i < f.floors; i++) slab(f, 'sandDark', 0.14, f.a0, len, fh * i - 0.12, 0.16); // string course
+    slab(f, 'sandDark', 0.35, f.a0, len, f.h - 0.3, 0.3); // cornice
+    slab(f, 'sandDark', 0.2, f.a0, len, f.h - 0.55, 0.25);
+    if (f.m === 'sand') for (let s = f.a0 + 0.6; s < f.a1 - 0.3; s += 1.0) slab(f, 'beam', 0.45, s, 0.18, f.h - 0.85, 0.18); // beam ends
+    for (const sc of [f.a0, f.a1 - 0.5]) for (let y = 0.7; y < f.h - 0.6; y += 0.6) // quoins
+      slab(f, 'sand', 0.05, sc + (Math.floor(y / 0.6) % 2 ? 0 : 0.1) * (sc === f.a0 ? 1 : -1), 0.5, y, 0.55);
+    // lantern
+    const ls = (f.a0 + f.a1) / 2 + 2.2;
+    slab(f, 'iron', 0.25, ls - 0.025, 0.05, 3.1, 0.05);
+    const lp = f.face + f.out * 0.3;
+    if (f.axis === 'x') boxC('lamp', lp, 2.95, ls, 0.16, 0.24, 0.16); else boxC('lamp', ls, 2.95, lp, 0.16, 0.24, 0.16);
+    facades.push(f);
+  };
 
-  // ground
+  // ---- ground and sidewalks
   const fw = MAP.maxX - MAP.minX + 2, fd = MAP.maxZ - MAP.minZ + 2;
   const floorGeo = new THREE.PlaneGeometry(fw, fd);
   floorGeo.rotateX(-Math.PI / 2);
   const fuv = floorGeo.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < fuv.count; i++) fuv.setXY(i, fuv.getX(i) * fw / 5, fuv.getY(i) * fd / 5);
-  const floor = new THREE.Mesh(floorGeo, mats.ground);
+  for (let i = 0; i < fuv.count; i++) fuv.setXY(i, fuv.getX(i) * fw / TEX_SCALE.floor, fuv.getY(i) * fd / TEX_SCALE.floor);
+  const floor = new THREE.Mesh(floorGeo, mats.floor);
   floor.receiveShadow = true;
-  world.add(floor);
+  root.add(floor);
   phys.add(new THREE.Vector3(MAP.minX - 5, -2, MAP.minZ - 5), new THREE.Vector3(MAP.maxX + 5, 0, MAP.maxZ + 5));
+  for (const side of [1, -1]) {
+    const z0 = side > 0 ? MAP.maxZ - SIDEWALK : MAP.minZ;
+    box('floor', MAP.minX, 0, z0, MAP.maxX - MAP.minX, CURB_H, SIDEWALK);
+    box('sandDark', MAP.minX, 0, side > 0 ? z0 - 0.2 : z0 + SIDEWALK, MAP.maxX - MAP.minX, CURB_H + 0.02, 0.2);
+    phys.add(new THREE.Vector3(MAP.minX, 0, side > 0 ? z0 - 0.2 : z0), new THREE.Vector3(MAP.maxX, CURB_H + 0.02, side > 0 ? MAP.maxZ : z0 + SIDEWALK + 0.2));
+  }
 
+  // ---- map blocks
+  let k = 0;
+  const houseMats: MatKey[] = ['sand', 'cream', 'red', 'sand', 'cream'];
   for (const b of DEFS) {
     const y0 = b.y ?? 0;
     phys.add(new THREE.Vector3(b.x - b.w / 2, y0, b.z - b.d / 2), new THREE.Vector3(b.x + b.w / 2, y0 + b.h, b.z + b.d / 2));
     if (b.m === 'outer') {
-      // town houses lining the yard: stone base, stucco above, windows with shutters
-      const split = 2.4;
+      // a row of 2-3 storey houses forming the yard's edge
       const long = b.w > b.d;
       const len = long ? b.w : b.d;
-      const inward = long ? -Math.sign(b.z) : -Math.sign(b.x);
-      const nx = long ? 0 : inward, nz = long ? inward : 0;
-      const th = long ? b.d : b.w; // wall thickness
-      boxAt(mats.stone, b.w, split, b.d, b.x, split / 2, b.z, 3);
-      // split the upper band into house fronts of different colours and heights
-      const fronts = [mats.stucco, mats.stuccoOchre, mats.stuccoCream, mats.stuccoRed];
-      let t = -len / 2, k = Math.abs(Math.round(b.x + b.z));
-      while (t < len / 2 - 0.01) {
-        const seg = Math.min(len / 2 - t, 9 + ((k * 5) % 4) * 2);
-        const top = b.h + ((k * 3) % 3) * 0.9;
-        const cx = long ? b.x + t + seg / 2 : b.x, cz = long ? b.z : b.z + t + seg / 2;
-        const [sw, sd] = long ? [seg, th] : [th, seg];
-        boxAt(fronts[k % 4], sw, top - split, sd, cx, split + (top - split) / 2, cz, 3);
-        boxAt(mats.trimStone, sw + (long ? 0 : 0.3), 0.22, sd + (long ? 0.3 : 0), cx, top + 0.11, cz, 2); // cornice
-        for (let wpos = 2; wpos < seg - 1.5; wpos += 3.2) {
-          const along = t + wpos;
-          const wx = long ? b.x + along : b.x + inward * (th / 2), wz = long ? b.z + inward * (th / 2) : b.z + along;
-          windowAt(wx, 4.4, wz, nx, nz);
-          if (top > 8) windowAt(wx, 7.2, wz, nx, nz);
-        }
-        t += seg;
+      const th = long ? b.d : b.w;
+      const out = (long ? -Math.sign(b.z) : -Math.sign(b.x)) as 1 | -1;
+      const face = (long ? b.z : b.x) + out * th / 2;
+      const base = long ? CURB_H : 0;
+      let s = -len / 2;
+      while (s < len / 2 - 0.01) {
+        const seg = Math.min(len / 2 - s, 10 + ((k * 7) % 4) * 3);
+        const floors = 2 + (k % 2);
+        const h = floors === 3 ? 10.5 + (k % 3) * 0.5 : 8 + (k % 2) * 1;
+        const m = houseMats[k % houseMats.length];
+        const c0 = (long ? b.x : b.z) + s;
+        // body extends back away from the yard so roofs read as buildings
+        const depth = 8;
+        const back = face - out * depth;
+        if (long) box(m, c0, 0, Math.min(face, back), seg, h, depth);
+        else box(m, Math.min(face, back), 0, c0, depth, h, seg);
+        // parapet
+        if (long) box(m, c0, h, out > 0 ? face - 0.25 : face, seg, 0.7, 0.25);
+        else box(m, out > 0 ? face - 0.25 : face, h, c0, 0.25, 0.7, seg);
+        dressFacade({ axis: long ? 'z' : 'x', face, out, a0: c0, a1: c0 + seg, base, h, m, floors }, k);
+        s += seg;
         k++;
-      }
-      boxAt(mats.trimStone, b.w + 0.16, 0.16, b.d + 0.16, b.x, split, b.z, 2); // string course
-      // lanterns
-      for (let s = -len / 2 + 8; s <= len / 2 - 8; s += 15) {
-        const lx = long ? b.x + s + 1.6 : b.x + inward * (th / 2 + 0.25);
-        const lz = long ? b.z + inward * (th / 2 + 0.25) : b.z + s + 1.6;
-        boxAt(mats.darkMetal, long ? 0.08 : 0.5, 0.08, long ? 0.5 : 0.08, lx, 3.2, lz, 1);
-        const hx = long ? lx : lx + inward * 0.25, hz = long ? lz + inward * 0.25 : lz;
-        boxAt(mats.darkMetal, 0.26, 0.4, 0.26, hx, 3.0, hz, 1);
-        boxAt(mats.lamp, 0.2, 0.3, 0.2, hx, 3.0, hz, 1);
       }
       continue;
     }
     if (b.m === 'brick') {
-      boxAt(mats.stone, b.w, b.h, b.d, b.x, y0 + b.h / 2, b.z, 3);
-      boxAt(mats.trimStone, b.w + 0.12, 0.2, b.d + 0.2, b.x, y0 + b.h + 0.1, b.z, 2); // coping
+      boxC('sand', b.x, y0 + b.h / 2, b.z, b.w, b.h, b.d);
+      boxC('sandDark', b.x, y0 + b.h + 0.1, b.z, b.w + 0.14, 0.2, b.d + 0.2);
+      boxC('sandDark', b.x, 0.3, b.z, b.w + 0.1, 0.6, b.d + 0.1);
       continue;
     }
     if (b.m === 'concrete') {
-      // low walls and planters: stucco with a stone cap
-      boxAt(mats.stucco, b.w, b.h - 0.12, b.d, b.x, y0 + (b.h - 0.12) / 2, b.z, 3);
-      boxAt(mats.trimStone, b.w + 0.1, 0.12, b.d + 0.1, b.x, y0 + b.h - 0.06, b.z, 2);
+      boxC('sandDark', b.x, y0 + (b.h - 0.12) / 2, b.z, b.w, b.h - 0.12, b.d);
+      boxC('sand', b.x, y0 + b.h - 0.06, b.z, b.w + 0.1, 0.12, b.d + 0.1);
       continue;
     }
     if (b.m === 'wood') {
-      boxAt(mats.wood, b.w, b.h, b.d, b.x, y0 + b.h / 2, b.z, 0);
+      if (extra) {
+        const g = new RoundedBoxGeometry(b.w, b.h, b.d, 3, 0.035);
+        g.translate(b.x, y0 + b.h / 2, b.z);
+        push('crate', g);
+      } else boxC('crate', b.x, y0 + b.h / 2, b.z, b.w, b.h, b.d);
       continue;
     }
     if (b.m.startsWith('cont')) {
-      // small buildings: stucco body, stone plinth, cornice, shuttered windows on the long faces
-      const m = contMat[b.m as 'contRed'];
-      boxAt(m, b.w, b.h, b.d, b.x, y0 + b.h / 2, b.z, 3);
-      boxAt(mats.stone, b.w + 0.08, 0.5, b.d + 0.08, b.x, 0.25, b.z, 3);
-      boxAt(mats.trimStone, b.w + 0.3, 0.2, b.d + 0.3, b.x, y0 + b.h + 0.1, b.z, 2);
-      if (b.h >= 2.8) {
-        const long = b.w > b.d;
-        const len = long ? b.w : b.d;
-        for (const side of [-1, 1]) {
-          for (let s = -len / 2 + 1.6; s <= len / 2 - 1.6; s += 3) {
-            const wx = long ? b.x + s : b.x + side * (b.w / 2), wz = long ? b.z + side * (b.d / 2) : b.z + s;
-            windowAt(wx, Math.min(b.h - 1, 2.2), wz, long ? 0 : side, long ? side : 0, 0.9, 1.1);
-          }
-        }
+      // small houses inside the yard, dressed on their long faces
+      const m: MatKey = b.m === 'contRed' ? 'red' : b.m === 'contBlue' ? 'cream' : 'sand';
+      boxC(m, b.x, y0 + b.h / 2, b.z, b.w, b.h, b.d);
+      boxC('sandDark', b.x, b.h - 0.15, b.z, b.w + 0.5, 0.3, b.d + 0.5); // cornice
+      boxC('sandDark', b.x, 0.35, b.z, b.w + 0.16, 0.7, b.d + 0.16); // plinth
+      const long = b.w > b.d;
+      for (const side of [-1, 1] as const) {
+        const f: Facade = long
+          ? { axis: 'z', face: b.z + side * b.d / 2, out: side, a0: b.x - b.w / 2, a1: b.x + b.w / 2, base: 0, h: b.h, m, floors: 1 }
+          : { axis: 'x', face: b.x + side * b.w / 2, out: side, a0: b.z - b.d / 2, a1: b.z + b.d / 2, base: 0, h: b.h, m, floors: 1 };
+        for (let s = f.a0 + 1.4; s < f.a1 - 1.2; s += 2.8) windowAt(f, s, Math.min(1.2, b.h - 1.6), 0.9, Math.min(1.3, b.h - 1.9));
       }
       continue;
     }
-    boxAt(mats.stone, b.w, b.h, b.d, b.x, y0 + b.h / 2, b.z, 2);
+    boxC('sand', b.x, y0 + b.h / 2, b.z, b.w, b.h, b.d);
   }
 
-  // arches over the two mid connectors (gap x -4..4 in the lane walls)
-  const archShape = new THREE.Shape();
-  archShape.moveTo(-4, 1.8); archShape.lineTo(4, 1.8); archShape.lineTo(4, 0);
-  archShape.absellipse(0, 0, 4, 1.25, 0, Math.PI, false);
-  archShape.lineTo(-4, 1.8);
+  // ---- arches over the mid connectors (gap x -4..4 in the lane walls)
   for (const z of [10, -10]) {
-    const g = new THREE.ExtrudeGeometry(archShape, { depth: 1, bevelEnabled: false, curveSegments: 16 });
+    const s = new THREE.Shape();
+    s.moveTo(-4, 1.8); s.lineTo(4, 1.8); s.lineTo(4, 0);
+    s.absellipse(0, 0, 4, 1.25, 0, Math.PI, false);
+    s.lineTo(-4, 1.8);
+    const g = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false, curveSegments: extra ? 32 : 16 });
     const uv = g.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 3, uv.getY(i) / 3);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / TEX_SCALE.sand, uv.getY(i) / TEX_SCALE.sand);
     g.translate(0, 3.2, z - 0.5);
-    put(mats.stone, g);
-    boxAt(mats.trimStone, 8.3, 0.2, 1.2, 0, 5.1, z, 2);
+    push('sand', g);
+    boxC('sandDark', 0, 5.1, z, 8.3, 0.2, 1.2);
     phys.add(new THREE.Vector3(-4, 4.45, z - 0.5), new THREE.Vector3(4, 5, z + 0.5));
   }
 
-  // barrels (instanced: one draw call per color)
-  const barrelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.9, 16);
-  barrelGeo.translate(0, 0.45, 0);
-  const ringGeo = new THREE.CylinderGeometry(0.315, 0.315, 0.05, 16);
-  const barrelMats = [0x6b4a2b, 0x5a3c22, 0x7a5532].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, map: S.wood.map, normalMap: S.wood.normalMap }));
-  for (let ci = 0; ci < 3; ci++) {
-    const list = BARRELS.filter((b) => b[2] === ci);
-    const inst = new THREE.InstancedMesh(barrelGeo, barrelMats[ci], list.length);
-    const m4 = new THREE.Matrix4();
-    list.forEach(([x, z], i) => {
-      m4.makeRotationY(x * 7.1 + z);
-      m4.setPosition(x, 0, z);
-      inst.setMatrixAt(i, m4);
-      for (const y of [0.15, 0.75]) {
-        const r = ringGeo.clone();
-        r.translate(x, y, z);
-        put(mats.darkMetal, r);
-      }
-    });
-    inst.castShadow = inst.receiveShadow = true;
-    world.add(inst);
+  // ---- barrels
+  for (const [x, z] of BARRELS) {
+    cyl('metal', x, 0, z, 0.32, 0.95, extra ? 28 : 12);
+    cyl('iron', x, 0.2, z, 0.335, 0.05, extra ? 28 : 12);
+    cyl('iron', x, 0.8, z, 0.335, 0.05, extra ? 28 : 12);
+    phys.add(new THREE.Vector3(x - 0.32, 0, z - 0.32), new THREE.Vector3(x + 0.32, 0.95, z + 0.32));
   }
-  for (const [x, z] of BARRELS) phys.add(new THREE.Vector3(x - 0.3, 0, z - 0.3), new THREE.Vector3(x + 0.3, 0.9, z + 0.3));
 
-  // potted plants along walls (decor, small collision)
+  // ---- potted plants
   for (const [x, z] of [[-20, 29.3], [-2, 29.3], [16, 29.3], [-18, -29.3], [2, -29.3], [43.3, 20], [-43.3, -22], [-26, 9.3], [26, -9.3]]) {
-    const pot = new THREE.CylinderGeometry(0.32, 0.24, 0.6, 12);
-    pot.translate(x, 0.3, z);
-    put(mats.pot, pot);
-    const bush = new THREE.IcosahedronGeometry(0.5, 1);
+    const y = Math.abs(z) > MAP.maxZ - SIDEWALK ? CURB_H : 0;
+    const pot = new THREE.CylinderGeometry(0.32, 0.24, 0.6, 14);
+    pot.translate(x, y + 0.3, z);
+    push('pot', pot);
+    const bush = new THREE.IcosahedronGeometry(0.5, 2);
     bush.scale(1, 0.9, 1);
-    bush.translate(x, 0.95, z);
-    put(mats.leaf, bush);
-    phys.add(new THREE.Vector3(x - 0.32, 0, z - 0.32), new THREE.Vector3(x + 0.32, 0.6, z + 0.32));
+    bush.translate(x, y + 0.95, z);
+    push('leaf', bush);
+    phys.add(new THREE.Vector3(x - 0.32, 0, z - 0.32), new THREE.Vector3(x + 0.32, y + 0.6, z + 0.32));
   }
 
-  // pallets on the ground (decor, below step height)
-  for (const [x, z, r] of [[-25, 26, 0.2], [15, -28, 1.4], [-36, 25, 0.6], [36, -25, 2.1], [-12, -27, 0.1]]) {
-    for (const dz of [-0.45, 0, 0.45]) {
-      const g = new THREE.BoxGeometry(1.2, 0.1, 0.12);
-      g.translate(0, 0.05, dz); g.rotateY(r); g.translate(x, 0, z);
-      put(mats.wood, g);
+  // ---- awnings over some ground-floor doors on the north and south rows
+  for (const f of facades) {
+    if (f.axis !== 'z' || (Math.round(f.a0) & 3) !== 0) continue;
+    const mid = (f.a0 + f.a1) / 2;
+    const g = tiledBox(3.2, 0.05, 1.6, TEX_SCALE.awning);
+    g.rotateX(f.out * 0.35);
+    g.translate(mid, 3.1, f.face + f.out * 0.75);
+    push('awning', g);
+  }
+
+  // ---- balcony on a south house, scaffolding on a north house
+  {
+    const f = facades.find((q) => q.axis === 'z' && q.out > 0 && q.m === 'cream' && q.floors === 3);
+    if (f) {
+      const zf = f.face;
+      const x0 = (f.a0 + f.a1) / 2 - 2;
+      box('sandDark', x0, 3.4, zf, 4, 0.15, 1.1);
+      for (let x = x0 + 0.1; x <= x0 + 3.9; x += 0.25) box('iron', x, 3.55, zf + 1.0, 0.03, 1.0, 0.03);
+      box('iron', x0, 4.53, zf + 0.98, 4, 0.05, 0.06);
     }
-    for (const dz of [-0.5, -0.25, 0, 0.25, 0.5]) {
-      const g = new THREE.BoxGeometry(0.16, 0.03, 1.2);
-      g.translate(dz * 2, 0.115, 0); g.rotateY(r); g.translate(x, 0, z);
-      put(mats.wood, g);
+  }
+  {
+    const zf = MAP.maxZ; // north row face
+    const xs = 10, xe = 22;
+    for (let x = xs; x <= xe; x += 2) {
+      cyl('metal', x, CURB_H, zf - 1.4, 0.04, 8.2, 10);
+      cyl('metal', x, CURB_H, zf - 0.25, 0.04, 8.2, 10);
     }
+    for (const y of [2.6, 5.2, 7.9]) {
+      cyl('metal', (xs + xe) / 2, y, zf - 1.4, 0.035, xe - xs + 0.2, 8, 'x');
+      cyl('metal', (xs + xe) / 2, y, zf - 0.25, 0.035, xe - xs + 0.2, 8, 'x');
+      box('crate', xs - 0.05, y - 0.08, zf - 1.45, xe - xs + 0.1, 0.05, 1.25);
+    }
+    for (let x = xs; x < xe; x += 4) {
+      const g = new THREE.CylinderGeometry(0.03, 0.03, 3.4, 8);
+      g.rotateZ(0.65); g.translate(x + 1, 3.9, zf - 1.4);
+      push('metal', g);
+    }
+    phys.add(new THREE.Vector3(xs - 0.1, 0, zf - 1.5), new THREE.Vector3(xe + 0.1, 8.5, zf));
   }
 
-  // striped awnings over a few windows on the outer houses
-  for (const [x, z, m] of [[-30, 29.9, 0], [-6, 29.9, 1], [20, 29.9, 0], [-14, -29.9, 1], [10, -29.9, 0], [34, -29.9, 1]] as [number, number, number][]) {
-    const g = new THREE.PlaneGeometry(3, 1.3);
-    const inward = -Math.sign(z);
-    g.rotateX(-Math.PI / 2 + inward * -0.5);
-    g.translate(x, 3.6, z + inward * 0.55);
-    put(m ? mats.awningB : mats.awningA, g);
+  // ---- overhead cables from the house rows to the lane walls, some with bulbs
+  const bulbs: THREE.Vector3[] = [];
+  for (const [x, zA, zB, sag, lit] of [[-20, 29.9, 10.5, 1.0, 1], [2, 29.9, 10.5, 1.2, 0], [20, 29.9, 10.5, 0.8, 1], [-14, -29.9, -10.5, 1.1, 1], [12, -29.9, -10.5, 0.9, 0], [32, -29.9, 29.9, 2.2, 1]] as [number, number, number, number, number][]) {
+    const yA = 6.2, yB = Math.abs(zB) < 11 ? 5.0 : 6.2;
+    const xB = Math.abs(zB) < 11 ? x + 1 : x + 2;
+    const c = new THREE.CatmullRomCurve3([new THREE.Vector3(x, yA, zA), new THREE.Vector3((x + xB) / 2, (yA + yB) / 2 - sag, (zA + zB) / 2), new THREE.Vector3(xB, yB, zB)]);
+    push('iron', new THREE.TubeGeometry(c, 24, 0.015, 5));
+    if (lit) for (let t = 0.08; t < 0.95; t += 0.09) bulbs.push(c.getPoint(t).add(new THREE.Vector3(0, -0.08, 0)));
+  }
+  for (const p of bulbs) {
+    const g = new THREE.SphereGeometry(0.05, 8, 6);
+    g.translate(p.x, p.y, p.z);
+    push('bulb', g);
   }
 
-  // merge static geometry per material: few draw calls keeps laptops happy
-  for (const [m, list] of geos) {
-    const mesh = new THREE.Mesh(mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g))), m);
-    mesh.castShadow = m !== mats.window && m !== mats.lamp;
+  // ---- merge static geometry per material: few draw calls keeps laptops happy
+  for (const [m, geos] of buckets) {
+    const mesh = new THREE.Mesh(mergeGeometries(geos), mats[m]);
+    mesh.castShadow = m !== 'glass' && m !== 'bulb';
     mesh.receiveShadow = true;
-    world.add(mesh);
-    list.forEach((g) => g.dispose());
+    root.add(mesh);
+    geos.forEach((g) => g.dispose());
   }
 
-  // team zones painted at each spawn
+  // ---- extras: wall-base grime and loose stones (level 5)
+  if (extra) {
+    const c = document.createElement('canvas'); c.width = 4; c.height = 64;
+    const g2 = c.getContext('2d')!;
+    const gr = g2.createLinearGradient(0, 0, 0, 64);
+    gr.addColorStop(0, 'rgba(60,40,20,0)'); gr.addColorStop(1, 'rgba(60,40,20,0.55)');
+    g2.fillStyle = gr; g2.fillRect(0, 0, 4, 64);
+    const gm = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    const grime = (x: number, z: number, len: number, rotY: number, y: number) => {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(len, 1.2), gm);
+      p.rotation.y = rotY;
+      p.position.set(x, y + 0.6, z);
+      root.add(p);
+    };
+    for (const f of facades) {
+      const mid = (f.a0 + f.a1) / 2, len = f.a1 - f.a0, off = f.face + f.out * 0.13;
+      if (f.axis === 'z') grime(mid, off, len, f.out > 0 ? 0 : Math.PI, f.base);
+      else grime(off, mid, len, f.out > 0 ? Math.PI / 2 : -Math.PI / 2, f.base);
+    }
+    for (const b of DEFS) {
+      if (b.m !== 'brick') continue;
+      for (const side of [-1, 1]) grime(b.x, b.z + side * (b.d / 2 + 0.06), b.w, side > 0 ? 0 : Math.PI, 0);
+    }
+    // stones and grit along curbs and wall bases
+    const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 1), mats.sandDark, 2600);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < rock.count; i++) {
+      const r = rnd();
+      if (r < 0.6) {
+        const side = rnd() < 0.5 ? 1 : -1;
+        p.set(MAP.minX + rnd() * (MAP.maxX - MAP.minX), 0, side * (MAP.maxZ - SIDEWALK - 0.2 - rnd() ** 2 * 2.5));
+      } else {
+        const side = rnd() < 0.5 ? 1 : -1, near = rnd() < 0.5 ? 1 : -1;
+        p.set((rnd() < 0.5 ? -1 : 1) * (4 + rnd() * 22), 0, side * (10 + near * (0.55 + rnd() ** 2 * 1.5)));
+      }
+      const s = 0.012 + rnd() ** 5 * 0.06;
+      sc.set(s, s * 0.6, s);
+      q.setFromEuler(e.set(rnd() * 3, rnd() * 3, rnd() * 3));
+      m4.compose(p, q, sc);
+      rock.setMatrixAt(i, m4);
+    }
+    rock.castShadow = true; rock.receiveShadow = true;
+    root.add(rock);
+  }
+
+  // ---- team zones painted at each spawn
   const zone = (x: number, color: number) => {
     const p = new THREE.Mesh(new THREE.PlaneGeometry(6, 14), new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2 }));
     p.rotation.x = -Math.PI / 2;
     p.position.set(x, 0.01, 0);
     p.receiveShadow = true;
-    world.add(p);
+    root.add(p);
   };
   zone(-40, 0x3d8bff);
   zone(40, 0xff8a3d);
 
-  world.add(buildSkyline(mats));
-  return { group: world, world: phys, nav: new NavGrid(phys) };
+  root.add(buildSkyline(mats));
+  return { group: root, world: phys, nav: new NavGrid(phys), materials: used };
 }
 
-/** Town rooftops, a bell tower with scaffolding, and clouds. No collision; fog softens the far edge. */
-function buildSkyline(mats: Record<string, THREE.Material>): THREE.Group {
+/** Swap in a new texture set (after a quality change) without rebuilding geometry. */
+export function applySurfaces(map: BuiltMap, S: SurfaceSet) {
+  for (const [k, list] of Object.entries(map.materials) as [SurfaceKey, THREE.MeshStandardMaterial[]][]) {
+    for (const m of list) {
+      for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t && !Object.values(S).some((s) => s.map === t || s.normalMap === t || s.roughnessMap === t)) t.dispose();
+      m.map = S[k].map; m.normalMap = S[k].normalMap; m.roughnessMap = S[k].roughnessMap;
+      m.needsUpdate = true;
+    }
+  }
+}
+
+/** Rooftops, a bell tower and a dome beyond the walls. No collision; fog softens the far edge. */
+function buildSkyline(mats: Record<MatKey, THREE.MeshStandardMaterial>): THREE.Group {
   const g = new THREE.Group();
-  const geos = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const add = (m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, tex = 4) => {
-    const b = tiledBox(w, h, d, tex);
+  const buckets = new Map<MatKey, THREE.BufferGeometry[]>();
+  const add = (m: MatKey, w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const b = tiledBox(w, h, d, TEX_SCALE[m] || 2);
     b.translate(x, y, z);
-    if (!geos.has(m)) geos.set(m, []);
-    geos.get(m)!.push(b);
+    const ng = b.toNonIndexed();
+    if (!buckets.has(m)) buckets.set(m, []);
+    buckets.get(m)!.push(ng);
   };
-  const tints = [mats.stucco, mats.stuccoOchre, mats.stuccoCream, mats.stuccoRed];
-  // rows of houses behind every wall
+  const ms: MatKey[] = ['sand', 'cream', 'red', 'sandDark'];
   let k = 0;
-  const row = (axis: 'x' | 'z', fixed: number, from: number, to: number, depth: number) => {
-    for (let t = from; t < to; t += 7 + (k % 3) * 2) {
-      const w = 6 + (k % 3) * 2, h = 9 + ((k * 7) % 5) * 1.6;
+  const row = (axis: 'x' | 'z', fixed: number, from: number, to: number) => {
+    for (let t = from; t < to; t += 8 + (k % 3) * 2) {
+      const w = 7 + (k % 3) * 2, h = 12 + ((k * 7) % 5) * 1.8;
       const [x, z] = axis === 'x' ? [t, fixed] : [fixed, t];
-      const [bw, bd] = axis === 'x' ? [w, depth] : [depth, w];
-      add(tints[k % 4], bw, h, bd, x, h / 2, z, 3);
-      add(mats.trimStone, bw + 0.4, 0.3, bd + 0.4, x, h + 0.15, z, 2);
+      const [bw, bd] = axis === 'x' ? [w, 8] : [8, w];
+      add(ms[k % 4], bw, h, bd, x, h / 2, z);
+      add('sandDark', bw + 0.5, 0.35, bd + 0.5, x, h + 0.17, z);
       k++;
     }
   };
-  row('x', 36, -50, 50, 8); row('x', -36, -50, 50, 8);
-  row('z', 51, -36, 36, 10); row('z', -51, -36, 36, 10);
-  // bell tower with scaffolding near the north-west corner
-  const [tx, tz] = [-30, 40];
-  add(mats.stuccoCream, 6, 22, 6, tx, 11, tz, 3);
-  add(mats.trimStone, 6.6, 0.5, 6.6, tx, 22.25, tz, 2);
-  add(mats.stuccoCream, 4, 5, 4, tx, 25, tz, 3);
-  add(mats.stuccoRed, 4.6, 0.6, 4.6, tx, 27.8, tz, 2);
-  for (let y = 2; y < 24; y += 3) add(mats.wood, 7.6, 0.12, 0.12, tx, y, tz - 3.9, 1);
-  for (const dx of [-3.6, -1.2, 1.2, 3.6]) add(mats.wood, 0.12, 24, 0.12, tx + dx, 12, tz - 3.9, 1);
-  for (let y = 2; y < 24; y += 3) add(mats.wood, 7.6, 0.06, 1.2, tx, y + 0.05, tz - 3.4, 1);
-  for (const [m, list] of geos) {
-    const mesh = new THREE.Mesh(mergeGeometries(list), m);
+  row('x', 44, -55, 55); row('x', -44, -55, 55);
+  row('z', 58, -42, 42); row('z', -58, -42, 42);
+  // bell tower and dome
+  add('sand', 6, 28, 6, -30, 14, 52);
+  add('sandDark', 6.8, 0.5, 6.8, -30, 28.25, 52);
+  add('glass', 1, 3, 0.05, -31.5, 22, 48.97); add('glass', 1, 3, 0.05, -28.5, 22, 48.97);
+  add('cream', 14, 9, 14, 30, 4.5, -56);
+  {
+    const d = new THREE.SphereGeometry(7, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+    d.translate(30, 9, -56);
+    const ng = d.toNonIndexed();
+    buckets.get('cream')!.push(ng);
+  }
+  for (const [m, list] of buckets) {
+    const mesh = new THREE.Mesh(mergeGeometries(list), mats[m]);
     mesh.receiveShadow = true;
     g.add(mesh);
-  }
-  // clouds
-  const cloudMat = new THREE.SpriteMaterial({ map: spriteTex('cloud'), transparent: true, depthWrite: false, fog: false, opacity: 0.85 });
-  const R = (n: number) => Math.sin(n * 91.7) * 0.5 + 0.5;
-  for (let i = 0; i < 12; i++) {
-    const s = new THREE.Sprite(cloudMat);
-    const a = (i / 12) * Math.PI * 2 + R(i) * 0.4;
-    s.position.set(Math.cos(a) * 190, 70 + R(i + 3) * 40, Math.sin(a) * 190);
-    s.scale.set(110 + R(i + 7) * 60, 45 + R(i + 9) * 20, 1);
-    g.add(s);
   }
   return g;
 }

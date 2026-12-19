@@ -34,6 +34,7 @@ select{background:#1d232c;color:var(--ink);border:1px solid #333c48;border-radiu
 input[type=range]{accent-color:var(--a)}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px;opacity:.85;margin-top:14px}
 kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radius:4px;padding:1px 6px;justify-self:start}
+#loadbar{display:none;margin-top:12px;font-size:14px;opacity:.85}#loadtrack{height:6px;background:rgba(255,255,255,.12);border-radius:3px;overflow:hidden;margin-bottom:6px}#loadfill{height:100%;width:0;background:var(--d);transition:width .2s}
 #hint{color:#ffd27a;min-height:1.5em;margin:8px 0 0}
 .mini{text-align:center;display:block;max-width:420px}
 .mini h2{font-size:40px;margin:0 0 6px}
@@ -115,6 +116,7 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
         <button class="ghost" disabled>Play with friends</button>
         <small>Friends mode (host a match, share a code) comes in the next build.</small>
       </div>
+      <div id="loadbar"><div id="loadtrack"><div id="loadfill"></div></div><span id="loadtext"></span></div>
       <p id="hint"></p>
       <div class="keys">
         <kbd>WASD</kbd><span>Move</span>
@@ -132,7 +134,7 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
       <h2 style="margin:0 0 14px;font-size:22px">Match settings</h2>
       <label>Bots skill <select id="difficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select></label>
       <label>Team size <select id="teamSize"><option value="1">1 vs 1</option><option value="3">3 vs 3</option><option value="5" selected>5 vs 5</option></select></label>
-      <label>Graphics <select id="quality"><option value="low">Low (fastest)</option><option value="medium">Medium</option><option value="high" selected>High</option><option value="ultra">Ultra</option></select></label>
+      <label>Graphics <select id="quality"><option value="low">Low (fastest)</option><option value="medium">Medium</option><option value="high" selected>High (recommended)</option><option value="ultra">Ultra (strong GPUs)</option></select></label>
       <label>Auto resolution <select id="autoRes"><option value="1" selected>On (keeps fps smooth)</option><option value="0">Off</option></select></label>
       <label>Sensitivity <input type="range" id="sensitivity" min="0.2" max="3" step="0.05" value="1" /></label>
       <label>Volume <input type="range" id="volume" min="0" max="1" step="0.05" value="0.6" /></label>

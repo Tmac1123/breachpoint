@@ -11,7 +11,7 @@ Two teams (Breach vs Hold), rounds, first to 7. Three.js + TypeScript + Vite, $0
 WASD move · mouse aim/shoot · Shift walk · C crouch · Space jump · R reload · 1/2/Q weapons · Tab scoreboard · Esc pause
 
 ## What's in this build (phase 1: offline vs AI)
-- Map "Sunhold": sunny sandstone town, three lanes, arches, shuttered houses; box-based collision
+- Map "Sunhold": sunny sandstone town, three lanes, arches, 2-3 storey houses with shutters, sidewalks, cables; box-based collision
 - Rifle and pistol: hitscan, headshots x4, movement/jump inaccuracy, spray recoil you pull down against
 - Bots: A* navigation, field of view + line of sight, reaction time, aim error, burst fire; Easy/Normal/Hard
 - Rounds: 4s freeze, 1:45 timer, elimination or time-out (Hold wins), first to 7
@@ -30,6 +30,7 @@ WASD move · mouse aim/shoot · Shift walk · C crouch · Space jump · R reload
 Phase 2 game loop (economy/buy menu, objective), phase 3 play with friends (PeerJS host), phase 4 art (CC0 packs, Meshy models).
 
 ## Graphics
-Quality presets (Low / Medium / High / Ultra) plus auto resolution that lowers the render scale when frames slow down.
-Add `?q=low|medium|high|ultra` to the URL to force a preset. Textures are generated in code (`src/textures.ts`): PBR albedo, normal and roughness.
-Post effects: MSAA, ACES tone mapping, bloom (High+), GTAO ambient occlusion (Ultra).
+Default is **High** = level 5 from the graphics comparison: 2048px procedural textures (generated in Web Workers at load, `src/texgen.ts`),
+4096 sun shadows, 1.5x render resolution, GTAO ambient occlusion, bloom, warm colour grade, SMAA, loose stones and wall grime.
+Low / Medium / Ultra are in the menu. Auto resolution lowers the render scale when frames slow down (busy firefights) and raises it back.
+Add `?q=low|medium|high|ultra` to the URL to force a preset.

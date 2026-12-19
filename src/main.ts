@@ -4,7 +4,8 @@ import { Effects } from './effects';
 import { Graphics, Quality, SUN_DIR } from './graphics';
 import { Hud } from './hud';
 import { Input } from './input';
-import { buildMap } from './map';
+import { applySurfaces, buildMap, BuiltMap } from './map';
+import { loadSurfaces } from './textures';
 import { Match, Settings, WIN_ROUNDS } from './match';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -50,20 +51,56 @@ for (const f of ['difficulty', 'teamSize', 'quality', 'autoRes', 'sensitivity', 
 const host = $('game');
 const gfx = new Graphics(host);
 const scene = gfx.scene;
-const map = buildMap();
-scene.add(map.group);
-const fx = new Effects(scene);
-const hud = new Hud(map.world.boxes);
+gfx.setQuality(settings.quality);
+gfx.autoRes = settings.autoRes;
 const sfx = new Sfx();
 const input = new Input(host);
+let map: BuiltMap | null = null;
+let fx: Effects | null = null;
+let hud: Hud | null = null;
+let texSize = 0;
+let loading: Promise<void> | null = null;
+
+const playBtn = $<HTMLButtonElement>('play');
+function setLoading(text: string | null, frac = 0) {
+  $('loadbar').style.display = text ? 'block' : 'none';
+  $('loadtext').textContent = text ?? '';
+  $('loadfill').style.width = `${Math.round(frac * 100)}%`;
+  playBtn.disabled = !!text;
+}
+
+/** Generate textures for the current preset (in workers), then build or update the map. */
+function prepareWorld(): Promise<void> {
+  const size = gfx.preset.tex;
+  if (map && size === texSize) return Promise.resolve();
+  const job = (async () => {
+    setLoading('Painting the town…', 0);
+    const S = await loadSurfaces(size, gfx.preset.aniso, (d, t) => setLoading(`Painting the town… ${d}/${t}`, d / t));
+    texSize = size;
+    if (!map) {
+      map = buildMap(S, gfx.preset.extra);
+      scene.add(map.group);
+      fx = new Effects(scene);
+      hud = new Hud(map.world.boxes);
+      gfx.setQuality(settings.quality); // refresh materials and anisotropy for the new meshes
+    } else {
+      applySurfaces(map, S);
+    }
+    setLoading(null);
+  })();
+  loading = job.finally(() => { loading = null; });
+  return loading;
+}
 
 function applyGraphics() {
-  if (gfx.quality !== settings.quality) gfx.setQuality(settings.quality);
+  if (gfx.quality !== settings.quality) {
+    gfx.setQuality(settings.quality);
+    if (!loading) prepareWorld();
+  }
   gfx.autoRes = settings.autoRes;
   if (!settings.autoRes && gfx.scale !== 1) { gfx.scale = 1; gfx.resize(); }
 }
-gfx.setQuality(settings.quality);
-gfx.autoRes = settings.autoRes;
+prepareWorld();
 
 let match: Match | null = null;
 let paused = false;
@@ -76,10 +113,14 @@ function show(id: string, on: boolean) { $(id).classList.toggle('on', on); }
 
 async function startMatch() {
   readSettings();
+  if (loading) await loading;
+  await prepareWorld();
+  if (!map || !fx || !hud) return;
   sfx.unlock();
   sfx.setVolume(settings.volume);
   match?.dispose();
-  match = new Match(scene, map, hud, fx, sfx, { ...settings }, innerWidth / innerHeight);
+  const h = hud;
+  match = new Match(scene, map, h, fx, sfx, { ...settings }, innerWidth / innerHeight);
   const p = match.player;
   p.vmScene.environment = scene.environment;
   p.vmScene.environmentIntensity = scene.environmentIntensity;
@@ -90,12 +131,12 @@ async function startMatch() {
     $('overTitle').textContent = won ? 'Victory' : 'Defeat';
     $('overScore').textContent = `Breach ${match!.score.attack} – ${match!.score.defend} Hold · first to ${WIN_ROUNDS}`;
     show('over', true);
-    hud.show(false);
+    h.show(false);
   };
   show('menu', false);
   show('over', false);
   show('pause', false);
-  hud.show(true);
+  h.show(true);
   paused = false;
   if (!(await input.lock())) {
     $('hint').textContent = 'Your browser blocked mouse capture. Click the game to try again.';
@@ -123,7 +164,7 @@ function toMenu() {
   match?.dispose();
   match = null;
   paused = false;
-  hud.show(false);
+  hud?.show(false);
   show('pause', false);
   show('over', false);
   show('menu', true);
@@ -155,10 +196,10 @@ function frame() {
   if (match) {
     if (!paused) {
       match.update(dt, input);
-      fx.update(dt);
+      fx?.update(dt);
       gfx.adapt(raw);
     }
-    hud.frame(dt);
+    hud?.frame(dt);
     const p = match.player;
     gfx.render(p.camera, p.alive ? { scene: p.vmScene, camera: p.vmCamera } : undefined);
   } else {
