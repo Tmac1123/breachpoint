@@ -10,7 +10,7 @@ const RATIO = +(process.env.RATIO || 0.35);
 const doc = await io.read(basePath);
 const root = doc.getRoot();
 const byName = new Map(root.listNodes().map((n) => [n.getName(), n]));
-root.listAnimations()[0].setName(process.env.BASE_NAME || 'Idle');
+root.listAnimations()[0]?.setName(process.env.BASE_NAME || 'Idle');
 for (const a of root.listAnimations()) if (a.listChannels().length === 0) a.dispose();
 for (const spec of clips) {
   const [name, path] = spec.split('=');

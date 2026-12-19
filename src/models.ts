@@ -54,7 +54,7 @@ type LocoId = (typeof LOCO)[number];
 const CLIP_SPEED: Partial<Record<LocoId, number>> = { Walk: 1.2, Back: 1.2, Run: 3.1, StrafeL: 1.4, StrafeR: 0.75, CrouchWalk: 1.4 };
 const UPPER = /Spine1|Spine2|Neck|Head|Shoulder|Arm|Hand/;
 
-const TEAM_TINT: Record<Team, number> = { attack: 0xa9b8d8, defend: 0xe6cfa6 };
+const TEAM_TINT: Record<Team, number> = { attack: 0xdde3ee, defend: 0xf2e6d0 }; // light: each team has its own character
 
 interface Template {
   scene: THREE.Object3D;
@@ -72,8 +72,8 @@ function upperOnly(c: THREE.AnimationClip) {
 function template(team: Team): Template {
   const hit = templates.get(team);
   if (hit) return hit;
-  const src = models().soldier;
-  const scene = SkeletonUtils.clone(src.scene);
+  const src = models().soldier; // animations
+  const scene = SkeletonUtils.clone((team === 'attack' ? models().soldierAttack : src).scene);
   const M = mats(team);
   const find = (n: string) => {
     const c = src.animations.find((a) => a.name === n);
@@ -90,6 +90,8 @@ function template(team: Team): Template {
       if (!tinted.has(base)) {
         const t = base.clone();
         t.color.setHex(TEAM_TINT[team]);
+        t.metalness = 0; // Mixamo metal maps make boot soles mirror the sky
+        t.roughness = Math.max(t.roughness, 0.6);
         tinted.set(base, t);
       }
       m.material = tinted.get(base)!;

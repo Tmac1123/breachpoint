@@ -92,6 +92,10 @@ function prepareWorld(): Promise<void> {
     }
     setLoading(null);
   })();
+  job.catch((e) => {
+    console.error(e);
+    $('loadtext').textContent = 'Could not load the game files. Reload the page to try again.';
+  });
   loading = job.finally(() => { loading = null; });
   return loading;
 }

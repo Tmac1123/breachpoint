@@ -7,7 +7,8 @@ import type { GunId } from './weapons';
  * change its path here.
  */
 export const MODEL_FILES = {
-  soldier: 'models/soldier.glb',
+  soldier: 'models/soldier.glb', // defenders' character + every soldier animation
+  soldierAttack: 'models/soldier_attack.glb', // attackers' character (mesh only, same Mixamo rig)
 } as const;
 
 /**
@@ -52,6 +53,7 @@ export interface LoadedGun {
 
 export interface LoadedModels {
   soldier: GLTF;
+  soldierAttack: GLTF;
   guns: Record<GunId, LoadedGun>;
   props: Record<PropId, THREE.Object3D>;
 }
@@ -91,6 +93,14 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
   if (loaded) return Promise.resolve(loaded);
   if (pending) return pending;
   const loader = new GLTFLoader();
+  // Load embedded textures through <img> (blob: images are allowed) instead of
+  // fetch(blob:), which the artifact page's content policy blocks.
+  loader.register((parser) => {
+    const tl = new THREE.TextureLoader(parser.options.manager);
+    tl.setCrossOrigin(parser.options.crossOrigin);
+    (parser as unknown as { textureLoader: THREE.Loader }).textureLoader = tl;
+    return { name: 'img_textures' };
+  });
   const gunUrls = GUN_IDS.flatMap((id) => [GUN_FILES[id].near, GUN_FILES[id].far]);
   const urls = [...Object.values(MODEL_FILES), ...gunUrls, ...Object.values(PROP_FILES)];
   let done = 0;
@@ -102,15 +112,16 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
   const propIds = Object.keys(PROP_FILES) as PropId[];
   pending = Promise.all([
     get(MODEL_FILES.soldier),
+    get(MODEL_FILES.soldierAttack),
     Promise.all(gunUrls.map(get)),
     Promise.all(propIds.map((id) => get(PROP_FILES[id]))),
-  ]).then(([soldier, gunG, propG]) => {
+  ]).then(([soldier, soldierAttack, gunG, propG]) => {
     const guns = Object.fromEntries(GUN_IDS.map((id, i) => {
       const near = fitGun(gunG[i * 2]), far = fitGun(gunG[i * 2 + 1]);
       return [id, { near: near.g, far: far.g, muzzle: near.muzzle }];
     })) as Record<GunId, LoadedGun>;
     const props = Object.fromEntries(propIds.map((id, i) => [id, propG[i].scene])) as unknown as Record<PropId, THREE.Object3D>;
-    loaded = { soldier, guns, props };
+    loaded = { soldier, soldierAttack, guns, props };
     return loaded;
   });
   pending.catch(() => (pending = null));
