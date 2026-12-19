@@ -5,7 +5,7 @@ All third-party art in Breachpoint is CC0 (public domain). Credit isn't required
 | File | What | Source | License |
 |---|---|---|---|
 | `public/models/soldier.glb` | Animated mannequin and 20 animations (jog, crouch, aim, shoot, reload, death…), trimmed from the Universal Animation Library | Quaternius, [quaternius.com](https://quaternius.com) | CC0 |
-| `public/models/gun_*.glb` (AK-47, SCAR-L, Glock 17, Beretta M92, Desert Eagle) | From the "Arsenal 128" gun pack; LOD0 (first person) and LOD2 (bots) with textures resized to 1024px / 256px WebP | RETROFLESHED (itch.io) | Free for commercial use, per the pack's store page |
+| `public/models/gun_*.glb` (AK-47, SCAR-L, Glock 17, Beretta M92, Desert Eagle) | From the "Arsenal 128" gun pack; LOD0 (first person) and LOD2 (bots) with textures resized to 1024px / 256px WebP | RETROFLESHED, "Arsenal: 128 FREE 3D Guns" on itch.io | Free for commercial and personal games (royalty free, per the pack page and its LICENSE.txt) |
 | `public/models/acunit.glb`, `planter.glb`, `railplanter.glb` | AC unit and stone planters, "Downtown City MegaKit" | Quaternius | CC0 |
 | `public/models/lamp.glb` | Street lamp, "Low Poly Modular Street" | Quaternius | CC0 |
 | `public/models/tree.glb`, `bush.glb`, `grass.glb` | Tree, flowering bush, tall grass, "Stylized Nature MegaKit" | Quaternius | CC0 |
