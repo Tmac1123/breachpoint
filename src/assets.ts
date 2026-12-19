@@ -13,6 +13,9 @@ export const MODEL_FILES = {
   pistol: 'models/pistol.glb',
 } as const;
 
+declare const __MODEL_EXT__: string; // '.json' in the artifact build (glTF JSON copy of each .glb)
+const servedPath = (u: string) => (__MODEL_EXT__ === '.glb' ? u : u.replace(/\.glb$/, __MODEL_EXT__));
+
 type Axis = '+x' | '-x' | '+z' | '-z';
 export interface GunFit {
   length: number; // metres, muzzle to stock
@@ -84,7 +87,7 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
   const urls = Object.values(MODEL_FILES);
   let done = 0;
   const get = (u: string) =>
-    loader.loadAsync(new URL(u, document.baseURI).href).then((g) => {
+    loader.loadAsync(new URL(servedPath(u), document.baseURI).href).then((g) => {
       onProgress?.(++done, urls.length);
       return g;
     });
