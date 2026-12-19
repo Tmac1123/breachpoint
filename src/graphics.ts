@@ -86,6 +86,17 @@ function skyDome(): THREE.Mesh {
  * Dynamic resolution lowers the render scale when frames get slow (busy firefights)
  * and raises it again when there is headroom.
  */
+const SanitizeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
+      gl_FragColor = vec4(clamp(c.rgb, 0.0, 60.0), c.a);
+    }`,
+};
+
 export class Graphics {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
@@ -180,6 +191,9 @@ export class Graphics {
       c.addPass(ao);
       this.aoPass = ao;
     }
+    // NaN/Inf guard: one bad pixel (a very bright light right next to a wall overflows half floats)
+    // would otherwise be smeared by bloom into a black box
+    c.addPass(new ShaderPass(SanitizeShader));
     if (this.preset.bloom) c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.35, 0.5, 0.92));
     c.addPass(new OutputPass());
     c.addPass(new ShaderPass(GradeShader));

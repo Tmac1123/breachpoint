@@ -402,7 +402,7 @@ export function buildViewmodel(team: Team) {
 }
 
 /** The karambit, fitted to the hand: grip ring at the origin, blade curving forward (-Z). Null if it didn't load. */
-function karambitModel(): THREE.Group | null {
+export function karambitModel(): THREE.Group | null {
   const src = models().knife?.scene;
   if (!src) return null;
   const g = new THREE.Group();
@@ -431,7 +431,7 @@ function karambitModel(): THREE.Group | null {
 export const KNIFE_FIT = { rx: 0, ry: 0, rz: 0, x: -0.01, y: 0.035, z: -0.07, size: 0.24 };
 
 /** Plain combat knife (our own model): dark grip, guard, steel blade along -Z. */
-function knifeModel() {
+export function knifeModel() {
   const g = new THREE.Group();
   const grip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.03, 0.11), new THREE.MeshStandardMaterial({ color: 0x1c1d1f, roughness: 0.85 }));
   grip.position.z = 0.03;

@@ -5,7 +5,8 @@ import { World } from './physics';
 import type { WeaponId } from './weapons';
 import { NADES, type NadeId } from './economy';
 import { knifeTex, type KnifeSkin } from './skins';
-import { buildViewmodel } from './models';
+import { karambitModel, knifeModel } from './models';
+import { ViewArms } from './viewarms';
 import { spriteTex } from './textures';
 
 export const RUN_SPEED = 5.6;
@@ -18,14 +19,18 @@ const GRAVITY = 18;
 const JUMP_VEL = 6.0;
 
 function buildViewmodels() {
-  const { guns, muzzle, knife, nades, knifeMats } = buildViewmodel('attack');
+  const blade = karambitModel() ?? knifeModel();
+  const knifeMats = blade.userData.mats as THREE.MeshStandardMaterial[] | undefined;
+  const arms = new ViewArms(blade);
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex('flash'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   flash.scale.setScalar(0.22);
   flash.visible = false;
   // light that flashes on the gun and hands with each shot
   const light = new THREE.PointLight(0xffb060, 0, 1.2, 2);
-  return { guns, flash, muzzle, light, knife, nades, knifeMats };
+  return { arms, flash, light, knifeMats };
 }
+
+const isRifleNow = (p: Player) => p.current === 'rifle' && p.hand === 'gun';
 
 export class Player extends Agent {
   camera: THREE.PerspectiveCamera;
@@ -65,22 +70,21 @@ export class Player extends Agent {
     this.vmScene.add(new THREE.HemisphereLight(0xdbe8ff, 0x6b5d4c, 0.6));
     this.vmSun.position.set(0.6, 1, 0.4);
     this.vmScene.add(this.vmSun);
-    this.vmRoot.add(...Object.values(this.vm.guns), this.vm.knife, ...Object.values(this.vm.nades));
+    // soft fill from behind the camera so hands and guns read even in shade
+    const fill = new THREE.DirectionalLight(0xfff2e0, 0.9);
+    fill.position.set(-0.4, 0.5, 1);
+    this.vmScene.add(fill);
+    this.vmRoot.add(this.vm.arms.root);
     this.vmRoot.scale.setScalar(0.8);
     this.vmScene.add(this.vmRoot);
     this.vmScene.add(this.vm.flash, this.vm.light);
     this.setWeaponModel();
   }
 
-  private shown: THREE.Group | null = null;
-  /** Show the viewmodel of what's in hand (cheap; called every frame). */
+  /** Show what's in hand on the first-person arms (cheap; called every frame). */
   private setWeaponModel() {
     if (this.hand === 'nade' && this.nades[this.nadeSel] <= 0) this.nextNade();
-    const g = this.hand === 'knife' ? this.vm.knife : this.hand === 'nade' ? this.vm.nades[this.nadeSel] : this.vm.guns[this.weapon.def.gun];
-    if (g === this.shown) return;
-    if (this.shown) this.shown.visible = false;
-    g.visible = true;
-    this.shown = g;
+    this.vm.arms.hold(this.hand === 'knife' ? { knife: true } : this.hand === 'nade' ? { nade: this.nadeSel } : { gun: this.weapon.def.gun });
   }
 
   /** Select the next grenade you carry (or go back to a gun if you have none). */
@@ -103,6 +107,7 @@ export class Player extends Agent {
     this.hand = h;
     this.wantScope = false;
     this.weapons.rifle.reloading = 0;
+    this.vm.arms.cancelReload();
     this.weapons.pistol.reloading = 0;
     this.switchT = 0.3;
     this.actCD = Math.max(this.actCD, 0.3);
@@ -124,6 +129,7 @@ export class Player extends Agent {
     this.hand = 'gun';
     this.current = id;
     this.weapons.rifle.reloading = 0;
+    this.vm.arms.cancelReload();
     this.weapons.pistol.reloading = 0;
     this.switchT = 0.35;
     this.weapon.cooldown = Math.max(this.weapon.cooldown, 0.35);
@@ -166,7 +172,7 @@ export class Player extends Agent {
     this.actCD = Math.max(0, this.actCD - dt);
     this.swingT = Math.max(0, this.swingT - dt / (this.swingHeavy ? 0.55 : 0.32));
     this.throwT = Math.max(0, this.throwT - dt / 0.45);
-    if (gun && (input.pressed.has('KeyR') || (w.ammo === 0 && input.mouseClicked)) && w.startReload()) { onReload(); this.wantScope = false; }
+    if (gun && (input.pressed.has('KeyR') || (w.ammo === 0 && input.mouseClicked)) && w.startReload()) { onReload(); this.wantScope = false; this.vm.arms.playReload(w.def.reloadTime); }
     // sniper scope: right click toggles; firing drops the scope until the bolt is cycled
     if (!gun || !w.def.scope) this.wantScope = false;
     else if (input.pressed.has('Mouse2') && w.reloading <= 0) this.wantScope = !this.wantScope;
@@ -184,6 +190,7 @@ export class Player extends Agent {
         this.swingHeavy = heavy;
         this.swingT = 1;
         this.actCD = heavy ? 1.0 : 0.42;
+        if (heavy) this.vm.arms.playStab();
       }
     } else if (this.hand === 'nade' && ready && this.nades[this.nadeSel] > 0) {
       const near = input.pressed.has('Mouse2');
@@ -191,6 +198,7 @@ export class Player extends Agent {
         this.throwRequest = near ? 'near' : 'far';
         this.throwT = 1;
         this.actCD = 0.8;
+        this.vm.arms.playThrow();
       }
     }
     const trigger = w.def.auto ? input.mouseDown : input.mouseClicked;
@@ -298,10 +306,9 @@ export class Player extends Agent {
     this.kick = Math.max(0, this.kick - dt * (this.weapon.def.id === 'rifle' ? 16 : 9));
     this.flashT -= dt;
     const w = this.weapon;
-    const reload = w.reloading > 0 ? Math.sin((1 - w.reloading / w.def.reloadTime) * Math.PI) : 0;
+    // rifles play the real reload on the arms; pistols just dip
+    const reload = w.reloading > 0 && this.hand === 'gun' ? Math.sin((1 - w.reloading / w.def.reloadTime) * Math.PI) * (isRifleNow(this) ? 0.25 : 1) : 0;
     const sw = this.switchT / 0.35;
-    const isRifle = this.current === 'rifle' && this.hand === 'gun';
-    const tool = this.hand !== 'gun';
     const bx = Math.sin(this.bob) * 0.012 * Math.min(1, spd / 3);
     const by = Math.abs(Math.cos(this.bob)) * 0.01 * Math.min(1, spd / 3);
     // gentle sway against mouse movement
@@ -316,21 +323,23 @@ export class Player extends Agent {
     const back = th > 0 ? (th < 0.3 ? th / 0.3 : Math.max(0, 1 - (th - 0.3) / 0.25)) : 0;
     const fwd = th > 0.3 ? Math.min(1, (th - 0.3) / 0.25) : 0;
     const gone = this.throwT > 0 && th > 0.45 ? 1 : 0;
+    // the arms model already places the hands relative to the eye; these are just motion offsets
     this.vmRoot.position.set(
-      (isRifle ? 0.17 : tool ? 0.2 : 0.14) + bx + this.swayX - slash * 0.16,
-      (isRifle ? -0.2 : tool ? -0.17 : -0.17) - by - reload * 0.12 - sw * 0.25 + this.swayY + back * 0.08 + slash * 0.03 - gone * 0.5,
-      (isRifle ? -0.52 : tool ? -0.46 : -0.4) + this.kick * this.kickAmp * 0.035 + back * 0.12 - fwd * 0.2 - stab * 0.22,
+      bx + this.swayX - slash * 0.16,
+      -by - reload * 0.12 - sw * 0.25 + this.swayY + back * 0.08 + slash * 0.03 - gone * 0.5,
+      this.kick * this.kickAmp * 0.035 + back * 0.12 - fwd * 0.2 - stab * 0.22,
     );
     this.vmRoot.rotation.set(
-      this.kick * this.kickAmp * 0.07 + reload * 0.5 + (this.hand === 'knife' ? -0.2 : 0) - back * 0.6 + fwd * 0.9 - stab * 0.3,
-      this.swayX * 2 + slash * 1.1 + (this.hand === 'knife' ? 0.25 : 0),
+      this.kick * this.kickAmp * 0.07 + reload * 0.5 - back * 0.6 + fwd * 0.9 - stab * 0.3,
+      this.swayX * 2 + slash * 1.1,
       reload * 0.4 + slash * 0.7,
     );
+    this.vm.arms.update(dt);
     const f = this.vm.flash;
     f.visible = this.flashT > 0 && this.hand === 'gun';
     if (f.visible) {
-      this.vmRoot.updateMatrix();
-      f.position.copy(this.vm.muzzle[w.def.gun]).applyMatrix4(this.vmRoot.matrix);
+      this.vmRoot.updateMatrixWorld(true);
+      this.vm.arms.muzzleWorld(w.def.gun, f.position);
       f.material.rotation = Math.random() * Math.PI * 2;
       this.vm.light.position.copy(f.position);
     }
