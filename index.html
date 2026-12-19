@@ -7,11 +7,11 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%2311151b%22/%3E%3Cpath d=%22M8 3v10M3 8h10%22 stroke=%22%23ff8a3d%22 stroke-width=%222%22/%3E%3C/svg%3E" />
 <meta name="claude:search" content="Breachpoint is a browser first-person tactical team shooter. Play rounds against AI bots in a sunny sandstone town with a rifle and pistol, first team to 7 rounds wins. Stylized low-poly look with quality presets and auto resolution so it runs smoothly on laptops." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet" />
 <style>
-:root{--a:#4f8dff;--d:#ff8a3d;--ink:#eef2f6;--bg:#11151b;--panel:rgba(14,18,24,.82)}
+:root{--a:#4f8dff;--d:#ff8a3d;--ink:#f4efe6;--dust:#9aa6b5;--sun:#e8b85c;--harbour:#0f1c2e;--bg:#0f1c2e;--panel:rgba(15,28,46,.84);--line:rgba(244,239,230,.14)}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif}
 #game{position:fixed;inset:0}
 #game canvas{display:block;width:100%;height:100%}
 h1,h2,.num,button{font-family:'Chakra Petch',Inter,sans-serif}
@@ -19,26 +19,98 @@ button{font-size:16px;font-weight:700;border:0;border-radius:6px;padding:12px 22
 button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
 button.ghost{background:rgba(255,255,255,.1)}
 button:disabled{opacity:.45;cursor:not-allowed}
-.overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:16px;background:radial-gradient(ellipse at 30% 20%,rgba(79,141,255,.25),transparent 60%),radial-gradient(ellipse at 80% 90%,rgba(255,138,61,.22),transparent 55%),rgba(10,13,18,.78);z-index:10}
+.overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(10,18,30,.55);z-index:10}
 .overlay.on{display:flex}
-.card{width:min(860px,100%);display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;background:var(--panel);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:28px}
-@media(max-width:720px){.card{grid-template-columns:minmax(0,1fr)}}
-h1{font-size:52px;line-height:1.05;margin:0 0 4px;letter-spacing:.5px}
-h1 b{color:var(--d)}
-.tag{opacity:.75;margin:0 0 20px}
 .btns{display:flex;flex-direction:column;gap:10px}
 .btns small{opacity:.6}
-label{display:grid;grid-template-columns:8.5em minmax(0,1fr);align-items:center;gap:10px;margin:0 0 12px}
 select,input[type=range]{width:100%;font-size:16px}
 select{background:#1d232c;color:var(--ink);border:1px solid #333c48;border-radius:6px;padding:8px;min-height:40px}
 input[type=range]{accent-color:var(--a)}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px;opacity:.85;margin-top:14px}
-kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radius:4px;padding:1px 6px;justify-self:start}
-#loadbar{display:none;margin-top:12px;font-size:14px;opacity:.85}#loadtrack{height:6px;background:rgba(255,255,255,.12);border-radius:3px;overflow:hidden;margin-bottom:6px}#loadfill{height:100%;width:0;background:var(--d);transition:width .2s}
-#hint{color:#ffd27a;min-height:1.5em;margin:8px 0 0}
-.mini{text-align:center;display:block;max-width:420px}
-.mini h2{font-size:40px;margin:0 0 6px}
-.mini .btns{margin-top:18px}
+kbd{font:600 13px Barlow,system-ui;background:#262d38;border:1px solid #3a4452;border-radius:4px;padding:1px 6px;justify-self:start}
+
+/* ---- menu: a rail on the left, the live map flying by behind, content on the right */
+#menu{padding:0;justify-content:flex-start;align-items:stretch;background:linear-gradient(90deg,rgba(10,18,30,.92) 0,rgba(10,18,30,.72) 340px,rgba(10,18,30,.18) 62%,rgba(10,18,30,.5))}
+.rail{width:300px;flex:none;display:flex;flex-direction:column;padding:34px 0 26px 34px}
+.logo{font:700 44px/0.95 'Chakra Petch',sans-serif;letter-spacing:-.5px;margin:0;display:flex;flex-direction:column;align-items:flex-start}
+.logo span:first-child{color:var(--ink)}
+.logo span:last-child{background:linear-gradient(90deg,var(--a) 0 50%,var(--d) 50% 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.rail .sub{color:var(--dust);margin:10px 0 34px;font-size:15px;max-width:22ch}
+.rail nav{display:flex;flex-direction:column;gap:2px}
+.tab{all:unset;cursor:pointer;font:600 21px/1 'Chakra Petch',sans-serif;color:var(--dust);padding:12px 0 12px 16px;border-left:3px solid transparent;transition:color .15s,border-color .15s}
+.tab:hover{color:var(--ink)}
+.tab[aria-selected=true]{color:var(--ink);border-left-color:var(--sun)}
+.tab:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.tab small{display:block;font:500 13px Barlow,system-ui;color:var(--dust);margin-top:5px}
+.rail .foot{margin-top:auto;color:var(--dust);font-size:14px;max-width:24ch}
+.stage{flex:1;display:flex;align-items:flex-end;justify-content:flex-end;padding:34px 40px 34px 20px;min-width:0}
+.pane{display:none;width:min(780px,100%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:26px 28px;backdrop-filter:blur(6px)}
+.pane.on{display:block}
+.pane h2{font:700 26px 'Chakra Petch',sans-serif;margin:0 0 4px}
+.pane .lead{color:var(--dust);margin:0 0 18px}
+.maps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:20px}
+.mapc{all:unset;cursor:pointer;display:block;border-radius:10px;padding:10px;background:rgba(244,239,230,.04);border:2px solid transparent;transition:border-color .15s,background .15s}
+.mapc:hover{background:rgba(244,239,230,.08)}
+.mapc:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.mapc[aria-checked=true]{border-color:var(--sun);background:rgba(232,184,92,.08)}
+.mapc canvas{display:block;width:100%;aspect-ratio:16/10;border-radius:6px;background:#122238}
+.mapc b{display:flex;justify-content:space-between;align-items:baseline;font:700 20px 'Chakra Petch',sans-serif;margin:10px 2px 2px}
+.mapc b i{font:600 13px Barlow,system-ui;font-style:normal;color:var(--sun);visibility:hidden}
+.mapc[aria-checked=true] b i{visibility:visible}
+.mapc span{display:block;color:var(--dust);font-size:14px;margin:0 2px;line-height:1.35}
+.opts{display:flex;flex-wrap:wrap;gap:16px 28px;margin-bottom:22px}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+legend{font-weight:600;font-size:14px;color:var(--dust);padding:0;margin-bottom:6px}
+.seg{display:inline-flex;background:rgba(0,0,0,.28);border-radius:8px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg label{position:relative;cursor:pointer}
+.seg input{position:absolute;opacity:0;inset:0;cursor:pointer;margin:0}
+.seg span{display:block;padding:8px 14px;border-radius:6px;font:600 15px 'Chakra Petch',sans-serif;color:var(--dust);transition:background .12s,color .12s}
+.seg input:checked+span{background:var(--ink);color:var(--harbour)}
+.seg input:focus-visible+span{outline:2px solid var(--sun);outline-offset:1px}
+.go{display:flex;align-items:center;justify-content:flex-end;gap:18px}
+.go p{margin:0;color:var(--sun);font-size:14px;flex:1}
+#play{font-size:20px;padding:14px 30px;background:var(--sun);color:var(--harbour);border-radius:8px}
+#play:hover:not(:disabled){filter:brightness(1.08)}
+.rows{display:grid;gap:16px}
+.row{display:grid;grid-template-columns:10em minmax(0,1fr);align-items:center;gap:14px}
+.row>span{font-weight:600}
+.row small{grid-column:2;color:var(--dust);margin-top:-8px;font-size:13px}
+.range{display:flex;align-items:center;gap:12px}.range output{font:600 15px 'Chakra Petch';min-width:3ch;text-align:right}
+input[type=range]{width:100%;accent-color:var(--sun)}
+.knives{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.knives label{cursor:pointer;display:flex;gap:10px;align-items:center;padding:10px;border-radius:8px;background:rgba(244,239,230,.04);border:2px solid transparent;position:relative}
+.knives input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.knives label:has(input:checked){border-color:var(--sun);background:rgba(232,184,92,.08)}
+.knives label:has(input:focus-visible){outline:2px solid var(--ink)}
+.knives i{width:30px;height:30px;border-radius:50%;flex:none;border:2px solid rgba(255,255,255,.25)}
+.knives b{display:block;font:600 16px 'Chakra Petch'}.knives small{display:block;color:var(--dust);font-size:12px;line-height:1.3}
+.keys{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:8px 14px;font-size:15px}
+.keys span{color:var(--ink)}
+@media(max-width:860px){#menu{flex-direction:column;overflow:auto}.rail{width:auto;padding:22px}.rail nav{flex-direction:row;flex-wrap:wrap}.tab{border-left:0;border-bottom:3px solid transparent;padding:8px 10px}.tab[aria-selected=true]{border-bottom-color:var(--sun)}.tab small{display:none}.rail .foot{display:none}.stage{padding:0 16px 16px}.keys{grid-template-columns:auto 1fr}}
+
+/* ---- loading screen: the map's plan draws itself in as files arrive */
+#loading{position:fixed;inset:0;z-index:20;display:none;background:var(--harbour);color:var(--ink)}
+#loading.on{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:center;gap:40px;padding:6vh 6vw}
+#loadplan{width:100%;aspect-ratio:16/10;display:block}
+#loading .lt{max-width:440px}
+#loading .lbl{opacity:1;color:var(--dust);font-size:15px;margin:0}
+#loadname{font:700 clamp(48px,8vw,104px)/0.92 'Chakra Petch',sans-serif;margin:6px 0 10px;letter-spacing:-1px}
+#loadblurb{color:var(--dust);margin:0 0 28px;font-size:17px;max-width:34ch}
+.lbar{height:4px;background:rgba(244,239,230,.12);border-radius:2px;overflow:hidden}
+#loadfill{display:block;height:100%;width:0;background:var(--sun);transition:width .25s}
+#loadtext{margin:10px 0 0;font:600 15px 'Chakra Petch';color:var(--ink)}
+#loadtip{margin:34px 0 0;color:var(--dust);font-size:15px;max-width:38ch;min-height:3em}
+#loadtip b{color:var(--ink);font-weight:600}
+@media(max-width:860px){#loading.on{grid-template-columns:1fr;gap:16px;align-content:center}}
+
+/* ---- pause and match end */
+.mini{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px 32px;width:min(420px,100%)}
+.mini h2{font:700 40px 'Chakra Petch',sans-serif;margin:0 0 4px}
+.mini p{color:var(--dust);margin:0}
+.mini .btns{margin-top:22px}
+.mini .btns button:first-child{background:var(--sun);color:var(--harbour)}
+#overScore{font:700 30px 'Chakra Petch',sans-serif;color:var(--ink)!important;margin:4px 0 2px!important}
+#overScore .a{color:var(--a)}#overScore .d{color:var(--d)}
 /* HUD */
 #hud{display:none;pointer-events:none;position:fixed;inset:0;z-index:5;text-shadow:0 1px 2px rgba(0,0,0,.6)}
 #cross{--gap:4px;--len:7px;--th:2px;--col:#5dffb4;position:absolute;left:50%;top:50%}
@@ -97,7 +169,7 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
 #board td,#board th{padding:3px 8px}
 #board tr.dead{opacity:.45}#board tr.me td:first-child{font-weight:700}
 #money{position:absolute;top:190px;left:16px;font:700 22px 'Chakra Petch';color:#9fe28a}
-#money small{display:block;font:600 12px Inter,system-ui;color:#e8e8e8;opacity:.75}
+#money small{display:block;font:600 12px Barlow,system-ui;color:#e8e8e8;opacity:.75}
 #hpbox .sep{width:1px;height:26px;background:rgba(255,255,255,.25);margin:0 6px;align-self:center}
 #hpbox .meter{width:70px;height:4px;background:rgba(255,255,255,.2);align-self:center;border-radius:2px;overflow:hidden}
 #hpbox .meter b{display:block;height:100%;background:#e8e8e8}
@@ -108,7 +180,7 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
 #slots #kit{opacity:.9;color:#8fd0ff;font-size:12px}
 #flashov{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:5}
 #smokeov{position:absolute;inset:0;background:radial-gradient(circle,rgba(196,192,184,.9),rgba(176,172,164,1));opacity:0;pointer-events:none}
-#slots kbd{font:600 11px Inter,system-ui;opacity:.7}
+#slots kbd{font:600 11px Barlow,system-ui;opacity:.7}
 #prog{display:none;position:absolute;left:50%;top:62%;transform:translateX(-50%);width:260px;text-align:center;font-weight:700}
 #prog div{height:8px;background:rgba(0,0,0,.5);border-radius:4px;margin-top:6px;overflow:hidden}
 #prog b{display:block;height:100%;width:0;background:#ffd27a}
@@ -150,58 +222,109 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
 </div>
 
 <div class="overlay on" id="menu">
-  <div class="card">
-    <div>
-      <h1>Breach<b>point</b></h1>
-      <p class="tag">Tactical rounds in the browser. Breach team plants a charge, Hold team stops them. First to 7.</p>
-      <div class="btns">
-        <button id="play">Play vs AI</button>
-        <button class="ghost" disabled>Play with friends</button>
-        <small>Friends mode (host a match, share a code) comes in the next build.</small>
+  <aside class="rail">
+    <h1 class="logo" aria-label="Breachpoint"><span>Breach</span><span>point</span></h1>
+    <p class="sub">Five-a-side tactical rounds. First team to 7 wins.</p>
+    <nav role="tablist" aria-label="Menu">
+      <button class="tab" role="tab" aria-selected="true" data-tab="play">Play vs AI<small>Bots fill both teams</small></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="friends">Play with friends<small>Coming in a later build</small></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="loadout">Loadout<small>Knife finish</small></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="settings">Settings<small>Graphics, mouse, sound</small></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="controls">Controls</button>
+    </nav>
+    <p class="foot">You play Breach: get the charge to site A or B and plant it. Hold stops you.</p>
+  </aside>
+  <main class="stage">
+    <section class="pane on" id="tab-play" role="tabpanel">
+      <h2>Pick a map</h2>
+      <p class="lead">Both maps are original. Sites are marked in orange, your spawn in blue.</p>
+      <div class="maps" id="maps" role="radiogroup" aria-label="Map"></div>
+      <div class="opts">
+        <fieldset><legend>Bot skill</legend><div class="seg" id="difficulty">
+          <label><input type="radio" name="difficulty" value="easy" /><span>Easy</span></label>
+          <label><input type="radio" name="difficulty" value="normal" /><span>Normal</span></label>
+          <label><input type="radio" name="difficulty" value="hard" /><span>Hard</span></label></div></fieldset>
+        <fieldset><legend>Team size</legend><div class="seg" id="teamSize">
+          <label><input type="radio" name="teamSize" value="1" /><span>1 vs 1</span></label>
+          <label><input type="radio" name="teamSize" value="3" /><span>3 vs 3</span></label>
+          <label><input type="radio" name="teamSize" value="5" /><span>5 vs 5</span></label></div></fieldset>
       </div>
-      <div id="loadbar"><div id="loadtrack"><div id="loadfill"></div></div><span id="loadtext"></span></div>
-      <p id="hint"></p>
+      <div class="go"><p id="hint"></p><button id="play">Play Sunhold</button></div>
+    </section>
+    <section class="pane" id="tab-friends" role="tabpanel">
+      <h2>Play with friends</h2>
+      <p class="lead">Host a match, send your friends a short code, and bots fill any empty slots. This mode is the next big build, so it isn't playable yet.</p>
+    </section>
+    <section class="pane" id="tab-loadout" role="tabpanel">
+      <h2>Knife finish</h2>
+      <p class="lead">Shows on your karambit in first person and on your character.</p>
+      <div class="knives" id="knifeSkin" role="radiogroup" aria-label="Knife finish"></div>
+    </section>
+    <section class="pane" id="tab-settings" role="tabpanel">
+      <h2>Settings</h2>
+      <p class="lead">Saved in this browser.</p>
+      <div class="rows">
+        <div class="row"><span>Graphics</span><div class="seg" id="quality">
+          <label><input type="radio" name="quality" value="low" /><span>Low</span></label>
+          <label><input type="radio" name="quality" value="medium" /><span>Medium</span></label>
+          <label><input type="radio" name="quality" value="high" /><span>High</span></label>
+          <label><input type="radio" name="quality" value="ultra" /><span>Ultra</span></label></div>
+          <small>High suits most laptops. Ultra is for strong graphics cards.</small></div>
+        <div class="row"><span>Auto resolution</span><div class="seg" id="autoRes">
+          <label><input type="radio" name="autoRes" value="1" /><span>On</span></label>
+          <label><input type="radio" name="autoRes" value="0" /><span>Off</span></label></div>
+          <small>Lowers the render scale when frames slow down, so the game stays smooth.</small></div>
+        <div class="row"><span>Mouse sensitivity</span><div class="range"><input type="range" id="sensitivity" min="0.2" max="3" step="0.05" value="1" aria-label="Mouse sensitivity" /><output id="sensOut">1.00</output></div></div>
+        <div class="row"><span>Volume</span><div class="range"><input type="range" id="volume" min="0" max="1" step="0.05" value="0.6" aria-label="Volume" /><output id="volOut">60</output></div></div>
+      </div>
+    </section>
+    <section class="pane" id="tab-controls" role="tabpanel">
+      <h2>Controls</h2>
+      <p class="lead">Press Esc any time to pause.</p>
       <div class="keys">
-        <kbd>WASD</kbd><span>Move</span>
+        <kbd>W A S D</kbd><span>Move</span>
         <kbd>Mouse</kbd><span>Aim, left click to shoot</span>
-        <kbd>Shift</kbd><span>Walk (steadier aim)</span>
+        <kbd>Right click</kbd><span>Scope (sniper), heavy stab (knife)</span>
+        <kbd>Shift</kbd><span>Walk, steadier aim</span>
         <kbd>C</kbd><span>Crouch</span>
         <kbd>Space</kbd><span>Jump</span>
         <kbd>R</kbd><span>Reload</span>
-        <kbd>1 / 2 / Q</kbd><span>Rifle, pistol, swap</span>
-        <kbd>B</kbd><span>Buy menu (start of round)</span>
-        <kbd>E</kbd><span>Plant or defuse the charge (hold)</span>
+        <kbd>1 2 3 4</kbd><span>Main gun, pistol, knife, grenades</span>
+        <kbd>Q</kbd><span>Swap to last weapon</span>
+        <kbd>B</kbd><span>Buy menu, early in the round</span>
+        <kbd>E</kbd><span>Hold to plant or defuse</span>
         <kbd>Tab</kbd><span>Scoreboard</span>
-        <kbd>Esc</kbd><span>Pause</span>
       </div>
-    </div>
-    <div>
-      <h2 style="margin:0 0 14px;font-size:22px">Match settings</h2>
-      <label>Bots skill <select id="difficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select></label>
-      <label>Knife finish <select id="knifeSkin"></select></label>
-      <label>Team size <select id="teamSize"><option value="1">1 vs 1</option><option value="3">3 vs 3</option><option value="5" selected>5 vs 5</option></select></label>
-      <label>Graphics <select id="quality"><option value="low">Low (fastest)</option><option value="medium">Medium</option><option value="high" selected>High (recommended)</option><option value="ultra">Ultra (strong GPUs)</option></select></label>
-      <label>Auto resolution <select id="autoRes"><option value="1" selected>On (keeps fps smooth)</option><option value="0">Off</option></select></label>
-      <label>Sensitivity <input type="range" id="sensitivity" min="0.2" max="3" step="0.05" value="1" /></label>
-      <label>Volume <input type="range" id="volume" min="0" max="1" step="0.05" value="0.6" /></label>
-      <p class="lbl">Auto resolution lowers the render scale when frames slow down, so the game stays smooth. The fps counter is in the bottom left.</p>
-    </div>
+    </section>
+  </main>
+</div>
+
+<div id="loading" class="on" role="status" aria-live="polite">
+  <canvas id="loadplan" width="960" height="600" aria-hidden="true"></canvas>
+  <div class="lt">
+    <p class="lbl" id="loadwhat">Loading map</p>
+    <h1 id="loadname">Sunhold</h1>
+    <p id="loadblurb"></p>
+    <div class="lbar"><b id="loadfill"></b></div>
+    <p id="loadtext">Starting up</p>
+    <p id="loadtip"></p>
   </div>
 </div>
 
 <div class="overlay" id="pause">
-  <div class="card mini">
+  <div class="mini">
     <h2>Paused</h2>
-    <p id="pauseHint" class="lbl">Click Resume to grab the mouse again.</p>
+    <p id="pauseHint">Click Resume to grab the mouse again.</p>
     <div class="btns"><button id="resume">Resume</button><button class="ghost" id="quit">Quit to menu</button></div>
   </div>
 </div>
 
 <div class="overlay" id="over">
-  <div class="card mini">
+  <div class="mini">
     <h2 id="overTitle">Victory</h2>
     <p id="overScore"></p>
-    <div class="btns"><button id="again">Play again</button><button class="ghost" id="toMenu">Menu</button></div>
+    <p id="overMap"></p>
+    <div class="btns"><button id="again">Play again</button><button class="ghost" id="toMenu">Back to menu</button></div>
   </div>
 </div>
 

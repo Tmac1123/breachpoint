@@ -195,7 +195,9 @@ export class Bot extends Agent {
           this.target = best;
           this.react = this.diff.reaction * (0.75 + Math.random() * 0.5);
           // holders watching an angle for a long time react slower to the first peek
-          if (this.team === 'defend' && this.alertAge > 6) this.react += 0.35;
+          if (this.team === 'defend' && this.alertAge > 4) this.react += 0.35;
+          // attackers move in expecting a fight, so they are a touch quicker on the trigger
+          if (this.team === 'attack') this.react *= 0.7;
           this.alertAge = 0;
           this.errYaw = (Math.random() * 2 - 1) * this.diff.aimError;
           this.errPitch = (Math.random() * 2 - 1) * this.diff.aimError * 0.6;

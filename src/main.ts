@@ -5,8 +5,9 @@ import { Effects } from './effects';
 import { Graphics, Quality, SUN_DIR } from './graphics';
 import { Hud } from './hud';
 import { Input } from './input';
-import { applySurfaces, buildMap, BuiltMap } from './map';
-import { loadSurfaces } from './textures';
+import { applySurfaces, buildMap, BuiltMap, MAPS } from './map';
+import { drawPlan, nextTip } from './ui';
+import { loadSurfaces, type SurfaceSet } from './textures';
 import { loadModels } from './assets';
 import { Match, Settings, WIN_ROUNDS } from './match';
 
@@ -14,11 +15,12 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 // ---- settings (remembered per browser) ----
 const KEY = 'breachpoint.settings.v1';
-const defaults: Settings = { difficulty: 'normal', teamSize: 5, sensitivity: 1, quality: 'high', autoRes: true, volume: 0.6, knifeSkin: 'standard' };
+const defaults: Settings = { difficulty: 'normal', teamSize: 5, sensitivity: 1, quality: 'high', autoRes: true, volume: 0.6, knifeSkin: 'standard', map: 'sunhold' };
 function loadSettings(): Settings {
   try {
     const s = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') } as Settings;
     if (!['low', 'medium', 'high', 'ultra'].includes(s.quality)) s.quality = 'high';
+    if (!MAPS.some((m) => m.id === s.map)) s.map = defaults.map;
     return s;
   } catch { return { ...defaults }; }
 }
@@ -26,31 +28,65 @@ function saveSettings(s: Settings) {
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* storage may be blocked */ }
 }
 const settings = loadSettings();
-// ?q=low|medium|high|ultra forces a preset (handy for comparisons)
-const forced = new URLSearchParams(location.search).get('q');
+// ?q=low|medium|high|ultra forces a preset (handy for comparisons); ?map=<id> picks a map
+const params = new URLSearchParams(location.search);
+const forced = params.get('q');
 if (forced && ['low', 'medium', 'high', 'ultra'].includes(forced)) settings.quality = forced as Quality;
+if (MAPS.some((m) => m.id === params.get('map'))) settings.map = params.get('map')!;
+const mapDef = () => MAPS.find((m) => m.id === settings.map) ?? MAPS[0];
 
-$<HTMLSelectElement>('difficulty').value = settings.difficulty;
-$<HTMLSelectElement>('teamSize').value = String(settings.teamSize);
-$<HTMLSelectElement>('quality').value = settings.quality;
-$<HTMLSelectElement>('autoRes').value = settings.autoRes ? '1' : '0';
+const radio = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]:checked`)?.value ?? '';
+const setRadio = (name: string, v: string) => document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`).forEach((i) => (i.checked = i.value === v));
+
+// knife finishes
+$('knifeSkin').innerHTML = KNIFE_SKINS.map((k) => `<label><input type="radio" name="knifeSkin" value="${k.id}" /><i style="background:linear-gradient(135deg,${k.sw[0]} 0 55%,${k.sw[1]} 55%)"></i><span><b>${k.name}</b><small>${k.blurb}</small></span></label>`).join('');
+// map cards: plan drawings made from each map's own layout data
+$('maps').innerHTML = MAPS.map((m) => `<button class="mapc" role="radio" data-map="${m.id}" aria-checked="false"><canvas width="440" height="275" aria-hidden="true"></canvas><b>${m.name}<i>Selected</i></b><span>${m.blurb}</span></button>`).join('');
+const mapCards = [...document.querySelectorAll<HTMLButtonElement>('.mapc')];
+function paintCards() {
+  for (const c of mapCards) {
+    const def = MAPS.find((m) => m.id === c.dataset.map)!;
+    c.setAttribute('aria-checked', String(def.id === settings.map));
+    drawPlan(c.querySelector('canvas')!, def);
+  }
+  playBtn.textContent = `Play ${mapDef().name}`;
+}
+
+setRadio('difficulty', settings.difficulty);
+setRadio('teamSize', String(settings.teamSize));
+setRadio('quality', settings.quality);
+setRadio('autoRes', settings.autoRes ? '1' : '0');
+setRadio('knifeSkin', KNIFE_SKINS.some((k) => k.id === settings.knifeSkin) ? settings.knifeSkin : 'standard');
 $<HTMLInputElement>('sensitivity').value = String(settings.sensitivity);
 $<HTMLInputElement>('volume').value = String(settings.volume);
-$('knifeSkin').innerHTML = KNIFE_SKINS.map((k) => `<option value="${k.id}">${k.name}</option>`).join('');
-$<HTMLSelectElement>('knifeSkin').value = KNIFE_SKINS.some((k) => k.id === settings.knifeSkin) ? settings.knifeSkin : 'standard';
+function showRanges() {
+  $('sensOut').textContent = settings.sensitivity.toFixed(2);
+  $('volOut').textContent = String(Math.round(settings.volume * 100));
+}
 
 function readSettings() {
-  settings.difficulty = $<HTMLSelectElement>('difficulty').value as Settings['difficulty'];
-  settings.teamSize = Number($<HTMLSelectElement>('teamSize').value);
-  settings.quality = $<HTMLSelectElement>('quality').value as Quality;
-  settings.autoRes = $<HTMLSelectElement>('autoRes').value === '1';
+  settings.difficulty = (radio('difficulty') || settings.difficulty) as Settings['difficulty'];
+  settings.teamSize = Number(radio('teamSize') || settings.teamSize);
+  settings.quality = (radio('quality') || settings.quality) as Quality;
+  settings.autoRes = radio('autoRes') !== '0';
   settings.sensitivity = Number($<HTMLInputElement>('sensitivity').value);
   settings.volume = Number($<HTMLInputElement>('volume').value);
-  settings.knifeSkin = $<HTMLSelectElement>('knifeSkin').value as KnifeSkin;
+  settings.knifeSkin = (radio('knifeSkin') || settings.knifeSkin) as KnifeSkin;
   saveSettings(settings);
+  showRanges();
   applyGraphics();
 }
-for (const f of ['difficulty', 'teamSize', 'quality', 'autoRes', 'sensitivity', 'volume', 'knifeSkin']) $(f).addEventListener('change', readSettings);
+document.querySelectorAll('#menu input').forEach((i) => i.addEventListener('change', readSettings));
+for (const id of ['sensitivity', 'volume']) $(id).addEventListener('input', readSettings);
+
+// tabs
+const tabs = [...document.querySelectorAll<HTMLButtonElement>('.tab')];
+function openTab(name: string) {
+  for (const t of tabs) t.setAttribute('aria-selected', String(t.dataset.tab === name));
+  document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.id === `tab-${name}`));
+  if (name === 'play') paintCards();
+}
+for (const t of tabs) t.addEventListener('click', () => openTab(t.dataset.tab!));
 
 // ---- world ----
 const host = $('game');
@@ -61,39 +97,83 @@ gfx.autoRes = settings.autoRes;
 const sfx = new Sfx();
 const input = new Input(host);
 let map: BuiltMap | null = null;
+let builtId = '';
 let fx: Effects | null = null;
 let hud: Hud | null = null;
 let texSize = 0;
 let loading: Promise<void> | null = null;
+let surfaces: SurfaceSet | null = null;
 
 const playBtn = $<HTMLButtonElement>('play');
-function setLoading(text: string | null, frac = 0) {
-  $('loadbar').style.display = text ? 'block' : 'none';
-  $('loadtext').textContent = text ?? '';
-  $('loadfill').style.width = `${Math.round(frac * 100)}%`;
+
+// ---- loading screen: the plan of the map being loaded draws itself in with progress
+const load = { on: true, def: mapDef(), target: 0, shown: 0, tipT: 0 };
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function setLoading(text: string | null, frac = 0, what = 'Loading map') {
+  load.on = !!text;
+  $('loading').classList.toggle('on', load.on);
   playBtn.disabled = !!text;
+  if (!text) return;
+  if (load.def !== mapDef()) { load.def = mapDef(); load.shown = 0; }
+  load.target = frac;
+  $('loadwhat').textContent = what;
+  $('loadname').textContent = load.def.name;
+  $('loadblurb').textContent = load.def.blurb;
+  $('loadtext').textContent = text;
+  $('loadfill').style.width = `${Math.round(frac * 100)}%`;
+}
+function tickLoading(dt: number) {
+  if (!load.on) return;
+  load.shown = calm ? load.target : load.shown + (load.target - load.shown) * Math.min(1, dt * 5);
+  drawPlan($<HTMLCanvasElement>('loadplan'), load.def, load.shown);
+  load.tipT -= dt;
+  if (load.tipT <= 0) { $('loadtip').innerHTML = nextTip(); load.tipT = 6; }
+}
+
+function disposeMap(m: BuiltMap) {
+  scene.remove(m.group);
+  m.group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry.dispose();
+    for (const mat of [mesh.material].flat()) {
+      const t = (mat as THREE.MeshStandardMaterial).map;
+      if (t instanceof THREE.CanvasTexture) t.dispose();
+      mat.dispose();
+    }
+  });
 }
 
 /** Generate textures for the current preset (in workers), then build or update the map. */
 function prepareWorld(): Promise<void> {
   const size = gfx.preset.tex;
-  if (map && size === texSize) return Promise.resolve();
+  const def = mapDef();
+  if (map && size === texSize && builtId === def.id) return Promise.resolve();
   const job = (async () => {
-    setLoading('Painting the town…', 0);
+    setLoading('Painting the town', 0.02);
     const modelsReady = loadModels();
-    const S = await loadSurfaces(size, gfx.preset.aniso, (d, t) => setLoading(`Painting the town… ${d}/${t}`, d / t));
-    setLoading('Suiting up…', 1);
+    if (!surfaces || size !== texSize) {
+      surfaces = await loadSurfaces(size, gfx.preset.aniso, (d, t) => setLoading(`Painting the town: ${d} of ${t} surfaces`, 0.05 + 0.75 * (d / t)));
+    }
+    setLoading('Suiting up', 0.85);
     await modelsReady;
-    texSize = size;
-    if (!map) {
-      map = buildMap(S, gfx.preset.extra);
+    await new Promise((r) => setTimeout(r, 30)); // let the bar paint before the build blocks
+    if (!map || builtId !== mapDef().id) {
+      setLoading('Building the streets', 0.92);
+      await new Promise((r) => setTimeout(r, 30));
+      if (map) disposeMap(map);
+      map = buildMap(mapDef(), surfaces, gfx.preset.extra);
+      builtId = mapDef().id;
       scene.add(map.group);
-      fx = new Effects(scene);
+      fx ??= new Effects(scene);
       hud = new Hud(map.world.boxes);
       gfx.setQuality(settings.quality); // refresh materials and anisotropy for the new meshes
     } else {
-      applySurfaces(map, S);
+      applySurfaces(map, surfaces);
     }
+    texSize = size;
+    setLoading('Ready', 1);
+    await new Promise((r) => setTimeout(r, calm ? 0 : 350));
     setLoading(null);
   })();
   job.catch((e) => {
@@ -113,6 +193,17 @@ function applyGraphics() {
   gfx.autoRes = settings.autoRes;
   if (!settings.autoRes && gfx.scale !== 1) { gfx.scale = 1; gfx.resize(); }
 }
+
+for (const c of mapCards) c.addEventListener('click', async () => {
+  if (settings.map === c.dataset.map) return;
+  settings.map = c.dataset.map!;
+  saveSettings(settings);
+  paintCards();
+  if (loading) await loading;
+  prepareWorld();
+});
+showRanges();
+paintCards();
 prepareWorld();
 
 let match: Match | null = null;
@@ -142,7 +233,8 @@ async function startMatch() {
   match.onOver = (won) => {
     input.unlock();
     $('overTitle').textContent = won ? 'Victory' : 'Defeat';
-    $('overScore').textContent = `Breach ${match!.score.attack} – ${match!.score.defend} Hold · first to ${WIN_ROUNDS}`;
+    $('overScore').innerHTML = `<span class="a">${match!.score.attack}</span> to <span class="d">${match!.score.defend}</span>`;
+    $('overMap').textContent = `Breach against Hold on ${mapDef().name}. First to ${WIN_ROUNDS} rounds.`;
     show('over', true);
     h.show(false);
   };
@@ -206,6 +298,7 @@ function frame() {
   requestAnimationFrame(frame);
   const raw = clock.getDelta();
   const dt = Math.min(0.05, raw);
+  tickLoading(dt);
   if (match) {
     if (!paused) {
       match.update(dt, input);
@@ -217,8 +310,9 @@ function frame() {
     gfx.render(p.camera, p.alive ? { scene: p.vmScene, camera: p.vmCamera } : undefined);
   } else {
     menuT += dt * 0.04;
-    menuCam.position.set(Math.cos(menuT) * 26, 9 + Math.sin(menuT * 0.7) * 2, Math.sin(menuT) * 18);
-    menuCam.lookAt(0, 1.5, 0);
+    const b = mapDef().bounds, cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+    menuCam.position.set(cx + Math.cos(menuT) * 24, 12 + Math.sin(menuT * 0.7) * 2, cz + Math.sin(menuT) * 16);
+    menuCam.lookAt(cx, 1.5, cz);
     gfx.render(menuCam);
   }
   input.endFrame();
@@ -226,4 +320,4 @@ function frame() {
 frame();
 
 // handle for automated smoke tests and debugging in the console
-(window as unknown as Record<string, unknown>).__bp = { get match() { return match; }, input, get paused() { return paused; }, gfx, fx, THREE };
+(window as unknown as Record<string, unknown>).__bp = { get match() { return match; }, input, get paused() { return paused; }, gfx, fx, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { models, type PropId } from './assets';
 import type { World } from './physics';
+import type { PropLayout } from './maps/types';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** Facade info the map hands over so wall props line up with windows. */
@@ -14,6 +15,7 @@ export interface PropCtx {
   curbH: number;
   sidewalk: number;
   map: { minX: number; maxX: number; minZ: number; maxZ: number };
+  layout: PropLayout;
 }
 
 interface Place { x: number; y: number; z: number; ry?: number; s?: number }
@@ -92,10 +94,10 @@ export function placeProps(c: PropCtx) {
   instanced('acunit', ac, root);
 
   // stone planters with flowering bushes on the sidewalks and by the lane walls
-  const pl: [number, number][] = [[-20, 29.15], [-2, 29.15], [16, 29.15], [-18, -29.15], [2, -29.15], [43.2, 20], [-43.2, -22], [-26, 8.7], [26, -8.7]];
+  const pl = c.layout.planters;
   const planters: Place[] = [], bushes: Place[] = [];
   for (const [x, z] of pl) {
-    const y = Math.abs(z) > map.maxZ - c.sidewalk ? c.curbH : 0;
+    const y = z > map.maxZ - c.sidewalk || z < map.minZ + c.sidewalk ? c.curbH : 0;
     planters.push({ x, y, z, s: 0.72, ry: Math.abs(x) > 40 ? Math.PI / 2 : 0 });
     bushes.push({ x, y: y + 0.36, z, s: 0.62, ry: x * 1.7 });
     block(x, z, 0.72, 0.72, y + 0.45);
@@ -105,7 +107,7 @@ export function placeProps(c: PropCtx) {
 
   // shade trees in railed planters in both spawns
   const trees: Place[] = [], rails: Place[] = [];
-  for (const [x, z] of [[-40, 21], [-40, -21], [41, 22.5], [41, -22.5]]) {
+  for (const [x, z] of c.layout.trees) {
     rails.push({ x, y: 0, z, s: 1.1 });
     trees.push({ x, y: 0.3, z, s: 0.95, ry: x + z });
     block(x, z, 1.05, 0.95, 0.55);
@@ -116,16 +118,15 @@ export function placeProps(c: PropCtx) {
 
   // street lamps along the curbs
   const lamps: Place[] = [];
-  for (const [x, side] of [[-30, 1], [-10, 1], [30, 1], [-30, -1], [-6, -1], [16, -1], [34, -1]] as [number, number][]) {
-    const z = side * (map.maxZ - c.sidewalk + 0.35);
+  for (const [x, side] of c.layout.lamps) {
+    const z = side > 0 ? map.maxZ - c.sidewalk + 0.35 : map.minZ + c.sidewalk - 0.35;
     lamps.push({ x, y: c.curbH, z, s: 4, ry: side > 0 ? 0 : Math.PI });
     block(x, z, 0.16, 0.16, 4.4, c.curbH);
   }
   instanced('lamp', lamps, root);
 
   // parked cars along the curbs: cover in the lanes
-  const cars: [PropId, number, number, number][] = [['car1', -24, 27.05, Math.PI / 2], ['car2', -12, -27.2, -Math.PI / 2 + 0.06]];
-  for (const [id, x, z, ry] of cars) {
+  for (const [id, x, z, ry] of c.layout.cars) {
     instanced(id, [{ x, y: 0, z, ry }], root);
     const long = Math.abs(Math.sin(ry)) > 0.7;
     const L = id === 'car1' ? 2.1 : 1.65, W = id === 'car1' ? 0.9 : 0.82;
@@ -164,7 +165,7 @@ export function placeProps(c: PropCtx) {
   if (!c.extra) return;
   // palms rising behind the rooftops
   const palms: Place[] = [];
-  for (const [x, z, s] of [[-30, 40, 3.4], [-4, 41, 3.0], [24, 40, 3.6], [-16, -41, 3.2], [12, -40, 3.5], [36, -41, 3.0], [55, 12, 3.4], [-55, -8, 3.3]]) palms.push({ x, y: 0, z, s, ry: x * 0.37 });
+  for (const [x, z, s] of c.layout.palms) palms.push({ x, y: 0, z, s, ry: x * 0.37 });
   instanced('palm', palms, root, false);
   // tall grass tufts at wall bases
   const grass: Place[] = [];
@@ -172,8 +173,9 @@ export function placeProps(c: PropCtx) {
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   for (let i = 0; i < 34; i++) {
     const r = rnd();
-    if (r < 0.5) grass.push({ x: (rnd() < 0.5 ? -1 : 1) * (5 + rnd() * 20), y: 0, z: (rnd() < 0.5 ? -1 : 1) * (10 + (rnd() < 0.5 ? -0.65 : 0.65)), s: 0.35 + rnd() * 0.25, ry: rnd() * 6 });
-    else grass.push({ x: (rnd() < 0.5 ? -1 : 1) * (map.maxX - 0.6), y: 0, z: (rnd() * 2 - 1) * 26, s: 0.35 + rnd() * 0.3, ry: rnd() * 6 });
+    const zr = (map.maxZ - map.minZ) / 2 - 4, zc = (map.maxZ + map.minZ) / 2;
+    if (r < 0.4) grass.push({ x: map.minX + 2 + rnd() * (map.maxX - map.minX - 4), y: 0, z: map.maxZ - c.sidewalk - 0.35, s: 0.35 + rnd() * 0.25, ry: rnd() * 6 });
+    else grass.push({ x: (rnd() < 0.5 ? map.minX + 0.6 : map.maxX - 0.6), y: 0, z: zc + (rnd() * 2 - 1) * zr, s: 0.35 + rnd() * 0.3, ry: rnd() * 6 });
   }
   instanced('grass', grass, root, false);
 }

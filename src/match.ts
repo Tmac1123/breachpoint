@@ -4,7 +4,7 @@ import { Bot, BotCtx, DIFFICULTY, DifficultyId } from './bot';
 import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
-import { BuiltMap, SITES, SPAWNS, type Site } from './map';
+import { BuiltMap, LANES, SITES, SPAWNS, type Site } from './map';
 import { available, botBuy, buy, CATS, earn, ITEMS, ItemId, type ItemCat, NADE_NAME, type NadeId, REWARD } from './economy';
 import { Grenades, GRAV, type Thrown } from './grenades';
 import { GUNS, type GunId } from './weapons';
@@ -22,6 +22,7 @@ export interface Settings {
   autoRes: boolean;
   volume: number;
   knifeSkin: KnifeSkin;
+  map: string;
 }
 
 export const WIN_ROUNDS = 7;
@@ -161,7 +162,7 @@ export class Match {
     const p = this.player;
     if (!p.alive) return false;
     if (this.state === 'freeze') return true;
-    return this.state === 'live' && this.roundClock < BUY_WINDOW && Math.abs(p.pos.x - SPAWNS.attack[0][0]) < 9;
+    return this.state === 'live' && this.roundClock < BUY_WINDOW && Math.hypot(p.pos.x - SPAWNS.attack[0][0], p.pos.z - SPAWNS.attack[0][1]) < 11;
   }
 
   playerBuy(id: ItemId) {
@@ -313,9 +314,13 @@ export class Match {
     const [px, pz] = SPAWNS.attack[0];
     this.player.respawn(px, pz, -Math.PI / 2);
     for (const b of this.bots) botBuy(b);
-    // attackers push one side together, with one player watching mid
-    const main = Math.random() < 0.5 ? 0 : 2;
-    const lanes = [main, main, 1, main, main, 1];
+    // attackers push one site together, with one player on another route
+    const site = SITES[Math.random() < 0.5 ? 0 : 1];
+    const toSite = LANES.map((l) => Math.min(...l.map(([x, z]) => Math.hypot(x - site.x, z - site.z))) < site.r + 4);
+    const mainL = shuffle(LANES.map((_, i) => i).filter((i) => toSite[i]));
+    const otherL = shuffle(LANES.map((_, i) => i).filter((i) => !toSite[i]));
+    const main = mainL[0];
+    const lanes = [mainL[0], mainL[1 % mainL.length], otherL[0] ?? main, mainL[0], mainL[1 % mainL.length], otherL[1 % Math.max(1, otherL.length)] ?? main];
     const holds = shuffle([...Array(10).keys()]);
     let ai = 0, di = 0;
     for (const b of this.bots) {
@@ -333,12 +338,12 @@ export class Match {
     }
     // hand the charge to one attacker
     const attackers = this.agents.filter((a) => a.team === 'attack');
-    const onMain = attackers.filter((a) => !(a instanceof Bot) || a.lane === main);
+    const onMain = attackers.filter((a) => !(a instanceof Bot) || toSite[a.lane]);
     const carrier = onMain[Math.floor(Math.random() * onMain.length)];
     carrier.carrying = true;
     const c = this.charge;
     c.state = 'carried'; c.carrier = carrier; c.progress = 0; c.worker = null; c.timer = 0;
-    c.site = main === 0 ? SITES[0] : SITES[1];
+    c.site = site;
     this.buyOpen = false;
     this.hud.message(`Round ${this.round}`, 'Get ready');
     this.hud.spectate(null);
@@ -683,7 +688,8 @@ export class Match {
         const dot = _d.dot(_h);
         const facing = dot > 0.6 ? 1 : dot > 0.1 ? 0.6 : 0.18;
         let dur = 4.2 * facing * (0.35 + 0.65 * (1 - d / 40));
-        if (a.team === n.owner.team && a !== n.owner) dur *= 0.5;
+        // bots throw for their team and look away; a player's flash still catches teammates
+        if (a.team === n.owner.team && a !== n.owner) dur *= n.owner.isPlayer ? 0.5 : 0;
         if (dur < 0.25) continue;
         a.blind = Math.max(a.blind, dur);
         a.blindMax = a.blind;

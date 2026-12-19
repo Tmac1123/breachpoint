@@ -6,102 +6,30 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { SurfaceSet } from './textures';
 import type { SurfaceKey } from './texgen';
 
-/**
- * "Sunhold": an original three-lane sun-baked town map. Attackers spawn west, defenders east.
- * Everything is boxes so collision, line of sight and navigation stay cheap.
- */
+import { SUNHOLD } from './maps/sunhold';
+import { TIDEMARK } from './maps/tidemark';
+import type { Facade, Kit, MapDef, MatKey, Site } from './maps/types';
+export type { Site, MapDef } from './maps/types';
 
-export const MAP = { minX: -44, maxX: 44, minZ: -30, maxZ: 30 };
+/** Every playable map, in menu order. */
+export const MAPS: MapDef[] = [SUNHOLD, TIDEMARK];
 
-type Mat = 'outer' | 'brick' | 'concrete' | 'wood' | 'contBlue' | 'contRed' | 'contGreen' | 'metal';
+// The live map's data. These are module bindings, so importers always see the current map.
+export let CURRENT: MapDef = SUNHOLD;
+export let MAP = { ...SUNHOLD.bounds };
+export let SPAWNS = SUNHOLD.spawns;
+export let SITES: Site[] = SUNHOLD.sites;
+export let LANES = SUNHOLD.lanes;
+export let HOLDS = SUNHOLD.holds;
 
-interface BoxDef { x: number; z: number; w: number; d: number; h: number; m: Mat; y?: number }
-
-const B = (x: number, z: number, w: number, d: number, h: number, m: Mat, y = 0): BoxDef => ({ x, z, w, d, h, m, y });
-
-const DEFS: BoxDef[] = [
-  // outer walls (brick base, plaster upper band with windows)
-  B(0, MAP.maxZ + 0.5, 90, 1, 7.5, 'outer'),
-  B(0, MAP.minZ - 0.5, 90, 1, 7.5, 'outer'),
-  B(MAP.maxX + 0.5, 0, 1, 62, 7.5, 'outer'),
-  B(MAP.minX - 0.5, 0, 1, 62, 7.5, 'outer'),
-
-  // lane dividers (gap in the middle links the lanes)
-  B(-15, 10, 22, 1, 5, 'brick'), B(15, 10, 22, 1, 5, 'brick'),
-  B(-15, -10, 22, 1, 5, 'brick'), B(15, -10, 22, 1, 5, 'brick'),
-
-  // mid
-  B(0, 0, 6, 7, 3, 'concrete'),
-  // spawn gates: block spawn-to-spawn sightlines
-  B(-27, 0, 1, 10, 3.5, 'concrete'), B(27, 0, 1, 10, 3.5, 'concrete'),
-  B(-10, 3, 1.6, 1.6, 0.8, 'wood'), B(-10, 3, 1, 1, 0.8, 'wood', 0.8),
-  B(10, -3, 1.6, 1.6, 0.8, 'wood'), B(10, -3, 1, 1, 0.8, 'wood', 0.8),
-  B(-18, -5, 3, 1.2, 1.2, 'concrete'), B(18, 5, 3, 1.2, 1.2, 'concrete'),
-  B(0, 7.5, 1.4, 1.4, 1.4, 'wood'), B(0, -7.5, 1.4, 1.4, 1.4, 'wood'),
-
-  // north lane
-  B(-14, 22, 6, 6, 4, 'contGreen'),
-  B(-22, 14, 1.5, 1.5, 1.5, 'wood'),
-  B(-4, 16, 2, 2, 0.8, 'wood'), B(-3.4, 16.4, 1.2, 1.2, 1.2, 'wood', 0.8),
-  B(6, 25, 10, 2.6, 2.8, 'contRed'),
-  B(13, 16, 3, 7, 4, 'contBlue'),
-  B(22, 22, 1.5, 1.5, 1.5, 'wood'), B(22, 20.5, 1.5, 1.5, 0.8, 'wood'),
-
-  // south lane
-  B(-20, -20, 4, 9, 4, 'contRed'),
-  B(-8, -14, 1.5, 1.5, 1.5, 'wood'), B(-6.5, -14, 1.5, 1.5, 0.8, 'wood'),
-  B(-2, -24, 2.6, 8, 2.8, 'contBlue'),
-  B(10, -18, 2, 2, 0.8, 'wood'), B(10.5, -18.4, 1.2, 1.2, 1.2, 'wood', 0.8),
-  B(18, -24, 8, 3, 3, 'contGreen'),
-  B(24, -14, 1.5, 1.5, 1.5, 'wood'),
-
-  // attacker spawn cover
-  B(-34, 6, 2, 2, 1.2, 'wood'), B(-34, -6, 2, 2, 1.2, 'wood'),
-  B(-30, 18, 4, 1, 1.2, 'concrete'), B(-30, -18, 4, 1, 1.2, 'concrete'),
-
-  // defender side: low walls and stacks they hold behind
-  B(32, 0, 1, 8, 1.2, 'concrete'),
-  B(30, 16, 1, 6, 1.2, 'concrete'), B(30, -16, 1, 6, 1.2, 'concrete'),
-  B(38, 10, 2, 2, 2, 'wood'), B(38, -10, 2, 2, 2, 'wood'),
-  B(28, 26, 2.6, 6, 2.8, 'contBlue'), B(28, -26, 2.6, 6, 2.8, 'contRed'),
-];
-
-/** Barrels: [x, z, colorIndex]. Each gets a collision box. */
-const BARRELS: [number, number, number][] = [
-  [-8, 27.2, 0], [-7.3, 27.7, 1], [-8.7, 27.8, 0],
-  [4, -27.2, 2], [4.7, -26.7, 2],
-  [-6, -7.6, 1], [-5.3, -8.2, 0],
-  [40, 16, 0], [40.7, 16.6, 2], [41, -17, 1], [24.5, 27.4, 0],
-  [-41, 14, 2], [-40.4, 14.7, 0], [-41, -15, 1],
-];
-
-export const SPAWNS = {
-  attack: [[-40, 0], [-40, 3], [-40, -3], [-38, 6.5], [-38, -6.5], [-42, 2], [-42, -2]] as [number, number][],
-  defend: [[40, 0], [40, 3], [40, -3], [41, 6], [41, -6], [42, 2], [42, -2]] as [number, number][],
-};
-
-/** Charge sites the Breach team plants at. */
-export const SITES = [
-  { id: 'A', x: 35, z: 19.5, r: 4.5 },
-  { id: 'B', x: 35, z: -19.5, r: 4.5 },
-] as const;
-export type Site = (typeof SITES)[number];
-
-/** Lane routes for attackers (west to east). Points are XZ. */
-export const LANES: [number, number][][] = [
-  [[-30, 20], [-6, 18], [18, 22], [34, 20], [38, 6]], // north
-  [[-24, 6], [-12, -2], [0, 5.1], [12, 2], [24, 6], [38, 0]], // mid
-  [[-30, -20], [-10, -22], [8, -20], [22, -18], [34, -20], [38, -6]], // south
-];
-
-/** Spots defenders hold, each with the direction (XZ) they watch. */
-export const HOLDS: { p: [number, number]; look: [number, number] }[] = [
-  { p: [34, 3], look: [-1, 0] }, { p: [34, -3], look: [-1, 0] },
-  { p: [32, 18], look: [-1, 0] }, { p: [36, 22], look: [-1, -0.2] },
-  { p: [32, -18], look: [-1, 0] }, { p: [36, -22], look: [-1, 0.2] },
-  { p: [24, 6], look: [-1, 0] }, { p: [24, -6], look: [-1, 0] },
-  { p: [20, 14], look: [-1, 0] }, { p: [20, -14], look: [-1, 0] },
-];
+export function setMap(def: MapDef) {
+  CURRENT = def;
+  MAP = { ...def.bounds };
+  SPAWNS = def.spawns;
+  SITES = def.sites;
+  LANES = def.lanes;
+  HOLDS = def.holds;
+}
 
 /** BoxGeometry with UVs scaled to world size so textures tile at a constant density (0 keeps 0..1 per face). */
 function tiledBox(w: number, h: number, d: number, texScale: number): THREE.BufferGeometry {
@@ -127,8 +55,7 @@ export interface BuiltMap {
   materials: Partial<Record<SurfaceKey, THREE.MeshStandardMaterial[]>>;
 }
 
-type MatKey = SurfaceKey | 'glass' | 'iron' | 'beam' | 'lamp' | 'pot' | 'leaf' | 'bulb';
-const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 2.4, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1 };
+const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 2.4, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2 };
 
 const SIDEWALK = 1.7; // depth of the raised walkway along the north and south houses
 const CURB_H = 0.22;
@@ -137,7 +64,8 @@ const CURB_H = 0.22;
  * Build the map in the level-5 look: weathered sandstone and plaster houses with
  * shuttered windows, cornices, beams, sidewalks, cables, scaffolding and loose stones.
  */
-export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
+export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
+  setMap(def);
   const root = new THREE.Group();
   const phys = new World();
   const used: Partial<Record<SurfaceKey, THREE.MeshStandardMaterial[]>> = {};
@@ -156,7 +84,14 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
     bulb: new THREE.MeshStandardMaterial({ color: 0xfff0c8, emissive: 0xffd890, emissiveIntensity: 5 }),
     pot: new THREE.MeshStandardMaterial({ color: 0xb4583a, roughness: 0.85 }),
     leaf: new THREE.MeshStandardMaterial({ color: 0x5a7f34, roughness: 0.9 }),
+    awningB: texMat('awning', { side: THREE.DoubleSide, color: 0x9fc4ff }),
+    awningG: texMat('awning', { side: THREE.DoubleSide, color: 0xbfe0a0 }),
+    water: new THREE.MeshStandardMaterial({ color: 0x1f5a6e, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.92 }),
+    white: texMat('cream', { color: 0xffffff }),
+    blueDoor: texMat('door', { color: 0x6f9fe0 }),
+    tile: texMat('red', { color: 0xd98a5f }),
   };
+  for (const [k, hex] of Object.entries(def.tint ?? {}) as [MatKey, number][]) mats[k].color.multiply(new THREE.Color(hex));
 
   const buckets = new Map<MatKey, THREE.BufferGeometry[]>();
   const push = (m: MatKey, g: THREE.BufferGeometry) => {
@@ -187,7 +122,6 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
    * A facade face. The face lies in the plane at `face` along axis (x or z), spanning
    * [a0, a1] along the other axis, pointing toward `out` (+1/-1) along the face axis.
    */
-  interface Facade { axis: 'x' | 'z'; face: number; out: 1 | -1; a0: number; a1: number; base: number; h: number; m: MatKey; floors: number }
   // put a thin slab against a facade: depth t from the face, along-span [s0, s0+len], height y..y+hh
   const slab = (f: Facade, m: MatKey, t: number, s0: number, len: number, y: number, hh: number) => {
     const p0 = f.out > 0 ? f.face : f.face - t;
@@ -247,7 +181,7 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
   floor.receiveShadow = true;
   root.add(floor);
   phys.add(new THREE.Vector3(MAP.minX - 5, -2, MAP.minZ - 5), new THREE.Vector3(MAP.maxX + 5, 0, MAP.maxZ + 5));
-  for (const side of [1, -1]) {
+  for (const side of def.harbor ? [1] : [1, -1]) {
     const z0 = side > 0 ? MAP.maxZ - SIDEWALK : MAP.minZ;
     box('floor', MAP.minX, 0, z0, MAP.maxX - MAP.minX, CURB_H, SIDEWALK);
     box('sandDark', MAP.minX, 0, side > 0 ? z0 - 0.2 : z0 + SIDEWALK, MAP.maxX - MAP.minX, CURB_H + 0.02, 0.2);
@@ -256,8 +190,8 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
 
   // ---- map blocks
   let k = 0;
-  const houseMats: MatKey[] = ['sand', 'cream', 'red', 'sand', 'cream'];
-  for (const b of DEFS) {
+  const houseMats = def.houseMats;
+  for (const b of def.defs) {
     const y0 = b.y ?? 0;
     phys.add(new THREE.Vector3(b.x - b.w / 2, y0, b.z - b.d / 2), new THREE.Vector3(b.x + b.w / 2, y0 + b.h, b.z + b.d / 2));
     if (b.m === 'outer') {
@@ -287,6 +221,50 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
         s += seg;
         k++;
       }
+      continue;
+    }
+    if (b.m === 'quay') {
+      // open water edge: a stone quay with bollards; the collision box stays as an invisible rail
+      const x0 = b.x - b.w / 2, x1 = b.x + b.w / 2;
+      box('sandDark', x0, -1.6, b.z - b.d / 2 - 0.2, b.w, 1.62, 0.6);
+      for (let x = x0 + 2; x < x1; x += 6) { cyl('iron', x, 0, b.z - b.d / 2 + 0.25, 0.16, 0.55, 10); cyl('iron', x, 0.5, b.z - b.d / 2 + 0.25, 0.2, 0.08, 10); }
+      for (let x = x0 + 0.5; x < x1; x += 2.5) box('iron', x, 0, b.z - b.d / 2 + 0.05, 0.05, 1.05, 0.05);
+      box('iron', x0, 1.0, b.z - b.d / 2 + 0.04, b.w, 0.06, 0.07);
+      box('iron', x0, 0.55, b.z - b.d / 2 + 0.05, b.w, 0.03, 0.05);
+      const sea = new THREE.PlaneGeometry(400, 160);
+      sea.rotateX(-Math.PI / 2);
+      sea.translate(b.x, -0.9, b.z - b.d / 2 - 80.2);
+      push('water', sea);
+      continue;
+    }
+    if (b.m === 'house') {
+      // a block of houses inside the map, dressed on every face
+      const m = houseMats[(k + (b.c ?? 0)) % houseMats.length];
+      const floors = b.h >= 7 ? 2 : 1;
+      box(m, b.x - b.w / 2, 0, b.z - b.d / 2, b.w, b.h, b.d);
+      box(m, b.x - b.w / 2, b.h, b.z - b.d / 2, b.w, 0.6, 0.25);
+      box(m, b.x - b.w / 2, b.h, b.z + b.d / 2 - 0.25, b.w, 0.6, 0.25);
+      boxC('tile', b.x, b.h + 0.05, b.z, b.w - 0.6, 0.1, b.d - 0.6);
+      const sides: Facade[] = [
+        { axis: 'z', face: b.z + b.d / 2, out: 1, a0: b.x - b.w / 2, a1: b.x + b.w / 2, base: 0, h: b.h, m, floors },
+        { axis: 'z', face: b.z - b.d / 2, out: -1, a0: b.x - b.w / 2, a1: b.x + b.w / 2, base: 0, h: b.h, m, floors },
+        { axis: 'x', face: b.x + b.w / 2, out: 1, a0: b.z - b.d / 2, a1: b.z + b.d / 2, base: 0, h: b.h, m, floors },
+        { axis: 'x', face: b.x - b.w / 2, out: -1, a0: b.z - b.d / 2, a1: b.z + b.d / 2, base: 0, h: b.h, m, floors },
+      ];
+      for (const f of sides) if (f.a1 - f.a0 > 3) dressFacade(f, k++);
+      continue;
+    }
+    if (b.m === 'stall') {
+      // market stall: counter (the collision box), four posts and a striped canopy overhead
+      const aw: MatKey = (['awning', 'awningB', 'awningG'] as MatKey[])[(b.c ?? k++) % 3];
+      boxC('crate', b.x, b.h / 2, b.z, b.w, b.h, b.d);
+      boxC('beam', b.x, b.h + 0.03, b.z, b.w + 0.1, 0.06, b.d + 0.1);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) boxC('beam', b.x + sx * (b.w / 2 + 0.05), 1.25, b.z + sz * (b.d / 2 + 0.25), 0.08, 2.5, 0.08);
+      const g = tiledBox(b.w + 0.6, 0.04, b.d + 1.1, TEX_SCALE.awning);
+      g.rotateX(0.12); g.translate(b.x, 2.55, b.z);
+      push(aw, g);
+      // goods on the counter
+      for (let i = 0; i < 3; i++) boxC(i % 2 ? 'crate' : 'pot', b.x + (i - 1) * b.w * 0.3, b.h + 0.15, b.z, Math.min(0.5, b.w * 0.22), 0.24, Math.min(0.4, b.d * 0.5));
       continue;
     }
     if (b.m === 'brick') {
@@ -326,23 +304,8 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
     boxC('sand', b.x, y0 + b.h / 2, b.z, b.w, b.h, b.d);
   }
 
-  // ---- arches over the mid connectors (gap x -4..4 in the lane walls)
-  for (const z of [10, -10]) {
-    const s = new THREE.Shape();
-    s.moveTo(-4, 1.8); s.lineTo(4, 1.8); s.lineTo(4, 0);
-    s.absellipse(0, 0, 4, 1.25, 0, Math.PI, false);
-    s.lineTo(-4, 1.8);
-    const g = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false, curveSegments: extra ? 32 : 16 });
-    const uv = g.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / TEX_SCALE.sand, uv.getY(i) / TEX_SCALE.sand);
-    g.translate(0, 3.2, z - 0.5);
-    push('sand', g);
-    boxC('sandDark', 0, 5.1, z, 8.3, 0.2, 1.2);
-    phys.add(new THREE.Vector3(-4, 4.45, z - 0.5), new THREE.Vector3(4, 5, z + 0.5));
-  }
-
   // ---- barrels
-  for (const [x, z] of BARRELS) {
+  for (const [x, z] of def.barrels) {
     cyl('metal', x, 0, z, 0.32, 0.95, extra ? 28 : 12);
     cyl('iron', x, 0.2, z, 0.335, 0.05, extra ? 28 : 12);
     cyl('iron', x, 0.8, z, 0.335, 0.05, extra ? 28 : 12);
@@ -359,43 +322,17 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
     push('awning', g);
   }
 
-  // ---- balcony on a south house, scaffolding on a north house
-  {
-    const f = facades.find((q) => q.axis === 'z' && q.out > 0 && q.m === 'cream' && q.floors === 3);
-    if (f) {
-      const zf = f.face;
-      const x0 = (f.a0 + f.a1) / 2 - 2;
-      box('sandDark', x0, 3.4, zf, 4, 0.15, 1.1);
-      for (let x = x0 + 0.1; x <= x0 + 3.9; x += 0.25) box('iron', x, 3.55, zf + 1.0, 0.03, 1.0, 0.03);
-      box('iron', x0, 4.53, zf + 0.98, 4, 0.05, 0.06);
-    }
-  }
-  {
-    const zf = MAP.maxZ; // north row face
-    const xs = 10, xe = 22;
-    for (let x = xs; x <= xe; x += 2) {
-      cyl('metal', x, CURB_H, zf - 1.4, 0.04, 8.2, 10);
-      cyl('metal', x, CURB_H, zf - 0.25, 0.04, 8.2, 10);
-    }
-    for (const y of [2.6, 5.2, 7.9]) {
-      cyl('metal', (xs + xe) / 2, y, zf - 1.4, 0.035, xe - xs + 0.2, 8, 'x');
-      cyl('metal', (xs + xe) / 2, y, zf - 0.25, 0.035, xe - xs + 0.2, 8, 'x');
-      box('crate', xs - 0.05, y - 0.08, zf - 1.45, xe - xs + 0.1, 0.05, 1.25);
-    }
-    for (let x = xs; x < xe; x += 4) {
-      const g = new THREE.CylinderGeometry(0.03, 0.03, 3.4, 8);
-      g.rotateZ(0.65); g.translate(x + 1, 3.9, zf - 1.4);
-      push('metal', g);
-    }
-    phys.add(new THREE.Vector3(xs - 0.1, 0, zf - 1.5), new THREE.Vector3(xe + 0.1, 8.5, zf));
-  }
+  // ---- the map's own set pieces
+  const kit: Kit = {
+    root, phys, extra, facades, box, boxC, cyl, push, windowAt, dressFacade,
+    block: (x0, y0, z0, x1, y1, z1) => phys.add(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)),
+  };
+  def.decor?.(kit);
 
   // ---- overhead cables from the house rows to the lane walls, some with bulbs
   const bulbs: THREE.Vector3[] = [];
-  for (const [x, zA, zB, sag, lit] of [[-20, 29.9, 10.5, 1.0, 1], [2, 29.9, 10.5, 1.2, 0], [20, 29.9, 10.5, 0.8, 1], [-14, -29.9, -10.5, 1.1, 1], [12, -29.9, -10.5, 0.9, 0], [32, -29.9, 29.9, 2.2, 1], [-34, 29.9, -29.9, 2.6, 0], [8, 29.9, 10.5, 1.4, 0], [-26, -29.9, -10.5, 1.0, 0], [26, 29.9, 10.5, 1.3, 0], [-2, -29.9, -10.5, 1.5, 0]] as [number, number, number, number, number][]) {
-    const yA = 6.2, yB = Math.abs(zB) < 11 ? 5.0 : 6.2;
-    const xB = Math.abs(zB) < 11 ? x + 1 : x + 2;
-    const c = new THREE.CatmullRomCurve3([new THREE.Vector3(x, yA, zA), new THREE.Vector3((x + xB) / 2, (yA + yB) / 2 - sag, (zA + zB) / 2), new THREE.Vector3(xB, yB, zB)]);
+  for (const [xA, yA, zA, xB, yB, zB, sag, lit] of def.cables) {
+    const c = new THREE.CatmullRomCurve3([new THREE.Vector3(xA, yA, zA), new THREE.Vector3((xA + xB) / 2, (yA + yB) / 2 - sag, (zA + zB) / 2), new THREE.Vector3(xB, yB, zB)]);
     push('iron', new THREE.TubeGeometry(c, 24, 0.015, 5));
     if (lit) for (let t = 0.08; t < 0.95; t += 0.09) bulbs.push(c.getPoint(t).add(new THREE.Vector3(0, -0.08, 0)));
   }
@@ -408,7 +345,7 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
   // ---- merge static geometry per material: few draw calls keeps laptops happy
   for (const [m, geos] of buckets) {
     const mesh = new THREE.Mesh(mergeGeometries(geos), mats[m]);
-    mesh.castShadow = m !== 'glass' && m !== 'bulb';
+    mesh.castShadow = m !== 'glass' && m !== 'bulb' && m !== 'water';
     mesh.receiveShadow = true;
     root.add(mesh);
     geos.forEach((g) => g.dispose());
@@ -433,7 +370,7 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
       if (f.axis === 'z') grime(mid, off, len, f.out > 0 ? 0 : Math.PI, f.base);
       else grime(off, mid, len, f.out > 0 ? Math.PI / 2 : -Math.PI / 2, f.base);
     }
-    for (const b of DEFS) {
+    for (const b of def.defs) {
       if (b.m !== 'brick') continue;
       for (const side of [-1, 1]) grime(b.x, b.z + side * (b.d / 2 + 0.06), b.w, side > 0 ? 0 : Math.PI, 0);
     }
@@ -441,15 +378,20 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
     const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), mats.sandDark, 1800); // tiny: low-poly, no shadow casting
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
     let seed = 7;
+    const bases = def.defs.filter((b) => b.m === 'brick' || b.m === 'house');
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < rock.count; i++) {
       const r = rnd();
-      if (r < 0.6) {
-        const side = rnd() < 0.5 ? 1 : -1;
-        p.set(MAP.minX + rnd() * (MAP.maxX - MAP.minX), 0, side * (MAP.maxZ - SIDEWALK - 0.2 - rnd() ** 2 * 2.5));
+      if (r < 0.6 || !bases.length) {
+        const side = def.harbor || rnd() < 0.5 ? 1 : -1;
+        const edge = side > 0 ? MAP.maxZ - SIDEWALK - 0.2 : MAP.minZ + SIDEWALK + 0.2;
+        p.set(MAP.minX + rnd() * (MAP.maxX - MAP.minX), 0, edge - side * rnd() ** 2 * 2.5);
       } else {
-        const side = rnd() < 0.5 ? 1 : -1, near = rnd() < 0.5 ? 1 : -1;
-        p.set((rnd() < 0.5 ? -1 : 1) * (4 + rnd() * 22), 0, side * (10 + near * (0.55 + rnd() ** 2 * 1.5)));
+        // along the foot of an inner wall or house
+        const b = bases[Math.floor(rnd() * bases.length)];
+        const near = rnd() < 0.5 ? 1 : -1, off = 0.15 + rnd() ** 2 * 1.5;
+        if (rnd() < 0.5) p.set(b.x + (rnd() - 0.5) * b.w, 0, b.z + near * (b.d / 2 + off));
+        else p.set(b.x + near * (b.w / 2 + off), 0, b.z + (rnd() - 0.5) * b.d);
       }
       const s = 0.012 + rnd() ** 5 * 0.06;
       sc.set(s, s * 0.6, s);
@@ -462,15 +404,17 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
   }
 
   // ---- team zones painted at each spawn
-  const zone = (x: number, color: number) => {
+  const zone = (x: number, z: number, color: number) => {
     const p = new THREE.Mesh(new THREE.PlaneGeometry(6, 14), new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2 }));
     p.rotation.x = -Math.PI / 2;
-    p.position.set(x, 0.01, 0);
+    p.position.set(x, 0.01, z);
     p.receiveShadow = true;
     root.add(p);
   };
-  zone(-40, 0x3d8bff);
-  zone(40, 0xff8a3d);
+  const mid = (l: [number, number][]) => l.reduce((a, [x, z]) => [a[0] + x / l.length, a[1] + z / l.length], [0, 0]);
+  const [ax, az] = mid(def.spawns.attack), [dx, dz] = mid(def.spawns.defend);
+  zone(ax, az, 0x3d8bff);
+  zone(dx, dz, 0xff8a3d);
 
   // ---- site markings: sprayed letter and ring, like a stencil on the dirt
   for (const site of SITES) {
@@ -490,8 +434,8 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
     root.add(p);
   }
 
-  placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP });
-  root.add(buildSkyline(mats));
+  placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP, layout: def.props });
+  root.add(buildSkyline(def, mats));
   return { group: root, world: phys, nav: new NavGrid(phys), materials: used };
 }
 
@@ -507,7 +451,7 @@ export function applySurfaces(map: BuiltMap, S: SurfaceSet) {
 }
 
 /** Rooftops, a bell tower and a dome beyond the walls. No collision; fog softens the far edge. */
-function buildSkyline(mats: Record<MatKey, THREE.MeshStandardMaterial>): THREE.Group {
+function buildSkyline(def: MapDef, mats: Record<MatKey, THREE.MeshStandardMaterial>): THREE.Group {
   const g = new THREE.Group();
   const buckets = new Map<MatKey, THREE.BufferGeometry[]>();
   const add = (m: MatKey, w: number, h: number, d: number, x: number, y: number, z: number) => {
@@ -517,7 +461,7 @@ function buildSkyline(mats: Record<MatKey, THREE.MeshStandardMaterial>): THREE.G
     if (!buckets.has(m)) buckets.set(m, []);
     buckets.get(m)!.push(ng);
   };
-  const ms: MatKey[] = ['sand', 'cream', 'red', 'sandDark'];
+  const ms: MatKey[] = def.harbor ? ['white', 'cream', 'white', 'sand'] : ['sand', 'cream', 'red', 'sandDark'];
   let k = 0;
   const row = (axis: 'x' | 'z', fixed: number, from: number, to: number) => {
     for (let t = from; t < to; t += 8 + (k % 3) * 2) {
@@ -529,18 +473,23 @@ function buildSkyline(mats: Record<MatKey, THREE.MeshStandardMaterial>): THREE.G
       k++;
     }
   };
-  row('x', 44, -55, 55); row('x', -44, -55, 55);
-  row('z', 58, -42, 42); row('z', -58, -42, 42);
+  const { minX, maxX, minZ, maxZ } = def.bounds;
+  row('x', maxZ + 14, minX - 11, maxX + 11);
+  if (!def.harbor) row('x', minZ - 14, minX - 11, maxX + 11);
+  row('z', maxX + 14, minZ - 12, maxZ + 12); row('z', minX - 14, minZ - 12, maxZ + 12);
   // bell tower and dome
-  add('sand', 6, 28, 6, -30, 14, 52);
-  add('sandDark', 6.8, 0.5, 6.8, -30, 28.25, 52);
-  add('glass', 1, 3, 0.05, -31.5, 22, 48.97); add('glass', 1, 3, 0.05, -28.5, 22, 48.97);
-  add('cream', 14, 9, 14, 30, 4.5, -56);
-  {
+  if (def.skyline.tower) {
+    const [tx, tz] = def.skyline.tower;
+    add('sand', 6, 28, 6, tx, 14, tz);
+    add('sandDark', 6.8, 0.5, 6.8, tx, 28.25, tz);
+    add('glass', 1, 3, 0.05, tx - 1.5, 22, tz - 3.03); add('glass', 1, 3, 0.05, tx + 1.5, 22, tz - 3.03);
+  }
+  if (def.skyline.dome) {
+    const [qx, qz] = def.skyline.dome;
+    add('cream', 14, 9, 14, qx, 4.5, qz);
     const d = new THREE.SphereGeometry(7, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2);
-    d.translate(30, 9, -56);
-    const ng = d.toNonIndexed();
-    buckets.get('cream')!.push(ng);
+    d.translate(qx, 9, qz);
+    buckets.get('cream')!.push(d.toNonIndexed());
   }
   for (const [m, list] of buckets) {
     const mesh = new THREE.Mesh(mergeGeometries(list), mats[m]);
