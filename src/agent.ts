@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WEAPONS, WeaponId, WeaponState } from './weapons';
+import { DEFAULT_PISTOL, GUNS, GunId, WeaponId, WeaponState } from './weapons';
 
 export type Team = 'attack' | 'defend';
 
@@ -19,18 +19,27 @@ export class Agent {
   grounded = true;
   kills = 0;
   deaths = 0;
-  weapons: Record<WeaponId, WeaponState> = { rifle: new WeaponState(WEAPONS.rifle), pistol: new WeaponState(WEAPONS.pistol) };
+  weapons: Record<WeaponId, WeaponState>;
   current: WeaponId = 'pistol';
   // economy and loadout (kept between rounds if you survive)
   money = 800;
   armor = 0;
   helmet = false;
-  hasRifle = false;
+  hasRifle = false; // owns a rifle (which one: weapons.rifle.def)
   carrying = false; // holds the breach charge
   shotIndex = 0; // consecutive shots, drives recoil and spray
   sinceShot = 10;
 
-  constructor(public name: string, public team: Team, public isPlayer = false) {}
+  constructor(public name: string, public team: Team, public isPlayer = false) {
+    this.weapons = { rifle: new WeaponState(GUNS.ak47), pistol: new WeaponState(GUNS[DEFAULT_PISTOL[team]]) };
+  }
+
+  /** Put a gun in its slot (fresh ammo). */
+  give(gun: GunId) {
+    const d = GUNS[gun];
+    this.weapons[d.id] = new WeaponState(d);
+    if (d.id === 'rifle') this.hasRifle = true;
+  }
 
   get weapon() { return this.weapons[this.current]; }
   get height() { return STAND_H - CROUCH_DROP * this.crouch; }
@@ -51,6 +60,7 @@ export class Agent {
   /** Called when the agent dies: the loadout is lost. */
   loseLoadout() {
     this.hasRifle = false;
+    this.give(DEFAULT_PISTOL[this.team]);
     this.armor = 0;
     this.helmet = false;
   }

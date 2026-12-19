@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Agent, RADIUS, STAND_H } from './agent';
 import { Input } from './input';
 import { World } from './physics';
-import { WeaponId } from './weapons';
+import type { GunId, WeaponId } from './weapons';
 import { buildViewmodel } from './models';
 import { spriteTex } from './textures';
 
@@ -15,11 +15,11 @@ const GRAVITY = 18;
 const JUMP_VEL = 6.0;
 
 function buildViewmodels() {
-  const { rifle, pistol, muzzle } = buildViewmodel('attack');
+  const { guns, muzzle } = buildViewmodel('attack');
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex('flash'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   flash.scale.setScalar(0.22);
   flash.visible = false;
-  return { rifle, pistol, flash, muzzle };
+  return { guns, flash, muzzle };
 }
 
 export class Player extends Agent {
@@ -49,20 +49,25 @@ export class Player extends Agent {
     this.vmScene.add(new THREE.HemisphereLight(0xdbe8ff, 0x6b5d4c, 0.6));
     this.vmSun.position.set(0.6, 1, 0.4);
     this.vmScene.add(this.vmSun);
-    this.vmRoot.add(this.vm.rifle, this.vm.pistol);
+    this.vmRoot.add(...Object.values(this.vm.guns));
     this.vmRoot.scale.setScalar(0.62);
     this.vmScene.add(this.vmRoot);
     this.vmScene.add(this.vm.flash);
     this.setWeaponModel();
   }
 
+  private shownGun: GunId | null = null;
+  /** Show the viewmodel of the gun in hand (cheap; called every frame). */
   private setWeaponModel() {
-    this.vm.rifle.visible = this.current === 'rifle';
-    this.vm.pistol.visible = this.current === 'pistol';
+    const g = this.weapon.def.gun;
+    if (g === this.shownGun) return;
+    if (this.shownGun) this.vm.guns[this.shownGun].visible = false;
+    this.vm.guns[g].visible = true;
+    this.shownGun = g;
   }
 
-  switchTo(id: WeaponId) {
-    if (this.current === id) return;
+  switchTo(id: WeaponId, force = false) {
+    if (this.current === id && !force) return;
     this.current = id;
     this.weapons.rifle.reloading = 0;
     this.weapons.pistol.reloading = 0;
@@ -91,6 +96,7 @@ export class Player extends Agent {
     this.sinceShot += dt;
     this.switchT = Math.max(0, this.switchT - dt);
 
+    this.setWeaponModel();
     if (input.pressed.has('Digit1') && this.hasRifle) this.switchTo('rifle');
     if (input.pressed.has('Digit2')) this.switchTo('pistol');
     if ((input.pressed.has('KeyQ') || input.pressed.has('WheelUp') || input.pressed.has('WheelDown')) && this.hasRifle)
@@ -205,16 +211,16 @@ export class Player extends Agent {
     this.swayX += (-this.lookDX * 0.00035 - this.swayX) * Math.min(1, dt * 10);
     this.swayY += (this.lookDY * 0.00035 - this.swayY) * Math.min(1, dt * 10);
     this.vmRoot.position.set(
-      (isRifle ? 0.16 : 0.13) + bx + this.swayX,
+      (isRifle ? 0.15 : 0.12) + bx + this.swayX,
       (isRifle ? -0.165 : -0.14) - by - reload * 0.12 - sw * 0.25 + this.swayY,
-      (isRifle ? -0.36 : -0.34) + this.kick * 0.03,
+      (isRifle ? -0.45 : -0.36) + this.kick * 0.03,
     );
     this.vmRoot.rotation.set(this.kick * 0.05 + reload * 0.5, this.swayX * 2, reload * 0.4);
     const f = this.vm.flash;
     f.visible = this.flashT > 0;
     if (f.visible) {
       this.vmRoot.updateMatrix();
-      f.position.copy(this.vm.muzzle[this.current]).applyMatrix4(this.vmRoot.matrix);
+      f.position.copy(this.vm.muzzle[w.def.gun]).applyMatrix4(this.vmRoot.matrix);
       f.rotation.z = Math.random() * Math.PI;
     }
   }

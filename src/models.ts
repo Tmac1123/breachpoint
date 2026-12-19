@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Team } from './agent';
-import { GUN_FIT, models } from './assets';
+import { GUN_FILES, models } from './assets';
+import { GUNS, type GunId } from './weapons';
 
 /**
  * Soldiers: Quaternius animated mannequin (CC0) wearing team gear, holding the
- * CC0 rifle/pistol. Guns: Quaternius "Guns" pack (CC0), see CREDITS.md.
+ * their guns (RETROFLESHED Arsenal 128, low LOD for bots), see CREDITS.md.
  */
 
 const PALETTE: Record<Team, { cloth: number; joint: number; vest: number; accent: number; helmet: number }> = {
@@ -51,17 +52,13 @@ const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 const cap = (r: number, l: number) => new THREE.CapsuleGeometry(r, l, 3, 8);
 const cyl = (r: number, h: number, s = 10) => new THREE.CylinderGeometry(r, r, h, s);
 
-/** Fitted gun clone (grip at origin, barrel -Z, metres). */
-export function gunModel(kind: 'rifle' | 'pistol', neon?: THREE.Material): THREE.Group {
-  const g = models()[kind].clone(true);
-  if (neon) {
-    const names = GUN_FIT[kind].neon ?? [];
-    g.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh && names.includes(o.name)) (o as THREE.Mesh).material = neon;
-    });
-  }
-  return g;
+/** Gun clone (grip at origin, barrel -Z, metres). `near` = first-person detail. */
+export function gunModel(id: GunId, near = false): THREE.Group {
+  const g = models().guns[id];
+  return (near ? g.near : g.far).clone(true);
 }
+
+const GUN_IDS = Object.keys(GUN_FILES) as GunId[];
 
 // ---------------------------------------------------------------------------
 // Animated soldier
@@ -165,18 +162,19 @@ function template(team: Team): Template {
   // guns: grip in the right hand, barrel pointing forward (+Z) between both hands
   const hr = bones['hand_r'].getWorldPosition(new THREE.Vector3());
   const hl = bones['hand_l'].getWorldPosition(new THREE.Vector3());
-  for (const kind of ['rifle', 'pistol'] as const) {
+  for (const id of GUN_IDS) {
+    const kind = GUNS[id].id;
     const holder = new THREE.Group();
-    holder.name = kind;
-    const gun = gunModel(kind);
+    holder.name = 'gun:' + id;
+    const gun = gunModel(id);
     gun.rotation.y = Math.PI; // fitted guns point -Z; the model faces +Z
     holder.add(gun);
     const mz = new THREE.Object3D();
     mz.name = 'muzzle';
-    mz.position.copy(models().muzzle[kind]).applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+    mz.position.copy(models().guns[id].muzzle).applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
     holder.add(mz);
     holder.position.set(hr.x * 0.6 + hl.x * 0.4, hr.y - 0.02, hr.z - (kind === 'rifle' ? 0.02 : 0.0));
-    holder.visible = kind === 'rifle';
+    holder.visible = id === 'ak47';
     put('hand_r', holder);
   }
   mixer.stopAllAction();
@@ -197,7 +195,7 @@ export interface SoldierState {
   vx: number; vz: number; // world velocity
   yaw: number; pitch: number;
   crouch: number;
-  weapon: 'rifle' | 'pistol';
+  weapon: GunId;
   sinceShot: number;
   reloading: boolean;
 }
@@ -205,8 +203,8 @@ export interface SoldierState {
 export class SoldierModel {
   root = new THREE.Group();
   muzzle!: THREE.Object3D;
-  rifle!: THREE.Object3D;
-  pistol!: THREE.Object3D;
+  private guns = {} as Record<GunId, THREE.Object3D>;
+  private shown: GunId = 'ak47';
   private mixer: THREE.AnimationMixer;
   private loco: Record<LocoId, THREE.AnimationAction>;
   private aim: Record<AimId, THREE.AnimationAction>;
@@ -222,10 +220,9 @@ export class SoldierModel {
     body.rotation.y = Math.PI; // model faces +Z, game forward is -Z
     this.root.add(body);
     body.traverse((o) => {
-      if (o.name === 'rifle') this.rifle = o;
-      if (o.name === 'pistol') this.pistol = o;
+      if (o.name.startsWith('gun:')) this.guns[o.name.slice(4) as GunId] = o;
     });
-    this.muzzle = this.rifle.getObjectByName('muzzle')!;
+    this.muzzle = this.guns.ak47.getObjectByName('muzzle')!;
     this.mixer = new THREE.AnimationMixer(body);
     const act = (c: THREE.AnimationClip) => {
       const a = this.mixer.clipAction(c);
@@ -263,9 +260,12 @@ export class SoldierModel {
   }
 
   update(dt: number, s: SoldierState) {
-    this.rifle.visible = s.weapon === 'rifle';
-    this.pistol.visible = s.weapon === 'pistol';
-    this.muzzle = (s.weapon === 'rifle' ? this.rifle : this.pistol).getObjectByName('muzzle')!;
+    if (s.weapon !== this.shown) {
+      this.guns[this.shown].visible = false;
+      this.shown = s.weapon;
+      this.guns[this.shown].visible = true;
+      this.muzzle = this.guns[this.shown].getObjectByName('muzzle')!;
+    }
     if (this.dead) { this.mixer.update(dt); return; }
 
     // locomotion blend from velocity in the soldier's own frame
@@ -322,7 +322,7 @@ export function buildSoldier(team: Team) {
 export function buildViewmodel(team: Team) {
   const M = mats(team);
   const sleeveGeo = cap(0.045, 0.34);
-  const gloveGeo = box(0.07, 0.06, 0.1);
+  const gloveGeo = cap(0.032, 0.05);
   const arm = (gloveAt: [number, number, number], from: [number, number, number]) => {
     const g = new THREE.Group();
     const a = new THREE.Vector3(...from), b = new THREE.Vector3(...gloveAt);
@@ -338,23 +338,22 @@ export function buildViewmodel(team: Team) {
     g.add(sleeve, band, glove);
     return g;
   };
-  const neon = new THREE.MeshStandardMaterial({ color: 0xff6a00, emissive: 0xff4a00, emissiveIntensity: 1.3, roughness: 0.4 });
-  const VM_SCALE = 1.0; // viewmodel units are a touch larger than metres
-  const rifle = new THREE.Group();
-  const rg = gunModel('rifle', neon);
-  rg.scale.setScalar(VM_SCALE);
-  rifle.add(rg);
-  rifle.add(arm([0, -0.06, 0.02], [0.12, -0.3, 0.42]));
-  rifle.add(arm([-0.01, -0.03, -0.4], [-0.2, -0.32, 0.06]));
-  const pistol = new THREE.Group();
-  const pg = gunModel('pistol', neon);
-  pg.scale.setScalar(VM_SCALE);
-  pistol.add(pg);
-  pistol.add(arm([0, -0.06, 0.03], [0.1, -0.3, 0.42]));
-  pistol.add(arm([-0.03, -0.07, 0.02], [-0.18, -0.32, 0.38]));
-  const m = models().muzzle;
-  return {
-    rifle, pistol,
-    muzzle: { rifle: m.rifle.clone().multiplyScalar(VM_SCALE), pistol: m.pistol.clone().multiplyScalar(VM_SCALE) },
-  };
+  // one group per gun: the gun plus both arms, hands placed for its slot
+  const guns = {} as Record<GunId, THREE.Group>;
+  const muzzle = {} as Record<GunId, THREE.Vector3>;
+  for (const id of GUN_IDS) {
+    const g = new THREE.Group();
+    g.add(gunModel(id, true));
+    if (GUNS[id].id === 'rifle') {
+      g.add(arm([0.005, -0.02, 0.01], [0.12, -0.3, 0.42]));
+      g.add(arm([-0.005, -0.01, -0.28], [-0.2, -0.32, 0.06]));
+    } else {
+      g.add(arm([0.005, -0.03, 0.02], [0.1, -0.3, 0.42]));
+      g.add(arm([-0.022, -0.04, 0.0], [-0.18, -0.32, 0.38]));
+    }
+    g.visible = false;
+    guns[id] = g;
+    muzzle[id] = models().guns[id].muzzle.clone();
+  }
+  return { guns, muzzle };
 }

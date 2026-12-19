@@ -333,7 +333,7 @@ export class Bot extends Agent {
   private animState(): SoldierState {
     return {
       vx: this.vel.x, vz: this.vel.z, yaw: this.yaw, pitch: this.pitch, crouch: this.crouch,
-      weapon: this.current, sinceShot: this.sinceShot, reloading: this.weapon.reloading > 0,
+      weapon: this.weapon.def.gun, sinceShot: this.sinceShot, reloading: this.weapon.reloading > 0,
     };
   }
 

@@ -5,7 +5,8 @@ import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
 import { BuiltMap, SITES, SPAWNS, type Site } from './map';
-import { botBuy, buy, earn, ItemId, REWARD } from './economy';
+import { botBuy, buy, earn, ITEMS, ItemId, REWARD } from './economy';
+import { GUNS, type GunId } from './weapons';
 import { rayBox, raySphere } from './physics';
 import { Player, RUN_SPEED } from './player';
 import { Sfx } from './audio';
@@ -152,7 +153,7 @@ export class Match {
     const ok = buy(this.player, id);
     if (ok) {
       this.sfx.buy();
-      if (id === 'rifle') this.player.switchTo('rifle');
+      if (id in GUNS) this.player.switchTo(GUNS[id as GunId].id, true);
     } else this.sfx.click();
     return ok;
   }
@@ -450,8 +451,10 @@ export class Match {
     // buy menu: B toggles, number keys buy (and don't switch weapons while it's open)
     if (input.pressed.has('KeyB')) this.buyOpen = !this.buyOpen && this.canShop();
     if (this.buyOpen) {
-      const keys: [string, ItemId][] = [['Digit1', 'rifle'], ['Digit2', 'armor'], ['Digit3', 'armorHelmet']];
-      for (const [k, id] of keys) if (input.pressed.has(k)) { input.pressed.delete(k); this.playerBuy(id); }
+      for (const it of ITEMS) {
+        const k = 'Digit' + it.key;
+        if (input.pressed.has(k)) { input.pressed.delete(k); this.playerBuy(it.id); }
+      }
     }
     // state machine
     if (this.state === 'freeze') {

@@ -1,7 +1,9 @@
-export type WeaponId = 'rifle' | 'pistol';
+export type WeaponId = 'rifle' | 'pistol'; // inventory slot
+export type GunId = 'ak47' | 'scar' | 'glock' | 'beretta' | 'deagle';
 
 export interface WeaponDef {
-  id: WeaponId;
+  id: WeaponId; // slot it goes in
+  gun: GunId;
   name: string;
   damage: number;
   headMult: number;
@@ -18,21 +20,44 @@ export interface WeaponDef {
   range: number;
 }
 
-export const WEAPONS: Record<WeaponId, WeaponDef> = {
-  rifle: {
-    id: 'rifle', name: 'VK-7 Rifle', damage: 32, headMult: 4, interval: 0.1, auto: true,
-    mag: 30, reserve: 90, reloadTime: 2.3,
-    baseSpread: 0.002, moveSpread: 0.07, airSpread: 0.15,
-    recoil: [0.012, 0.016, 0.02, 0.022, 0.024, 0.022, 0.02, 0.016, 0.012, 0.01],
-    recoilYaw: 0.012, range: 120,
+/** Guns (models: RETROFLESHED Arsenal 128, see CREDITS.md). Stats are our own. */
+export const GUNS: Record<GunId, WeaponDef> = {
+  ak47: {
+    id: 'rifle', gun: 'ak47', name: 'AK-47', damage: 36, headMult: 4, interval: 0.1, auto: true,
+    mag: 30, reserve: 90, reloadTime: 2.5,
+    baseSpread: 0.0025, moveSpread: 0.08, airSpread: 0.16,
+    recoil: [0.014, 0.018, 0.023, 0.026, 0.028, 0.026, 0.022, 0.018, 0.014, 0.012],
+    recoilYaw: 0.015, range: 120,
   },
-  pistol: {
-    id: 'pistol', name: 'P-9 Sidearm', damage: 26, headMult: 4, interval: 0.15, auto: false,
-    mag: 12, reserve: 36, reloadTime: 1.9,
-    baseSpread: 0.004, moveSpread: 0.03, airSpread: 0.1,
-    recoil: [0.022], recoilYaw: 0.006, range: 80,
+  scar: {
+    id: 'rifle', gun: 'scar', name: 'SCAR-L', damage: 31, headMult: 4, interval: 0.092, auto: true,
+    mag: 30, reserve: 90, reloadTime: 2.2,
+    baseSpread: 0.0018, moveSpread: 0.07, airSpread: 0.15,
+    recoil: [0.011, 0.014, 0.017, 0.019, 0.02, 0.019, 0.017, 0.014, 0.011, 0.009],
+    recoilYaw: 0.01, range: 120,
+  },
+  glock: {
+    id: 'pistol', gun: 'glock', name: 'Glock 17', damage: 25, headMult: 4, interval: 0.14, auto: false,
+    mag: 17, reserve: 51, reloadTime: 1.8,
+    baseSpread: 0.0045, moveSpread: 0.028, airSpread: 0.1,
+    recoil: [0.02], recoilYaw: 0.006, range: 80,
+  },
+  beretta: {
+    id: 'pistol', gun: 'beretta', name: 'Beretta M92', damage: 28, headMult: 4, interval: 0.16, auto: false,
+    mag: 15, reserve: 45, reloadTime: 1.9,
+    baseSpread: 0.0038, moveSpread: 0.032, airSpread: 0.1,
+    recoil: [0.023], recoilYaw: 0.006, range: 80,
+  },
+  deagle: {
+    id: 'pistol', gun: 'deagle', name: 'Desert Eagle', damage: 56, headMult: 4, interval: 0.32, auto: false,
+    mag: 7, reserve: 28, reloadTime: 2.2,
+    baseSpread: 0.003, moveSpread: 0.09, airSpread: 0.18,
+    recoil: [0.06], recoilYaw: 0.012, range: 100,
   },
 };
+
+/** Free sidearm each team spawns with. */
+export const DEFAULT_PISTOL = { attack: 'glock', defend: 'beretta' } as const satisfies Record<string, GunId>;
 
 export class WeaponState {
   ammo: number;

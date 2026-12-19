@@ -86,6 +86,8 @@ export class Hud {
     $('apm').style.width = `${a.armor}%`;
     $('slot1').className = a.hasRifle ? (a.current === 'rifle' ? 'on' : '') : 'gone';
     $('slot2').className = a.current === 'pistol' ? 'on' : '';
+    $('slot1n').textContent = a.weapons.rifle.def.name;
+    $('slot2n').textContent = a.weapons.pistol.def.name;
     $('slot5').className = a.carrying ? '' : 'gone';
   }
 
@@ -112,7 +114,7 @@ export class Hud {
   buyMenu(a: Agent | null) {
     const el = $('buy');
     if (!a) { if (this.buyKey) { el.style.display = 'none'; this.buyKey = ''; } return; }
-    const key = `${a.money}|${a.hasRifle}|${a.armor}|${a.helmet}`;
+    const key = `${a.money}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${a.armor}|${a.helmet}`;
     if (key === this.buyKey) return;
     this.buyKey = key;
     el.style.display = 'block';
