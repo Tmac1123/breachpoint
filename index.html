@@ -85,6 +85,28 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
 #board .def th{color:var(--d)}
 #board td,#board th{padding:3px 8px}
 #board tr.dead{opacity:.45}#board tr.me td:first-child{font-weight:700}
+#money{position:absolute;top:190px;left:16px;font:700 22px 'Chakra Petch';color:#9fe28a}
+#money small{display:block;font:600 12px Inter,system-ui;color:#e8e8e8;opacity:.75}
+#hpbox .sep{width:1px;height:26px;background:rgba(255,255,255,.25);margin:0 6px;align-self:center}
+#hpbox .meter{width:70px;height:4px;background:rgba(255,255,255,.2);align-self:center;border-radius:2px;overflow:hidden}
+#hpbox .meter b{display:block;height:100%;background:#e8e8e8}
+#slots{position:absolute;right:18px;bottom:96px;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+#slots div{display:flex;gap:10px;align-items:center;font:700 14px 'Chakra Petch';opacity:.45;background:rgba(14,18,24,.45);padding:4px 10px;border-radius:5px}
+#slots div.on{opacity:1;color:#ffd27a}#slots div.gone{display:none}
+#slots kbd{font:600 11px Inter,system-ui;opacity:.7}
+#prog{display:none;position:absolute;left:50%;top:62%;transform:translateX(-50%);width:260px;text-align:center;font-weight:700}
+#prog div{height:8px;background:rgba(0,0,0,.5);border-radius:4px;margin-top:6px;overflow:hidden}
+#prog b{display:block;height:100%;width:0;background:#ffd27a}
+#hintline{position:absolute;left:50%;bottom:120px;transform:translateX(-50%);font-weight:600;font-size:15px;background:rgba(14,18,24,.55);padding:4px 12px;border-radius:5px;display:none}
+#notice{position:absolute;left:50%;top:18%;transform:translateX(-50%);font:700 18px 'Chakra Petch';color:#ffd27a;opacity:0;transition:opacity .3s}
+#timer.planted{color:#ff5a3a}
+#buy{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(14,18,24,.92);border-radius:10px;padding:16px 20px;min-width:340px}
+#buy h3{margin:0 0 10px;font:700 20px 'Chakra Petch'}#buy h3 span{float:right;color:#9fe28a}
+#buy .it{display:flex;gap:12px;align-items:center;padding:8px 10px;border-radius:6px;background:rgba(255,255,255,.05);margin-bottom:6px}
+#buy .it kbd{font:700 15px 'Chakra Petch';background:#ffd27a;color:#111;border-radius:4px;padding:1px 8px}
+#buy .it div{flex:1}#buy .it small{display:block;opacity:.65;font-size:12px}
+#buy .it.owned{opacity:.45}#buy .it.poor b{color:#ff7a6a}
+#buy p{margin:8px 0 0;font-size:12px;opacity:.65}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -99,7 +121,13 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
   <div id="cross"><i></i><i></i><i></i><i></i></div>
   <div id="hitm"></div>
   <div id="dmg"></div>
-  <div class="bar" id="hpbox"><span class="ico">✚</span><span class="num" id="hp">100</span></div>
+  <div id="money"></div>
+  <div class="bar" id="hpbox"><span class="ico">✚</span><span class="num" id="hp">100</span><span class="meter"><b id="hpm"></b></span><span class="sep"></span><span class="ico">⛨</span><span class="num" id="ap">0</span><span class="meter"><b id="apm"></b></span></div>
+  <div id="slots"><div id="slot1">VK-7 <kbd>1</kbd></div><div id="slot2">P-9 <kbd>2</kbd></div><div id="slot5">Charge <kbd>5</kbd></div></div>
+  <div id="prog"><span id="progl"></span><div><b id="progb"></b></div></div>
+  <div id="hintline"></div>
+  <div id="notice"></div>
+  <div id="buy"></div>
   <div class="bar" id="ammobox"><span class="num" id="ammo">30</span><span class="res">| <span id="reserve">90</span></span><span class="lbl" id="wname"></span></div>
   <div id="fps"></div>
   <div id="spec"></div>
@@ -110,7 +138,7 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
   <div class="card">
     <div>
       <h1>Breach<b>point</b></h1>
-      <p class="tag">Tactical rounds in the browser. Breach team vs Hold team, first to 7.</p>
+      <p class="tag">Tactical rounds in the browser. Breach team plants a charge, Hold team stops them. First to 7.</p>
       <div class="btns">
         <button id="play">Play vs AI</button>
         <button class="ghost" disabled>Play with friends</button>
@@ -126,6 +154,8 @@ kbd{font:600 12px Inter;background:#262d38;border:1px solid #3a4452;border-radiu
         <kbd>Space</kbd><span>Jump</span>
         <kbd>R</kbd><span>Reload</span>
         <kbd>1 / 2 / Q</kbd><span>Rifle, pistol, swap</span>
+        <kbd>B</kbd><span>Buy menu (start of round)</span>
+        <kbd>E</kbd><span>Plant or defuse the charge (hold)</span>
         <kbd>Tab</kbd><span>Scoreboard</span>
         <kbd>Esc</kbd><span>Pause</span>
       </div>

@@ -42,3 +42,13 @@ To swap one (for example a new rifle), drop the `.glb` in `public/models/` and c
 Guns are fitted automatically: set the real length in metres and which way the barrel points in the file (`GUN_FIT`);
 the gun's origin is treated as the grip. Mesh names listed under `neon` get the orange glow in first person.
 Soldiers use the Quaternius mannequin rig; any GLB with the same skeleton and clip names works. See `CREDITS.md`.
+
+## Rules
+
+The Breach team carries a charge and plants it at site A or B (hold E inside the orange ring, 3 seconds).
+Once planted it goes off after 40 seconds unless the Hold team defuses it (hold E next to it, 5 seconds).
+A round also ends when one team is wiped out (after a plant, the Hold team still has to defuse) or when time runs out before a plant.
+
+Money: $800 to start, $300 per kill, $3000 for a round win, $1400 for a loss (+$500 for each loss in a row, up to $3000).
+Press B during the freeze or the first 15 seconds in spawn to buy the rifle ($2700), armor ($650) or armor with helmet ($1000).
+You keep what you bought if you survive the round.

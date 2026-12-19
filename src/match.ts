@@ -4,7 +4,8 @@ import { Bot, BotCtx, DIFFICULTY, DifficultyId } from './bot';
 import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
-import { BuiltMap, SPAWNS } from './map';
+import { BuiltMap, SITES, SPAWNS, type Site } from './map';
+import { botBuy, buy, earn, ItemId, REWARD } from './economy';
 import { rayBox, raySphere } from './physics';
 import { Player, RUN_SPEED } from './player';
 import { Sfx } from './audio';
@@ -21,7 +22,11 @@ export interface Settings {
 
 export const WIN_ROUNDS = 7;
 const ROUND_TIME = 105;
-const FREEZE_TIME = 4;
+const FREEZE_TIME = 7;
+const BUY_WINDOW = 15; // seconds into the live round you can still buy in spawn
+const PLANT_TIME = 3.2;
+const DEFUSE_TIME = 5;
+const CHARGE_TIME = 40;
 const END_TIME = 4.5;
 
 const NAMES_A = ['Rook', 'Vega', 'Kilo', 'Juno', 'Mako', 'Tarn'];
@@ -37,6 +42,32 @@ const _bmin = new THREE.Vector3();
 const _bmax = new THREE.Vector3();
 
 type State = 'freeze' | 'live' | 'end' | 'over';
+
+interface Charge {
+  state: 'carried' | 'dropped' | 'planted' | 'defused' | 'exploded';
+  carrier: Agent | null;
+  pos: THREE.Vector3;
+  site: Site; // the site the carrier is heading for (bots)
+  timer: number;
+  progress: number; // plant or defuse progress, seconds
+  worker: Agent | null; // who is planting or defusing
+  beepT: number;
+}
+
+function chargeMesh() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.22), new THREE.MeshStandardMaterial({ color: 0x2e3326, roughness: 0.7 }));
+  body.position.y = 0.06;
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 0.1), new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.4 }));
+  pad.position.set(-0.05, 0.13, 0);
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff2a1a, emissiveIntensity: 0 }));
+  led.position.set(0.1, 0.13, 0.04);
+  led.name = 'led';
+  g.add(body, pad, led);
+  g.traverse((o) => (o.castShadow = true));
+  g.visible = false;
+  return g;
+}
 
 function shuffle<T>(a: T[]): T[] {
   for (let i = a.length - 1; i > 0; i--) {
@@ -62,6 +93,10 @@ export class Match {
   private spotT = 0;
   private specIdx = 0;
   private ctx: BotCtx;
+  charge: Charge = { state: 'carried', carrier: null, pos: new THREE.Vector3(), site: SITES[0], timer: 0, progress: 0, worker: null, beepT: 0 };
+  private chargeObj = chargeMesh();
+  private lossStreak = { attack: 0, defend: 0 };
+  buyOpen = false;
 
   constructor(
     private scene: THREE.Scene,
@@ -87,7 +122,9 @@ export class Match {
       get roundClock() { return self.roundClock; },
       get live() { return self.state === 'live'; },
       fire: (a) => this.fire(a),
+      objective: (b) => this.objectiveFor(b),
     };
+    scene.add(this.chargeObj);
     this.startRound();
   }
 
@@ -99,6 +136,149 @@ export class Match {
 
   dispose() {
     for (const b of this.bots) this.scene.remove(b.model.root);
+    this.scene.remove(this.chargeObj);
+  }
+
+  /** Can the player open the buy menu right now? */
+  canShop() {
+    const p = this.player;
+    if (!p.alive) return false;
+    if (this.state === 'freeze') return true;
+    return this.state === 'live' && this.roundClock < BUY_WINDOW && Math.abs(p.pos.x - SPAWNS.attack[0][0]) < 9;
+  }
+
+  playerBuy(id: ItemId) {
+    if (!this.canShop()) return false;
+    const ok = buy(this.player, id);
+    if (ok) {
+      this.sfx.buy();
+      if (id === 'rifle') this.player.switchTo('rifle');
+    } else this.sfx.click();
+    return ok;
+  }
+
+  private objectiveFor(b: Bot): { x: number; z: number; r: number } | null {
+    const c = this.charge;
+    if (b.team === 'attack') {
+      if (c.state === 'carried' && c.carrier === b) return this.roundClock > 5 ? { x: c.site.x, z: c.site.z, r: 2.2 } : null;
+      if (c.state === 'dropped') {
+        // nearest living attacker fetches it
+        let best: Agent | null = null, bd = Infinity;
+        for (const a of this.agents) if (a.team === 'attack' && a.alive && !a.isPlayer) { const d = a.pos.distanceToSquared(c.pos); if (d < bd) { bd = d; best = a; } }
+        return best === b ? { x: c.pos.x, z: c.pos.z, r: 0.4 } : null;
+      }
+      if (c.state === 'planted') {
+        const k = this.bots.indexOf(b);
+        return { x: c.pos.x + Math.cos(k * 2.1) * 4, z: c.pos.z + Math.sin(k * 2.1) * 4, r: 1.5 };
+      }
+      return null;
+    }
+    if (c.state === 'planted') {
+      let best: Agent | null = null, bd = Infinity;
+      for (const a of this.agents) if (a.team === 'defend' && a.alive && !a.isPlayer) { const d = a.pos.distanceToSquared(c.pos); if (d < bd) { bd = d; best = a; } }
+      return best === b ? { x: c.pos.x, z: c.pos.z, r: 0.8 } : { x: c.pos.x, z: c.pos.z, r: 6 };
+    }
+    return null;
+  }
+
+  private inSite(a: Agent): Site | null {
+    for (const s of SITES) if (Math.hypot(a.pos.x - s.x, a.pos.z - s.z) < s.r) return s;
+    return null;
+  }
+
+  private updateCharge(dt: number, input: Input) {
+    const c = this.charge;
+    const p = this.player;
+    const holdE = input.down('KeyE');
+    if (c.state === 'carried' && c.carrier && !c.carrier.alive) {
+      c.carrier.carrying = false;
+      c.pos.set(c.carrier.pos.x, 0, c.carrier.pos.z);
+      c.carrier = null;
+      c.state = 'dropped';
+      if (p.team === 'attack') this.hud.notice('The charge was dropped');
+    }
+    if (c.state === 'dropped') {
+      for (const a of this.agents) {
+        if (a.team !== 'attack' || !a.alive || a.pos.distanceTo(c.pos) > 1.1) continue;
+        c.state = 'carried'; c.carrier = a; a.carrying = true;
+        if (a.isPlayer) this.hud.notice('You picked up the charge');
+        break;
+      }
+    }
+    // planting
+    if (c.state === 'carried' && c.carrier) {
+      const a = c.carrier;
+      const site = this.inSite(a);
+      const still = Math.hypot(a.vel.x, a.vel.z) < 1 && a.grounded;
+      const trying = site && still && (a.isPlayer ? holdE : (a as Bot).onObjective);
+      if (trying) {
+        c.worker = a;
+        c.progress += dt;
+        if (c.progress >= PLANT_TIME) {
+          c.state = 'planted'; c.carrier = null; a.carrying = false;
+          c.pos.set(a.pos.x, 0, a.pos.z);
+          c.timer = CHARGE_TIME; c.progress = 0; c.worker = null; c.beepT = 0;
+          earn(a, REWARD.plant);
+          this.sfx.planted();
+          this.hud.notice(`Charge planted at site ${site!.id}`);
+          for (const b of this.bots) if (b.team === 'defend') b.hear(c.pos, 'attack');
+        }
+      } else if (c.worker === a) { c.progress = 0; c.worker = null; }
+    }
+    // ticking and defusing
+    if (c.state === 'planted') {
+      c.timer -= dt;
+      c.beepT -= dt;
+      const led = this.chargeObj.getObjectByName('led') as THREE.Mesh;
+      const rate = c.timer > 10 ? 1 : c.timer > 4 ? 0.5 : 0.2;
+      if (c.beepT <= 0) { c.beepT = rate; this.sfx.chargeBeep(); }
+      (led.material as THREE.MeshStandardMaterial).emissiveIntensity = c.beepT > rate - 0.08 ? 6 : 0.3;
+      let defuser: Agent | null = null;
+      for (const a of this.agents) {
+        if (a.team !== 'defend' || !a.alive || a.pos.distanceTo(c.pos) > 1.4) continue;
+        const still = Math.hypot(a.vel.x, a.vel.z) < 1;
+        if (still && (a.isPlayer ? holdE : (a as Bot).onObjective)) { defuser = a; break; }
+      }
+      if (defuser) {
+        if (c.worker !== defuser) { c.worker = defuser; c.progress = 0; }
+        c.progress += dt;
+        if (c.progress >= DEFUSE_TIME) {
+          c.state = 'defused';
+          earn(defuser, REWARD.defuse);
+          this.endRound('defend', 'Charge defused');
+        }
+      } else { c.worker = null; c.progress = 0; }
+      if (c.state === 'planted' && c.timer <= 0) this.detonate();
+    }
+    this.chargeObj.visible = c.state === 'dropped' || c.state === 'planted' || c.state === 'defused';
+    this.chargeObj.position.copy(c.pos);
+    // HUD: progress bar and hints for the player
+    const working = c.worker === p && c.progress > 0;
+    const total = c.state === 'planted' ? DEFUSE_TIME : PLANT_TIME;
+    this.hud.progress(working ? (c.state === 'planted' ? 'Defusing' : 'Planting') : null, c.progress / total);
+    let hint = '';
+    if (p.alive && this.state === 'live') {
+      if (p.carrying) hint = this.inSite(p) ? 'Hold E to plant the charge' : 'You carry the charge: plant it at site A or B';
+      else if (c.state === 'planted' && p.team === 'defend' && p.pos.distanceTo(c.pos) < 1.4) hint = 'Hold E to defuse';
+    }
+    this.hud.hint(hint);
+  }
+
+  private detonate() {
+    const c = this.charge;
+    c.state = 'exploded';
+    this.sfx.explosion();
+    for (let i = 0; i < 14; i++) this.fx.puff(_p.set(c.pos.x + (Math.random() - 0.5) * 4, 0.5 + Math.random() * 3, c.pos.z + (Math.random() - 0.5) * 4), false);
+    this.fx.muzzleLight(_p.set(c.pos.x, 1.5, c.pos.z));
+    for (const a of this.agents) {
+      if (!a.alive) continue;
+      const d = a.pos.distanceTo(c.pos);
+      if (d < 14) {
+        a.health -= 220 * (1 - d / 14);
+        if (a.health <= 0) { a.health = 0; a.alive = false; a.deaths++; a.loseLoadout(); if (a.isPlayer) this.specIdx = 0; }
+      }
+    }
+    this.endRound('attack', 'Charge detonated');
   }
 
   startRound() {
@@ -113,7 +293,10 @@ export class Match {
     const dSpawns = shuffle(SPAWNS.defend.slice());
     const [px, pz] = SPAWNS.attack[0];
     this.player.respawn(px, pz, -Math.PI / 2);
-    const lanes = shuffle([0, 1, 2, 0, 1, 2]);
+    for (const b of this.bots) botBuy(b);
+    // attackers push one side together, with one player watching mid
+    const main = Math.random() < 0.5 ? 0 : 2;
+    const lanes = [main, main, 1, main, main, 1];
     const holds = shuffle([...Array(10).keys()]);
     let ai = 0, di = 0;
     for (const b of this.bots) {
@@ -129,8 +312,18 @@ export class Match {
         di++;
       }
     }
+    // hand the charge to one attacker
+    const attackers = this.agents.filter((a) => a.team === 'attack');
+    const onMain = attackers.filter((a) => !(a instanceof Bot) || a.lane === main);
+    const carrier = onMain[Math.floor(Math.random() * onMain.length)];
+    carrier.carrying = true;
+    const c = this.charge;
+    c.state = 'carried'; c.carrier = carrier; c.progress = 0; c.worker = null; c.timer = 0;
+    c.site = main === 0 ? SITES[0] : SITES[1];
+    this.buyOpen = false;
     this.hud.message(`Round ${this.round}`, 'Get ready');
     this.hud.spectate(null);
+    if (carrier.isPlayer) this.hud.notice('You carry the charge: plant it at site A or B');
   }
 
   /** Resolve one shot from any agent. Hitscan against map boxes and enemy hitboxes. */
@@ -199,6 +392,11 @@ export class Match {
   }
 
   private damage(from: Agent, to: Agent, amount: number, head: boolean) {
+    if (to.armor > 0 && (!head || to.helmet)) {
+      const absorbed = amount * 0.5;
+      to.armor = Math.max(0, to.armor - absorbed * 0.5);
+      amount -= absorbed;
+    }
     to.health -= amount;
     const killed = to.health <= 0;
     if (from.isPlayer) {
@@ -215,6 +413,8 @@ export class Match {
       to.health = 0;
       to.deaths++;
       from.kills++;
+      earn(from, REWARD.kill);
+      to.loseLoadout();
       this.hud.kill(from, to, head);
       if (to.isPlayer) this.specIdx = 0;
     }
@@ -230,6 +430,11 @@ export class Match {
     this.state = 'end';
     this.stateT = END_TIME;
     this.score[winner]++;
+    const loser: Team = winner === 'attack' ? 'defend' : 'attack';
+    this.lossStreak[winner] = 0;
+    const lossPay = Math.min(REWARD.lossMax, REWARD.loss + REWARD.lossStep * this.lossStreak[loser]);
+    this.lossStreak[loser]++;
+    for (const a of this.agents) earn(a, a.team === winner ? REWARD.win : lossPay);
     const won = winner === this.player.team;
     this.sfx.roundEnd(won);
     const over = this.score[winner] >= WIN_ROUNDS;
@@ -242,6 +447,12 @@ export class Match {
 
   update(dt: number, input: Input) {
     const p = this.player;
+    // buy menu: B toggles, number keys buy (and don't switch weapons while it's open)
+    if (input.pressed.has('KeyB')) this.buyOpen = !this.buyOpen && this.canShop();
+    if (this.buyOpen) {
+      const keys: [string, ItemId][] = [['Digit1', 'rifle'], ['Digit2', 'armor'], ['Digit3', 'armorHelmet']];
+      for (const [k, id] of keys) if (input.pressed.has(k)) { input.pressed.delete(k); this.playerBuy(id); }
+    }
     // state machine
     if (this.state === 'freeze') {
       this.stateT -= dt;
@@ -254,9 +465,10 @@ export class Match {
     } else if (this.state === 'live') {
       this.roundClock += dt;
       this.timeLeft -= dt;
+      const planted = this.charge.state === 'planted';
       if (this.aliveCount('defend') === 0) this.endRound('attack', 'Hold eliminated');
-      else if (this.aliveCount('attack') === 0) this.endRound('defend', 'Breach eliminated');
-      else if (this.timeLeft <= 0) this.endRound('defend', 'Time ran out');
+      else if (!planted && this.aliveCount('attack') === 0) this.endRound('defend', 'Breach eliminated');
+      else if (!planted && this.timeLeft <= 0) this.endRound('defend', 'Time ran out');
     } else if (this.state === 'end') {
       this.stateT -= dt;
       if (this.stateT <= 0) this.startRound();
@@ -273,6 +485,9 @@ export class Match {
     }
 
     for (const b of this.bots) b.update(dt, this.ctx);
+    if (this.state === 'live') this.updateCharge(dt, input);
+    else { this.hud.progress(null, 0); this.hud.hint(''); }
+    if (this.buyOpen && !this.canShop()) this.buyOpen = false;
 
     // radar: enemies the player can see, or that just fired
     this.spotT -= dt;
@@ -291,7 +506,10 @@ export class Match {
     // HUD
     const viewer = p.alive ? p : this.spectateTarget() ?? p;
     this.hud.setStats(viewer);
-    this.hud.setRound(this.timeLeft, this.score.attack, this.score.defend, this.agents);
+    const planted = this.charge.state === 'planted';
+    this.hud.setRound(planted ? this.charge.timer : this.timeLeft, this.score.attack, this.score.defend, this.agents, planted);
+    this.hud.setLoadout(p, viewer);
+    this.hud.buyMenu(this.buyOpen ? p : null);
     const w = p.weapon.def;
     const sp = p.speed();
     this.hud.crosshair((w.moveSpread * Math.min(1, sp / RUN_SPEED) + (p.grounded ? 0 : w.airSpread) + Math.min(p.shotIndex, 10) * 0.0025) * 300);

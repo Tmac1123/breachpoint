@@ -20,7 +20,13 @@ export class Agent {
   kills = 0;
   deaths = 0;
   weapons: Record<WeaponId, WeaponState> = { rifle: new WeaponState(WEAPONS.rifle), pistol: new WeaponState(WEAPONS.pistol) };
-  current: WeaponId = 'rifle';
+  current: WeaponId = 'pistol';
+  // economy and loadout (kept between rounds if you survive)
+  money = 800;
+  armor = 0;
+  helmet = false;
+  hasRifle = false;
+  carrying = false; // holds the breach charge
   shotIndex = 0; // consecutive shots, drives recoil and spray
   sinceShot = 10;
 
@@ -42,6 +48,13 @@ export class Agent {
     return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
   }
 
+  /** Called when the agent dies: the loadout is lost. */
+  loseLoadout() {
+    this.hasRifle = false;
+    this.armor = 0;
+    this.helmet = false;
+  }
+
   respawn(x: number, z: number, yaw: number) {
     this.pos.set(x, 0.01, z);
     this.vel.set(0, 0, 0);
@@ -50,7 +63,8 @@ export class Agent {
     this.health = 100;
     this.alive = true;
     this.crouch = 0;
-    this.current = 'rifle';
+    this.current = this.hasRifle ? 'rifle' : 'pistol';
+    this.carrying = false;
     this.shotIndex = 0;
     this.weapons.rifle.reset();
     this.weapons.pistol.reset();

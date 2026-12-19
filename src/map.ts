@@ -80,6 +80,13 @@ export const SPAWNS = {
   defend: [[40, 0], [40, 3], [40, -3], [41, 6], [41, -6], [42, 2], [42, -2]] as [number, number][],
 };
 
+/** Charge sites the Breach team plants at. */
+export const SITES = [
+  { id: 'A', x: 35, z: 19.5, r: 4.5 },
+  { id: 'B', x: 35, z: -19.5, r: 4.5 },
+] as const;
+export type Site = (typeof SITES)[number];
+
 /** Lane routes for attackers (west to east). Points are XZ. */
 export const LANES: [number, number][][] = [
   [[-30, 20], [-6, 18], [18, 22], [34, 20], [38, 6]], // north
@@ -464,6 +471,24 @@ export function buildMap(S: SurfaceSet, extra = true): BuiltMap {
   };
   zone(-40, 0x3d8bff);
   zone(40, 0xff8a3d);
+
+  // ---- site markings: sprayed letter and ring, like a stencil on the dirt
+  for (const site of SITES) {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const g2 = c.getContext('2d')!;
+    g2.strokeStyle = 'rgba(214,92,30,0.85)'; g2.fillStyle = 'rgba(214,92,30,0.85)';
+    g2.lineWidth = 9; g2.setLineDash([26, 10]);
+    g2.beginPath(); g2.arc(128, 128, 112, 0, Math.PI * 2); g2.stroke();
+    g2.font = 'bold 150px Arial'; g2.textAlign = 'center'; g2.textBaseline = 'middle';
+    g2.fillText(site.id, 128, 136);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(5, 5), new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3 }));
+    p.rotation.x = -Math.PI / 2;
+    p.rotation.z = -Math.PI / 2;
+    p.position.set(site.x, 0.012, site.z);
+    p.receiveShadow = true;
+    root.add(p);
+  }
 
   placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP });
   root.add(buildSkyline(mats));

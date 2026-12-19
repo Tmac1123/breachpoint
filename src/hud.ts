@@ -1,4 +1,5 @@
 import { Agent } from './agent';
+import { canBuy, ITEMS, owns, price } from './economy';
 import { MAP } from './map';
 import { Box } from './physics';
 
@@ -59,15 +60,66 @@ export class Hud {
     this.wname.textContent = w.def.name;
   }
 
-  setRound(time: number, scoreA: number, scoreD: number, agents: Agent[]) {
+  setRound(time: number, scoreA: number, scoreD: number, agents: Agent[], planted = false) {
     const t = Math.max(0, Math.ceil(time));
     this.timer.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-    this.timer.classList.toggle('low', t <= 10);
+    this.timer.classList.toggle('low', t <= 10 && !planted);
+    this.timer.classList.toggle('planted', planted);
     this.sA.textContent = String(scoreA);
     this.sD.textContent = String(scoreD);
     const dots = (team: string) => agents.filter((a) => a.team === team).map((a) => `<i class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}">${a.isPlayer ? '★' : a.name[0]}</i>`).join('');
     this.aliveA.innerHTML = dots('attack');
     this.aliveD.innerHTML = dots('defend');
+  }
+
+  private lastMoney = -1;
+  private noticeT = 0;
+  /** Money (yours), armor and weapon slots (whoever you're watching). */
+  setLoadout(me: Agent, a: Agent) {
+    if (me.money !== this.lastMoney) {
+      const diff = this.lastMoney < 0 ? 0 : me.money - this.lastMoney;
+      $('money').innerHTML = `$${me.money}${diff > 0 ? `<small>+$${diff}</small>` : ''}`;
+      this.lastMoney = me.money;
+    }
+    $('ap').textContent = String(Math.ceil(a.armor));
+    $('hpm').style.width = `${Math.max(0, a.health)}%`;
+    $('apm').style.width = `${a.armor}%`;
+    $('slot1').className = a.hasRifle ? (a.current === 'rifle' ? 'on' : '') : 'gone';
+    $('slot2').className = a.current === 'pistol' ? 'on' : '';
+    $('slot5').className = a.carrying ? '' : 'gone';
+  }
+
+  notice(text: string) {
+    const n = $('notice');
+    n.textContent = text;
+    n.style.opacity = '1';
+    this.noticeT = 3;
+  }
+
+  progress(label: string | null, frac: number) {
+    const p = $('prog');
+    p.style.display = label ? 'block' : 'none';
+    if (label) { $('progl').textContent = label; $('progb').style.width = `${Math.min(100, frac * 100)}%`; }
+  }
+
+  hint(text: string) {
+    const h = $('hintline');
+    h.style.display = text ? 'block' : 'none';
+    h.textContent = text;
+  }
+
+  private buyKey = '';
+  buyMenu(a: Agent | null) {
+    const el = $('buy');
+    if (!a) { if (this.buyKey) { el.style.display = 'none'; this.buyKey = ''; } return; }
+    const key = `${a.money}|${a.hasRifle}|${a.armor}|${a.helmet}`;
+    if (key === this.buyKey) return;
+    this.buyKey = key;
+    el.style.display = 'block';
+    el.innerHTML = `<h3>Buy <span>$${a.money}</span></h3>` + ITEMS.map((it) => {
+      const own = owns(a, it.id), ok = canBuy(a, it.id);
+      return `<div class="it${own ? ' owned' : ok ? '' : ' poor'}"><kbd>${it.key}</kbd><div>${it.name}<small>${own ? 'Owned' : it.desc}</small></div><b>$${price(a, it.id)}</b></div>`;
+    }).join('') + '<p>Press the number to buy, B to close. Dying loses what you bought.</p>';
   }
 
   crosshair(gap: number) {
@@ -156,6 +208,7 @@ export class Hud {
 
   frame(dt: number) {
     if (this.hitT > 0) { this.hitT -= dt; if (this.hitT <= 0) this.hitm.style.opacity = '0'; }
+    if (this.noticeT > 0) { this.noticeT -= dt; if (this.noticeT <= 0) $('notice').style.opacity = '0'; }
     if (this.dmgT > 0) { this.dmgT -= dt; this.dmg.style.opacity = String(Math.max(0, this.dmgT / 0.35)); }
     this.fpsAcc += dt; this.fpsN++;
     if (this.fpsAcc >= 0.5) {

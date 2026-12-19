@@ -95,6 +95,29 @@ export class Sfx {
     osc.stop(t + dur + 0.01);
   }
 
+  chargeBeep() { this.beep(2200, 0.05, 0.1, 'square'); }
+  planted() { this.beep(1400, 0.1, 0.15, 'square'); setTimeout(() => this.beep(1400, 0.1, 0.15, 'square'), 160); }
+  buy() { this.beep(1200, 0.05, 0.1, 'triangle'); }
+  /** Low boom from filtered noise. */
+  explosion() {
+    const ctx = this.ctx;
+    if (!ctx || !this.noiseBuf) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(900, t);
+    f.frequency.exponentialRampToValueAtTime(60, t + 1.6);
+    const g = this.out(1.2, 0);
+    if (!g) return;
+    g.gain.setValueAtTime(1.2, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.8);
+    src.connect(f).connect(g);
+    src.start(t);
+    src.stop(t + 1.9);
+  }
   hit(head: boolean) { this.beep(head ? 1800 : 1100, 0.06, 0.12, 'triangle'); }
   hurt() { this.beep(180, 0.15, 0.25, 'sawtooth'); }
   click() { this.beep(900, 0.03, 0.08); }

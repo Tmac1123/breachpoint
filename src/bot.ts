@@ -30,6 +30,8 @@ export interface BotCtx {
   roundClock: number; // seconds since round went live
   live: boolean;
   fire(a: Agent): void;
+  /** Where the objective wants this bot (charge, site, defuse), if anywhere. r = close enough. */
+  objective(b: Bot): { x: number; z: number; r: number } | null;
 }
 
 
@@ -66,6 +68,7 @@ export class Bot extends Agent {
   private stuckT = 0;
   private stuckPos = new THREE.Vector3();
   private lookSweep = Math.random() * 6;
+  private alertAge = 99; // seconds since this bot last heard or saw a fight
 
   constructor(name: string, team: Team, diff: Difficulty) {
     super(name, team);
@@ -74,7 +77,12 @@ export class Bot extends Agent {
   }
 
   /** Called at round start with this bot's plan. */
+  lane = 0;
+  /** True when standing still on an objective spot with nobody to shoot (planting, defusing). */
+  onObjective = false;
+
   plan(laneOrHold: number) {
+    this.lane = laneOrHold % LANES.length;
     this.path = [];
     this.goal = null;
     this.target = null;
@@ -96,6 +104,7 @@ export class Bot extends Agent {
   hear(p: THREE.Vector3, team: Team) {
     if (!this.alive || team === this.team || this.target) return;
     if (this.pos.distanceTo(p) < 28) {
+      this.alertAge = 0;
       this.lastSeen = p.clone();
       this.lastSeenAge = 0;
     }
@@ -146,6 +155,7 @@ export class Bot extends Agent {
     this.repath -= dt;
     this.burstPause -= dt;
     this.lastSeenAge += dt;
+    this.alertAge += dt;
 
     // perception, a few times a second
     this.perceive -= dt;
@@ -167,6 +177,9 @@ export class Bot extends Agent {
         if (best) {
           this.target = best;
           this.react = this.diff.reaction * (0.75 + Math.random() * 0.5);
+          // holders watching an angle for a long time react slower to the first peek
+          if (this.team === 'defend' && this.alertAge > 6) this.react += 0.25;
+          this.alertAge = 0;
           this.errYaw = (Math.random() * 2 - 1) * this.diff.aimError;
           this.errPitch = (Math.random() * 2 - 1) * this.diff.aimError * 0.6;
           this.aimHead = Math.random() < this.diff.headChance;
@@ -178,6 +191,7 @@ export class Bot extends Agent {
     let wantCrouch = 0;
     let speed = RUN;
 
+    if (this.target) this.onObjective = false;
     if (this.target && ctx.live) {
       // aim
       const t = this.target;
@@ -210,7 +224,7 @@ export class Bot extends Agent {
 
       const w = this.weapon;
       if (w.ammo === 0 && w.reloading <= 0) {
-        if (!w.startReload()) this.current = this.current === 'rifle' ? 'pistol' : 'rifle';
+        if (!w.startReload() && this.hasRifle) this.current = this.current === 'rifle' ? 'pistol' : 'rifle';
       }
       if (shooting && Math.abs(dYaw) < 0.12 && w.canFire()) {
         ctx.fire(this);
@@ -222,8 +236,13 @@ export class Bot extends Agent {
     } else {
       this.pitch *= 0.9;
       // pick where to go
+      const og = ctx.live ? ctx.objective(this) : null;
+      this.onObjective = false;
       if (!ctx.live) {
         // freeze time: stand still
+      } else if (og) {
+        if (Math.hypot(this.pos.x - og.x, this.pos.z - og.z) > og.r) this.setGoal(og.x, og.z, ctx);
+        else { this.goal = null; this.path = []; this.onObjective = true; }
       } else if (this.lastSeen && this.lastSeenAge < 7) {
         this.setGoal(this.lastSeen.x, this.lastSeen.z, ctx);
         if (this.pos.distanceTo(this.lastSeen) < 1.2) this.lastSeen = null;

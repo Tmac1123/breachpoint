@@ -91,9 +91,9 @@ export class Player extends Agent {
     this.sinceShot += dt;
     this.switchT = Math.max(0, this.switchT - dt);
 
-    if (input.pressed.has('Digit1')) this.switchTo('rifle');
+    if (input.pressed.has('Digit1') && this.hasRifle) this.switchTo('rifle');
     if (input.pressed.has('Digit2')) this.switchTo('pistol');
-    if (input.pressed.has('KeyQ') || input.pressed.has('WheelUp') || input.pressed.has('WheelDown'))
+    if ((input.pressed.has('KeyQ') || input.pressed.has('WheelUp') || input.pressed.has('WheelDown')) && this.hasRifle)
       this.switchTo(this.current === 'rifle' ? 'pistol' : 'rifle');
     const w = this.weapon;
     if ((input.pressed.has('KeyR') || (w.ammo === 0 && input.mouseClicked)) && w.startReload()) onReload();
