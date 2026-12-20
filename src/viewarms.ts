@@ -6,6 +6,7 @@ import { models } from './assets';
 import type { NadeId } from './economy';
 import { nadeMesh } from './grenades';
 import { GUNS, type GunId } from './weapons';
+import { GloveArms } from './fphands';
 
 /**
  * First-person arms: the soldier's own skinned arms (Mixamo), cut out of the full body.
@@ -36,6 +37,9 @@ type Curl = [number[], number[], number[], number[], number[]];
 const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb'] as const;
 /** Firing hand: three fingers wrapped round the grip, index on the trigger. */
 const CURL_TRIGGER: Curl = [[30, 55, 30], [75, 85, 45], [80, 85, 45], [85, 85, 45], [10, 30, 25]];
+/** Glove arms (fuller fingers, own rest curl): tighter wraps. */
+const CURL_TRIGGER_G: Curl = [[25, 55, 35], [95, 100, 65], [100, 100, 65], [100, 100, 60], [15, 35, 30]];
+const CURL_GUARD_G: Curl = [[60, 70, 40], [65, 70, 40], [70, 70, 40], [75, 70, 40], [10, 20, 15]];
 /** Closed fist (knife, grenade). */
 const CURL_FIST: Curl = [[75, 85, 50], [80, 85, 50], [85, 85, 50], [88, 85, 50], [15, 35, 30]];
 /** Support hand round a handguard (thicker, so a looser wrap). */
@@ -115,15 +119,19 @@ function gloveShader(mat: THREE.MeshStandardMaterial, team: 'attack' | 'defend',
     uGlove: { value: def ? new THREE.Color(0.46, 0.37, 0.24) : new THREE.Color(0.2, 0.15, 0.11) },
     uSkin: { value: new THREE.Color(0.45, 0.3, 0.22) },
     uTips: { value: 0 },
+    // with the dedicated glove arms on, the soldier's forearms and hands are cut away (only the sleeve stays)
+    uCut: { value: 99 },
   };
+  mat.userData.cut = u.uCut;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float region;\nvarying float vRegion;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRegion = region;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uSleeve, uGlove, uSkin;\nuniform float uTips, uFlat;\nvarying float vRegion;\nfloat gMask;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSleeve, uGlove, uSkin;\nuniform float uTips, uFlat, uCut;\nvarying float vRegion;\nfloat gMask;')
       .replace('#include <map_fragment>', `#include <map_fragment>
+        if (vRegion > uCut) discard;
         float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         float det = clamp(0.8 + (lum - 0.16) * 2.6, 0.5, 1.3);
         gMask = smoothstep(1.32, 1.42, vRegion);
@@ -236,6 +244,7 @@ export class ViewArms {
   private gun: GunId | null = null;
   private shown: THREE.Object3D | null = null;
   private mats: THREE.MeshStandardMaterial[] = [];
+  private gloves: GloveArms | null = null;
   private reloadT = 0;
   private reloadDur = 1;
   /** Skin vertices per hand part, for contact fitting: palm, then [finger][joint]. */
@@ -294,6 +303,16 @@ export class ViewArms {
     for (const side of ['Left', 'Right'] as Side[]) {
       this.rig[side] = this.measure(side, sideMeshes[side]);
       this.parts[side] = this.handParts(side, sideMeshes[side] as THREE.SkinnedMesh[]);
+    }
+
+    // dedicated gloved forearms over the soldier rig, when the licensed pack is present
+    const fp = models().fpHands;
+    if (fp) {
+      this.gloves = new GloveArms(fp.scene, this.bones, this.root, {
+        skin: new THREE.Color(0.95, 0.84, 0.74),
+        glove: team === 'defend' ? new THREE.Color(3.2, 2.6, 1.8) : new THREE.Color(1.15, 1.15, 1.15),
+      });
+      for (const m of this.mats) (m.userData.cut as { value: number }).value = -1;
     }
 
     // items
@@ -443,6 +462,7 @@ export class ViewArms {
     this.stance = s;
     for (const k of Object.keys(this.holder) as Stance[]) this.holder[k].visible = k === s;
     for (const m of this.rig.Left.meshes) m.visible = HOLD[s].twoHand;
+    this.gloves?.setVisible('Left', HOLD[s].twoHand);
   }
 
   /** Show what's in hand. */
@@ -509,11 +529,15 @@ export class ViewArms {
       const lg = this.baseLeft();
       this.place(this.rig.Left, holder, fit?.pL ? at(lg, fit.pL) : lg, mag, away);
     }
-    this.curl(this.rig.Right, fit?.cR ?? (melee ? CURL_FIST : CURL_TRIGGER));
+    // the glove hands are fuller than the soldier's, so they keep the authored wraps instead of the
+    // contact-fitted curls (which were measured on the soldier's thinner fingers)
+    const g = this.gloves ? null : fit;
+    this.curl(this.rig.Right, g?.cR ?? (melee ? CURL_FIST : this.gloves ? CURL_TRIGGER_G : CURL_TRIGGER));
     // the support hand opens while it fetches the magazine
-    if (hold.twoHand) this.curl(this.rig.Left, this.reloadMix > 0 ? CURL_GUARD : fit?.cL ?? (this.stance === 'rifle' ? CURL_GUARD : CURL_CUP));
+    if (hold.twoHand) this.curl(this.rig.Left, this.reloadMix > 0 ? CURL_GUARD : g?.cL ?? (this.stance === 'rifle' ? (this.gloves ? CURL_GUARD_G : CURL_GUARD) : CURL_CUP));
     this.rig.Right.hand.updateMatrixWorld(true);
     this.rig.Left.hand.updateMatrixWorld(true);
+    this.gloves?.drive();
   }
 
   private baseLeft() { return this.gun ? this.leftGrip[this.gun] : PISTOL_CUP; }
