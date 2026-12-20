@@ -61,6 +61,8 @@ export interface Settings {
   rawInput: boolean;
   /** Low-latency canvas (Chrome 'desynchronized'): less input lag, may tear. Applies after a reload. */
   lowLatency: boolean;
+  /** Keep at most one frame queued on the graphics card (cuts input lag when the GPU is the bottleneck). */
+  reduceLag: boolean;
   binds: Record<ActionId, string[]>;
   // crosshair (pixels at a 1080-pixel-tall screen, scaled to yours, like CS2's pixel crosshair)
   xStyle: XStyle;
@@ -133,7 +135,7 @@ export const defaultBinds = () => Object.fromEntries(ACTIONS.map((a) => [a.id, [
 export const DEFAULTS: Settings = {
   difficulty: 'normal', teamSize: 5, knifeSkin: 'standard', map: 'sunhold',
   mode: 'classic', side: 'attack', agentA: 'dustline', agentD: 'sentinel', killcam: true, botChat: true,
-  sensitivity: 1.25, zoomRatio: 1, invertY: false, rawInput: true, lowLatency: false, binds: defaultBinds(),
+  sensitivity: 1.25, zoomRatio: 1, invertY: false, rawInput: true, lowLatency: false, reduceLag: true, binds: defaultBinds(),
   xStyle: 'dynamic', xLength: 8, xThickness: 2, xGap: 4, xOutline: 1, xDot: false, xT: false,
   xR: 50, xG: 250, xB: 50, xA: 255, xRecoil: false, xSniperWidth: 1,
   fov: 90, vmFov: 60, vmX: 1, vmY: 1, vmZ: -1, vmLeft: false, vmBob: true,

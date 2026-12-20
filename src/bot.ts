@@ -71,6 +71,12 @@ export class Bot extends Agent {
   private burstPause = 0;
   private strafe = 0;
   private strafeT = 0;
+  /** Fight rhythm: strafing ('move') or stopped to shoot ('stop'). */
+  private cPhase: 'move' | 'stop' = 'stop';
+  /** Likes to crouch when shooting at range (some players do, some don't). */
+  private crouchy = false;
+  private jigT = 2;
+  private jigDir = 0;
   private route: [number, number][] = [];
   private routeIdx = 0;
   private hold: (typeof HOLDS)[number] | null = null;
@@ -228,13 +234,18 @@ export class Bot extends Agent {
           this.target = best;
           this.react = this.diff.reaction * (0.75 + Math.random() * 0.5);
           // holders watching an angle for a long time react slower to the first peek
-          if (this.team === 'defend' && this.alertAge > 4) this.react += 0.35;
+          if (this.team === 'defend' && this.alertAge > 4) this.react += 0.1;
           // attackers move in expecting a fight, so they are a touch quicker on the trigger
           if (this.team === 'attack') this.react *= 0.7;
           this.alertAge = 0;
           this.errYaw = (Math.random() * 2 - 1) * this.diff.aimError;
           this.errPitch = (Math.random() * 2 - 1) * this.diff.aimError * 0.6;
           this.aimHead = Math.random() < this.diff.headChance;
+          this.crouchy = Math.random() < (this.diff === DIFFICULTY.hard || this.diff === DIFFICULTY.expert ? 0.45 : 0.2);
+          // first contact: stop and take the shot, then start strafing
+          this.cPhase = 'stop';
+          this.strafeT = this.react + 0.2 + Math.random() * 0.3;
+          this.burstLeft = 2 + Math.floor(Math.random() * 3);
         }
       }
     }
@@ -264,22 +275,44 @@ export class Bot extends Agent {
       this.pitch += Math.max(-maxTurn, Math.min(maxTurn, wantPitch - this.pitch));
       this.react -= dt;
 
-      // strafe a little between bursts, stand still while shooting
+      // fight like a player: an A/D strafe, a counter-strafe to stop dead, a short burst while still
+      // (so the shots are accurate), then strafe again, usually the other way
+      const tdist = this.pos.distanceTo(t.pos);
+      const vs = Math.hypot(this.vel.x, this.vel.z);
+      const accurate = RUN * 0.34;
+      const sniper = this.weapon.def.cls === 'sniper';
       this.strafeT -= dt;
       if (this.strafeT <= 0) {
-        this.strafeT = 0.4 + Math.random() * 0.8;
-        this.strafe = Math.random() < 0.35 ? 0 : Math.random() < 0.5 ? -1 : 1;
+        if (this.cPhase === 'move') {
+          this.cPhase = 'stop';
+          this.strafeT = (sniper ? 0.55 : 0.2) + Math.random() * (tdist > 20 ? 0.6 : 0.3);
+          this.burstLeft = sniper ? 1 : tdist > 25 ? 1 + Math.floor(Math.random() * 2) : tdist > 10 ? 2 + Math.floor(Math.random() * 3) : 3 + Math.floor(Math.random() * 4);
+        } else {
+          this.cPhase = 'move';
+          this.strafe = this.strafe && Math.random() < 0.75 ? -this.strafe : Math.random() < 0.5 ? -1 : 1;
+          this.strafeT = 0.2 + Math.random() * (tdist < 8 ? 0.2 : 0.38);
+        }
       }
-      const shooting = this.burstPause <= 0 && this.react <= 0;
-      if (!shooting && this.strafe) {
-        move.set(Math.cos(this.yaw) * this.strafe, 0, -Math.sin(this.yaw) * this.strafe);
-        speed = WALK;
+      // hurt or reloading: back away while strafing, like a player falling back to cover
+      const retreat = (this.health < 35 || this.weapon.reloading > 0) && tdist < 30 && !this.knifeOnly;
+      const sn = Math.sin(this.yaw), cs = Math.cos(this.yaw);
+      if ((this.cPhase === 'move' || retreat) && !this.knifeOnly) {
+        move.set(cs * this.strafe, 0, -sn * this.strafe);
+        if (retreat) move.x += sn * 0.9, move.z += cs * 0.9;
+        speed = RUN;
+      } else if (vs > accurate * 0.6) {
+        // counter-strafe: push against the slide to stop in a few frames
+        move.set(-this.vel.x / vs, 0, -this.vel.z / vs);
+        speed = RUN;
       }
+      const still = vs <= accurate;
+      // easy bots run and gun; everyone shoots at point blank range
+      const shooting = this.burstPause <= 0 && this.react <= 0 && (still || this.diff === DIFFICULTY.easy || tdist < 4);
       if (this.knifeOnly) {
         move.set(t.pos.x - this.pos.x, 0, t.pos.z - this.pos.z).normalize();
         speed = MAX_SPEED * 1.1;
       }
-      if ((this.diff === DIFFICULTY.hard || this.diff === DIFFICULTY.expert) && shooting && this.pos.distanceTo(t.pos) > 15) wantCrouch = 1;
+      if (this.crouchy && this.cPhase === 'stop' && still && tdist > 15) wantCrouch = 1;
 
       const w = this.weapon;
       if (w.ammo === 0 && w.reloading <= 0) {
@@ -288,15 +321,17 @@ export class Bot extends Agent {
       // point blank with an empty gun (or sometimes just because): knife them
       this.knifeCD -= dt;
       const close = this.pos.distanceTo(t.pos) < 1.7;
-      if (close && this.knifeCD <= 0 && Math.abs(dYaw) < 0.3 && (w.ammo === 0 || w.reloading > 0 || Math.random() < 0.02)) {
+      if (close && this.knifeCD <= 0 && Math.abs(dYaw) < 0.3 && (w.ammo === 0 || w.reloading > 0)) {
         this.knifeCD = 0.6;
         this.model.gesture('stab');
         ctx.knife(this);
       } else if (shooting && Math.abs(dYaw) < 0.12 && w.canFire()) {
         ctx.fire(this);
         if (--this.burstLeft <= 0) {
-          this.burstLeft = 3 + Math.floor(Math.random() * 5);
-          this.burstPause = 0.2 + Math.random() * 0.35;
+          // burst done: move again right away (a sniper re-peeks after the bolt)
+          this.burstLeft = 3;
+          this.burstPause = 0.12 + Math.random() * 0.2;
+          if (this.cPhase === 'stop') this.strafeT = Math.min(this.strafeT, 0.05 + Math.random() * 0.1);
         }
       }
     } else {
@@ -357,7 +392,13 @@ export class Bot extends Agent {
 
       // face movement, or watch the hold direction
       const vs = Math.hypot(this.vel.x, this.vel.z);
-      if (move.lengthSq() > 0) {
+      const hunting = this.lastSeen && this.lastSeenAge < 7;
+      if (hunting && move.lengthSq() > 0) {
+        // closing in on where an enemy was: pre-aim that spot and shift-walk the last stretch, quietly
+        const want = Math.atan2(-(this.lastSeen!.x - this.pos.x), -(this.lastSeen!.z - this.pos.z));
+        this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 7);
+        if (this.pos.distanceTo(this.lastSeen!) < 12) speed = WALK;
+      } else if (move.lengthSq() > 0) {
         // face where the body is actually going (smooth), not where the next waypoint snaps to
         const want = vs > 0.8 ? Math.atan2(-this.vel.x, -this.vel.z) : Math.atan2(-move.x, -move.z);
         this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 6);
@@ -366,6 +407,17 @@ export class Bot extends Agent {
         const base = Math.atan2(-this.hold.look[0], -this.hold.look[1]);
         const want = base + Math.sin(this.lookSweep) * 0.5;
         this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 3);
+        // players holding an angle never stand frozen: a quick shoulder jiggle every few seconds
+        this.jigT -= dt;
+        if (this.jigT <= 0) {
+          if (this.jigDir) { this.jigDir = 0; this.jigT = 3 + Math.random() * 4; }
+          else { this.jigDir = Math.random() < 0.5 ? -1 : 1; this.jigT = 0.12 + Math.random() * 0.12; }
+        }
+        if (this.jigDir) {
+          const yb = base + Math.PI / 2 * this.jigDir;
+          move.set(-Math.sin(yb), 0, -Math.cos(yb));
+          speed = RUN;
+        }
       }
     }
 

@@ -1330,15 +1330,13 @@ export class Match {
     if (a.isPlayer) this.sfx.knifeSwing(heavy);
     this.net?.swing(a, heavy, !!victim);
     if (victim) {
-      // behind: the victim faces the same way the attacker is swinging
-      victim.forward(_d);
-      const behind = _d.x * _aim.x + _d.z * _aim.z > 0.45;
-      const dmg = heavy ? (behind ? 180 : 65) : behind ? 90 : 34;
+      // every knife hit is a kill (Tyler's rule; CS2 itself only one-shots from behind)
+      const dmg = 200;
       _p.copy(_o).addScaledVector(_aim, best);
       this.fx.puff(_p, true);
       this.sfx.knifeHit(this.player.camera, _p);
       if (this.net?.isClient) this.net.hit(victim, dmg, false, 'Knife');
-      else this.damage(a, victim, dmg, false, 'Knife', false, 0.85);
+      else this.damage(a, victim, dmg, false, 'Knife', true);
       for (const b of this.bots) b.hear(a.pos, a.team);
     } else if (tMap !== Infinity) {
       _p.copy(_o).addScaledVector(_aim, tMap);

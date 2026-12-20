@@ -556,6 +556,26 @@ try {
 // ---- main loop ----
 const clock = new THREE.Clock();
 let capAcc = 0, sinceFrame = 0;
+// input lag: browsers let the GPU run two or three frames behind the page, and when the GPU is the
+// bottleneck (laptops) each queued frame is another 20-40 ms between moving the mouse and seeing it.
+// A fence after each frame lets us wait (skip an animation frame) until the GPU has caught up, so the
+// view is always drawn from the newest mouse input.
+const gl2 = gfx.renderer.getContext() as WebGL2RenderingContext;
+let gpuFence: WebGLSync | null = null, fenceWait = 0;
+function gpuBusy() {
+  if (!gpuFence || !settings.reduceLag || typeof gl2.fenceSync !== 'function') return false;
+  if (gl2.getSyncParameter(gpuFence, gl2.SYNC_STATUS) !== gl2.SIGNALED && ++fenceWait < 4) return true;
+  gl2.deleteSync(gpuFence);
+  gpuFence = null;
+  fenceWait = 0;
+  return false;
+}
+function fenceFrame() {
+  if (!settings.reduceLag || typeof gl2.fenceSync !== 'function') return;
+  if (gpuFence) gl2.deleteSync(gpuFence);
+  gpuFence = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl2.flush();
+}
 function frame() {
   requestAnimationFrame(frame);
   // frame rate limit (fps_max): skip animation frames until enough time has passed
@@ -568,6 +588,7 @@ function frame() {
     // keep the remainder: resetting to 0 made a 60 cap on a 144 Hz screen run at 48
     capAcc = Math.min(capAcc - step, step);
   } else capAcc = 0;
+  if (match && gpuBusy()) return;
   const raw = sinceFrame;
   sinceFrame = 0;
   const dt = Math.min(0.05, raw);
@@ -586,6 +607,7 @@ function frame() {
     const p = match.player;
     const view = match.view();
     gfx.render(view.camera, view.vm ? { scene: p.vmScene, camera: p.vmCamera } : undefined);
+    fenceFrame();
     match.afterRender();
   } else {
     // slow street-level dollies along the attack lanes into each site, like a match intro

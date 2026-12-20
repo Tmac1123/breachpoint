@@ -606,5 +606,6 @@ export class NetSync {
 
 /** Armour penetration of a gun by its display name (0.5 for anything else). */
 function penFor(name: string) {
+  if (name === 'Knife') return 1;
   return Object.values(GUNS).find((g) => g.name === name)?.armorPen ?? 0.5;
 }

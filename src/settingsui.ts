@@ -27,7 +27,7 @@ export type ChangeKind = 'video' | 'quality' | 'view' | 'audio' | 'binds' | 'oth
 const KIND: Partial<Record<Key, ChangeKind>> = {
   quality: 'quality', autoRes: 'video', renderScale: 'video', sharpen: 'video', aa: 'video', shadows: 'video', aniso: 'video', ao: 'video',
   bloom: 'video', haze: 'video', brightness: 'video', playerContrast: 'video', fpsMax: 'other',
-  volume: 'audio', ambience: 'audio', eq: 'audio', binds: 'binds', rawInput: 'binds', lowLatency: 'other',
+  volume: 'audio', ambience: 'audio', eq: 'audio', binds: 'binds', rawInput: 'binds', lowLatency: 'other', reduceLag: 'other',
 };
 
 export class SettingsUI {
@@ -348,6 +348,7 @@ export class SettingsUI {
             { label: 'Zoom sensitivity ratio', note: 'Scoped sensitivity, as in CS2. 1 keeps the same feel per screen distance.', cs: 'zoom_sensitivity_ratio', ctl: { k: 'zoomRatio', t: 'range', min: 0.1, max: 3, step: 0.01, dec: 2 } },
             { label: 'Raw input', note: 'Ignores the operating system\u2019s pointer speed and acceleration. Applies the next time the mouse is captured.', cs: 'm_rawinput', ctl: { k: 'rawInput', t: 'seg', opts: offOn } },
             { label: 'Invert mouse', cs: 'm_pitch', ctl: { k: 'invertY', t: 'seg', opts: yesNo } },
+            { label: 'Reduce input lag', note: 'Never lets the graphics card fall more than one frame behind your mouse. On a laptop this removes most of the delay between moving and seeing the view turn; the frame rate can drop a little.', ctl: { k: 'reduceLag', t: 'seg', opts: offOn } },
             { label: 'Low-latency display', note: 'Shows each frame without waiting for the browser\u2019s compositor: roughly one frame less input lag in Chrome, but the picture can tear. Applies after you reload the page.', ctl: { k: 'lowLatency', t: 'seg', opts: offOn } },
           ] },
           { title: 'Hud', rows: [
