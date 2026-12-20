@@ -1,0 +1,108 @@
+import * as THREE from 'three';
+
+/**
+ * Weathering for the town's surfaces, done in the material shader so it costs no textures or
+ * geometry: dirt and damp along wall bases, rain streaks, blotchy sun-faded patches, plaster
+ * chipped off to show brick, and on the ground darker scuffed patches and wheel ruts.
+ * Everything is driven by world position, so no two walls look the same.
+ */
+export interface WeatherOpts {
+  /** Darkening of the band along the foot of a wall (0..1). */
+  base?: number;
+  /** Vertical rain streaks (0..1). */
+  streaks?: number;
+  /** Large blotchy variation (0..1). */
+  blotch?: number;
+  /** Plaster chipped off to show brick. */
+  brick?: boolean;
+  /** Ground: scuffed patches and ruts instead of wall weathering. */
+  ground?: boolean;
+}
+
+const NOISE = /* glsl */ `
+  float wHash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
+  float wNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+    return mix(mix(wHash(i), wHash(i + vec2(1, 0)), f.x), mix(wHash(i + vec2(0, 1)), wHash(i + vec2(1, 1)), f.x), f.y);
+  }
+  float wFbm(vec2 p) { return .5 * wNoise(p) + .25 * wNoise(p * 2.07 + 5.1) + .125 * wNoise(p * 4.13 + 9.7) + .0625 * wNoise(p * 8.3 + 1.3); }
+`;
+
+const WALL = /* glsl */ `
+  {
+    vec3 wn = normalize(vWNorm);
+    vec3 wp = vWPos;
+    if (abs(wn.y) < 0.6) {
+      float along = abs(wn.x) > abs(wn.z) ? wp.z : wp.x;
+      vec2 q = vec2(along, wp.y);
+      float dirt = 1.;
+      // blotchy sun-bleached and grimy patches
+      dirt += (wFbm(q * 0.22 + 3.7) - 0.5) * 0.5 * W_BLOTCH;
+      // damp and kicked-up dirt along the foot of the wall, with a ragged top edge
+      float edge = 0.55 + 0.9 * wFbm(vec2(along * 0.6, 1.7));
+      dirt -= (1. - smoothstep(0.0, edge, wp.y)) * W_BASE;
+      // rain streaks running down from ledges and sills
+      float s = wNoise(vec2(along * 3.1, wp.y * 0.09 + 11.)) * wNoise(vec2(along * 7.3 + 2., wp.y * 0.21));
+      dirt -= smoothstep(0.18, 0.5, s) * W_STREAKS * (0.6 + 0.4 * wNoise(q * 0.5));
+      diffuseColor.rgb *= clamp(dirt, 0.45, 1.25);
+      #ifdef W_BRICK
+        // chipped plaster: brick showing through in ragged patches, with a shaded rim
+        float m = wFbm(q * 0.55 + vec2(17.3, 4.1)) + 0.1 * wNoise(q * 6.);
+        float band = smoothstep(0.25, 0.6, wp.y) * (1. - smoothstep(4.5, 6., wp.y));
+        float hole = smoothstep(0.715, 0.722, m) * band;
+        float rim = (smoothstep(0.69, 0.715, m) - hole) * band;
+        if (hole > 0.) {
+          float bh = 0.085, bw = 0.26;
+          float row = floor(wp.y / bh);
+          float u = along / bw + 0.5 * mod(row, 2.);
+          vec2 cell = vec2(floor(u), row);
+          vec2 f = vec2(fract(u), fract(wp.y / bh));
+          float joint = min(min(f.x, 1. - f.x) * bw, min(f.y, 1. - f.y) * bh);
+          float mortar = 1. - smoothstep(0.005, 0.011, joint);
+          vec3 brick = mix(vec3(0.42, 0.25, 0.16), vec3(0.56, 0.38, 0.26), wHash(cell)) * (0.85 + 0.3 * wNoise(wp.xy * 9.));
+          vec3 col = mix(brick, vec3(0.42, 0.39, 0.34), mortar);
+          diffuseColor.rgb = mix(diffuseColor.rgb, col, hole);
+        }
+        diffuseColor.rgb *= 1. - rim * 0.35;
+      #endif
+    } else if (wn.y > 0.6) {
+      // tops of ledges and walls collect dust
+      diffuseColor.rgb *= 0.9 + 0.2 * wFbm(wp.xz * 0.5);
+    }
+  }
+`;
+
+const GROUND = /* glsl */ `
+  {
+    vec3 wp = vWPos;
+    float g = 1.;
+    // broad darker and lighter patches of packed and loose sand
+    g += (wFbm(wp.xz * 0.07 + 1.3) - 0.5) * 0.55 * W_BLOTCH;
+    g += (wFbm(wp.xz * 0.6 + 7.1) - 0.5) * 0.18;
+    // scuffed tracks: thin dark lines meandering along the streets
+    float t1 = abs(sin(wp.x * 0.35 + wFbm(wp.xz * 0.05) * 6.) );
+    float t2 = abs(sin(wp.z * 0.35 + wFbm(wp.zx * 0.05 + 3.) * 6.));
+    float ruts = (1. - smoothstep(0.0, 0.06, t1)) + (1. - smoothstep(0.0, 0.06, t2));
+    g -= ruts * 0.08 * smoothstep(0.45, 0.7, wFbm(wp.xz * 0.04 + 9.));
+    diffuseColor.rgb *= clamp(g, 0.55, 1.25);
+  }
+`;
+
+export function weather(mat: THREE.MeshStandardMaterial, o: WeatherOpts) {
+  const key = `weather:${o.ground ? 'g' : 'w'}${o.base ?? 0}:${o.streaks ?? 0}:${o.blotch ?? 0}:${o.brick ? 1 : 0}`;
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => {
+    prev?.call(mat, sh, r);
+    sh.defines = { ...(sh.defines ?? {}), W_BASE: (o.base ?? 0.3).toFixed(3), W_STREAKS: (o.streaks ?? 0.15).toFixed(3), W_BLOTCH: (o.blotch ?? 0.5).toFixed(3) };
+    if (o.brick) sh.defines.W_BRICK = '';
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNorm;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNorm = normalize(mat3(modelMatrix) * objectNormal);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\n' + NOISE)
+      .replace('#include <map_fragment>', '#include <map_fragment>\n' + (o.ground ? GROUND : WALL));
+  };
+  const prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => prevKey() + key;
+  mat.needsUpdate = true;
+}

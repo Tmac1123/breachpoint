@@ -115,7 +115,9 @@ function template(team: Team): Template {
       const base = m.material as THREE.MeshStandardMaterial;
       if (!tinted.has(base)) {
         const t = base.clone();
-        t.color.setHex(TEAM_TINT[team]);
+        // the Mixamo outfit textures are very dark; lift them so bots read as clothed people
+        // in hard daylight (CS:GO models are mid-toned), not black silhouettes
+        t.color.setHex(TEAM_TINT[team]).multiplyScalar(team === 'attack' ? 3.2 : 1.5);
         // Mixamo's metal/roughness map marks the boot soles glossy, so face-up soles mirrored the
         // blue sky. Cloth, leather and rubber read fine as fully matte non-metal.
         t.metalness = 0;

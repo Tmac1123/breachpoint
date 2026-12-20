@@ -87,6 +87,20 @@ export const TIDEMARK: MapDef = {
     { id: 'A', x: ax, z: az, r: 7.5 },
     { id: 'B', x: bx, z: bz, r: 7 },
   ],
+  callouts: [
+    ['Market Hall', ...P(11, 2), 10.4],
+    ['North Alley', ...P(5, 1.6), 10.0],
+    ['Hall Exit', ...P(15, 2), 4],
+    ['West Street', ...P(2.5, 4), 7.2],
+    ['Plaza Street', ...P(6, 7.3), 8.8],
+    ['Fountain', ...P(12.5, 7), 11.2],
+    ['Kitchen', ...P(16, 5), 8],
+    ['Arcade', ...P(13.5, 11.3), 7.2],
+    ['Quay', ...P(8, 14.5), 18.0],
+    ['West Quay', ...P(2.5, 12), 7.2],
+    ['Church Steps', ...P(23, 4.5), 6.0],
+    ['Quay Steps', ...P(24, 14.5), 4],
+  ],
   lanes: [
     [P(2, 7), P(2.5, 5), P(2.5, 2), P(8, 2), P(11, 2), P(14, 2), P(15, 2), [bx, bz]], // market hall to B
     [P(3, 7.5), P(8, 7.4), P(9, 7), P(12, 6), P(15, 5), P(18, 5), P(18, 4), [bx, bz]], // plaza through the kitchen to B

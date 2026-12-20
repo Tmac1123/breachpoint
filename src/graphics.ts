@@ -65,7 +65,7 @@ export interface VideoOpts {
 }
 
 const SKY_FRAG = /* glsl */ `
-  uniform vec3 sunDir; uniform float uDesat; varying vec3 vDir;
+  uniform vec3 sunDir; uniform float uDesat; uniform vec3 uZen, uHor; uniform float uCloud; varying vec3 vDir;
   float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float n2(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
     return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
@@ -73,13 +73,13 @@ const SKY_FRAG = /* glsl */ `
   void main(){
     vec3 d = normalize(vDir);
     float h = max(d.y, 0.);
-    vec3 zen = vec3(0.16, 0.34, 0.66), hor = vec3(0.78, 0.80, 0.80);
+    vec3 zen = uZen, hor = uHor;
     vec3 col = mix(hor, zen, pow(h, 0.45));
     if (d.y < 0.) col = hor * 0.85;
     float sd = max(dot(d, sunDir), 0.);
     col += vec3(1., .92, .75) * pow(sd, 900.) * 40. + vec3(1., .85, .6) * pow(sd, 6.) * 0.25;
     vec2 p = d.xz / (d.y + 0.12) * 1.3;
-    float c = 0.6 * smoothstep(0.58, 0.85, fbm(p)) * smoothstep(0.0, 0.18, d.y);
+    float c = uCloud * smoothstep(0.58, 0.85, fbm(p)) * smoothstep(0.0, 0.18, d.y);
     float lit = smoothstep(0.3, 0.8, fbm(p * 1.7 + 4.));
     vec3 cc = mix(vec3(0.62, 0.66, 0.74), vec3(1.15, 1.12, 1.05), lit);
     col = mix(col, cc, c);
@@ -93,9 +93,32 @@ const SKY_FRAG = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
+/** Shared sky uniforms (both domes read them), set by Graphics.applyLook. */
+const SKY = { zen: new THREE.Color(0.16, 0.34, 0.66), hor: new THREE.Color(0.78, 0.80, 0.80), cloud: { value: 0.6 } };
+
+/**
+ * The whole lighting and colour look in one place: sky, sun, sky fill, fog and the grade.
+ * Colours are linear RGB triples.
+ */
+export interface Look {
+  zen: number[]; hor: number[]; cloud: number;
+  sun: number[]; sunI: number;
+  hemiSky: number[]; hemiGround: number[]; hemiI: number;
+  envI: number; fog: number[];
+  sat: number; curve: number; lift: number; shadowTint: number[]; lightTint: number[]; vig: number;
+}
+export const LOOK: Look = {
+  // tuned against CS:GO daylight reference shots: hard neutral sun, low ambient, pale hazy sky, muted colour
+  zen: [0.14, 0.32, 0.62], hor: [0.74, 0.79, 0.84], cloud: 0.15,
+  sun: [1, 0.95, 0.87], sunI: 3.4,
+  hemiSky: [0.72, 0.8, 0.98], hemiGround: [0.55, 0.5, 0.44], hemiI: 0.55,
+  envI: 0.35, fog: [0.76, 0.8, 0.84],
+  sat: 0.8, curve: 0.25, lift: 0.015, shadowTint: [-0.006, 0, 0.01], lightTint: [0.008, 0.004, -0.008], vig: 0.9,
+};
+
 function skyDome(desat = 0): THREE.Mesh {
   const m = new THREE.ShaderMaterial({
-    uniforms: { sunDir: { value: SUN_DIR }, uDesat: { value: desat } },
+    uniforms: { sunDir: { value: SUN_DIR }, uDesat: { value: desat }, uZen: { value: SKY.zen }, uHor: { value: SKY.hor }, uCloud: SKY.cloud },
     // just inside the far plane, so the depth test keeps it behind everything
     vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w * 0.99999; }',
     fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
@@ -137,14 +160,22 @@ export class Graphics {
   private renderPass: RenderPass | null = null;
   private aoPass: FastGTAOPass | null = null;
   shadows: ShadowCache;
+  private outPass: GradedOutputPass | null = null;
+  look: Look = { ...LOOK };
+  private envScene = new THREE.Scene();
   private frameTimes: number[] = [];
   private resT = 0;
   private camera: THREE.Camera = new THREE.PerspectiveCamera();
   private sharpenPass: ShaderPass | null = null;
   opts: VideoOpts = { renderScale: 1, sharpen: 0.5, aa: true, shadows: 3, aniso: 16, ao: true, bloom: true, haze: 1, brightness: 1 };
 
-  constructor(host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
+  constructor(host: HTMLElement, lowLatency = false) {
+    // low-latency canvas: 'desynchronized' lets Chrome hand frames to the display without waiting
+    // on the page compositor (about a frame less input lag where supported; ignored elsewhere)
+    const canvas = document.createElement('canvas');
+    const ctxAttrs = { alpha: false, antialias: false, depth: true, stencil: false, powerPreference: 'high-performance', desynchronized: lowLatency, premultipliedAlpha: true, preserveDrawingBuffer: false } as WebGLContextAttributes;
+    const context = canvas.getContext('webgl2', ctxAttrs) ?? undefined;
+    this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.autoClear = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -154,12 +185,7 @@ export class Graphics {
 
     const s = this.scene;
     s.add(skyDome());
-    const envScene = new THREE.Scene();
-    envScene.add(skyDome(0.6));
-    const pm = new THREE.PMREMGenerator(this.renderer);
-    s.environment = pm.fromScene(envScene, 0.02).texture;
-    s.environmentIntensity = 0.55;
-    pm.dispose();
+    this.envScene.add(skyDome(0.6));
     s.fog = new THREE.Fog(0xcfcfc8, 140, 520);
 
     this.hemi = new THREE.HemisphereLight(0xdde6ef, 0xc8a274, 0.9); // warm bounce off the sandy ground
@@ -173,7 +199,32 @@ export class Graphics {
     this.sun.shadow.normalBias = 0.03;
     s.add(this.sun, this.sun.target);
     this.shadows = new ShadowCache(this.renderer, this.sun, SUN_DIR);
+    this.applyLook(LOOK);
   }
+
+  /** Set any part of the look; the sky lighting (environment map) is rebuilt when the sky changes. */
+  applyLook(l: Partial<Look>) {
+    const L = Object.assign(this.look, l);
+    const c = (a: number[]) => new THREE.Color(a[0], a[1], a[2]);
+    SKY.zen.copy(c(L.zen)); SKY.hor.copy(c(L.hor)); SKY.cloud.value = L.cloud;
+    this.sun.color.copy(c(L.sun)); this.sun.intensity = L.sunI;
+    this.hemi.color.copy(c(L.hemiSky)); this.hemi.groundColor.copy(c(L.hemiGround)); this.baseHemi = L.hemiI;
+    this.hemi.intensity = this.sun.castShadow || !this.quality ? L.hemiI : L.hemiI * 1.33;
+    (this.scene.fog as THREE.Fog).color.copy(c(L.fog));
+    if (!l || 'zen' in l || 'hor' in l || 'cloud' in l || !this.scene.environment) {
+      const pm = new THREE.PMREMGenerator(this.renderer);
+      const old = this.scene.environment;
+      this.scene.environment = pm.fromScene(this.envScene, 0.02).texture;
+      old?.dispose();
+      pm.dispose();
+      this.onEnv?.(this.scene.environment);
+    }
+    this.scene.environmentIntensity = L.envI;
+    this.outPass?.setLook(L);
+  }
+  private baseHemi = 0.9;
+  /** Called when the environment map is rebuilt (the first-person scene shares it). */
+  onEnv: ((t: THREE.Texture) => void) | null = null;
 
   /** Apply video options; cheap ones take effect at once, the rest rebuild the post chain. */
   configure(o: VideoOpts) {
@@ -207,7 +258,7 @@ export class Graphics {
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null as unknown as THREE.WebGLRenderTarget;
     }
-    this.hemi.intensity = shadows ? 0.9 : 1.2;
+    this.hemi.intensity = shadows ? this.baseHemi : this.baseHemi * 1.33;
     this.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
       if (!m) return;
@@ -253,6 +304,8 @@ export class Graphics {
     // bloom only on what is brighter than sunlit plaster (lamps, muzzle flashes, fire, flashbangs):
     // a low threshold made every sunny wall glow, which read as blur at a distance
     const out = new GradedOutputPass();
+    this.outPass = out;
+    out.setLook(this.look);
     if (this.preset.bloom) {
       out.bloom = new FoldedBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.45, 2.2);
       c.addPass(out.bloom);

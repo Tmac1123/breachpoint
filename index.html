@@ -7,7 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%2311151b%22/%3E%3Cpath d=%22M8 3v10M3 8h10%22 stroke=%22%23ff8a3d%22 stroke-width=%222%22/%3E%3C/svg%3E" />
 <meta name="claude:search" content="Breachpoint is a browser first-person tactical team shooter. Play rounds against AI bots in a sunny sandstone town with a rifle and pistol, first team to 7 rounds wins. Stylized low-poly look with quality presets and auto resolution so it runs smoothly on laptops." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet" />
 <style>
 :root{--a:#4f8dff;--d:#ff8a3d;--ink:#f4efe6;--dust:#9aa6b5;--sun:#e8b85c;--harbour:#0f1c2e;--bg:#0f1c2e;--panel:rgba(15,28,46,.84);--line:rgba(244,239,230,.14)}
 *{box-sizing:border-box;min-width:0}
@@ -566,14 +566,53 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 #board .mo{color:#9fe28a}#board .star{color:#ffd27a}
 #board tbody tr:nth-child(odd){background:rgba(255,255,255,.03)}
 #board tr.me{background:rgba(232,184,92,.12)!important}
+
+/* ---- CS:GO-style HUD (original art): round radar with the area name above and money below,
+   portrait score bar with the timer over the scores, flat bottom bands, condensed numerals */
+#hud{--hf:'Barlow Semi Condensed','Barlow',system-ui,sans-serif}
+#radar{top:24px;left:10px;width:180px;height:180px;border-radius:50%}
+#area{position:absolute;top:5px;left:14px;font:600 14px var(--hf);color:#e9e2c8;text-shadow:0 1px 2px rgba(0,0,0,.8);letter-spacing:.01em;zoom:var(--hs,1)}
+#money{top:208px;left:12px;background:none;padding:0;font:600 21px var(--hf);color:#b6e58f;text-shadow:0 1px 2px rgba(0,0,0,.85)}
+#money small{font:600 14px var(--hf);color:#b6e58f}
+#buyzone{top:238px}
+#top{top:4px;gap:4px}
+#top .mid{background:rgba(0,0,0,.55);padding:2px 12px 3px;min-width:74px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#timer{font:600 22px/1 var(--hf);color:#f2f2f2;letter-spacing:0}
+#top .scores{display:flex;gap:0;width:100%}
+#top .sc{flex:1;min-width:0;padding:1px 0 0;font:700 15px/1.1 var(--hf);background:none!important;text-align:center}
+#top #scoreA{color:#8fb4ff}#top #scoreD{color:#ffb26b}
+#top .scores .sc+.sc{border-left:1px solid rgba(255,255,255,.25)}
+.dots{gap:2px;padding:0}
+.dots i{width:30px;height:34px;border:0;border-radius:0;background:rgba(0,0,0,.62)!important;overflow:hidden;position:relative;font-size:0}
+.dots i svg{position:absolute;inset:3px 3px 4px;width:24px;height:27px;fill:var(--tc)}
+#aliveA i{--tc:#7aa6ff}#aliveD i{--tc:#ffa95e}
+.dots i b{height:2px;background:var(--tc)}
+.dots i.dead{opacity:.45}.dots i.dead svg{fill:#6b6f76}
+.dots i.dead::after{content:'';position:absolute;inset:0;background:linear-gradient(45deg,transparent 46%,rgba(220,60,50,.85) 46% 54%,transparent 54%)}
+.dots i.me{outline:1px solid rgba(255,255,255,.9);outline-offset:-1px}
+#feed div{background:rgba(0,0,0,.45);font:600 14px var(--hf);padding:2px 8px}
+#feed div.mine{box-shadow:inset 0 0 0 2px #c8322a}
+#feed .attack{color:#8fb4ff}#feed .defend{color:#ffb26b}
+#hpbox{padding:12px 40px 10px 14px;gap:6px;background:linear-gradient(90deg,rgba(0,0,0,.6) 55%,rgba(0,0,0,0))}
+#ammobox{padding:12px 14px 10px 46px;gap:6px;background:linear-gradient(270deg,rgba(0,0,0,.6) 55%,rgba(0,0,0,0))}
+#hud .num{font:600 30px/1 var(--hf);color:#f0f0f0;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+#hud .res{font:600 18px var(--hf);opacity:.85}
+#ammobox .lbl{display:none}
+#hpbox .meter{width:56px;height:6px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.18);border-radius:0;margin-left:2px}
+#hpbox .meter b{background:#e9e9e9}
+svg.ico{width:19px;height:19px;fill:#e9e9e9}
+#hpbox .sep{background:none;width:10px}
+#slots div{font:600 14px var(--hf)}
+#center{font:700 38px var(--hf)}
 </style>
 </head>
 <body>
 <div id="game"></div>
 
 <div id="hud">
-  <canvas id="radar" width="170" height="170"></canvas>
-  <div id="top"><div class="dots" id="aliveA"></div><span class="sc" id="scoreA">0</span><div class="mid"><span id="timer">1:45</span></div><span class="sc" id="scoreD">0</span><div class="dots" id="aliveD"></div></div>
+  <canvas id="radar" width="180" height="180"></canvas>
+  <div id="area"></div>
+  <div id="top"><div class="dots" id="aliveA"></div><div class="mid"><span id="timer">1:45</span><div class="scores"><span class="sc" id="scoreA">0</span><span class="sc" id="scoreD">0</span></div></div><div class="dots" id="aliveD"></div></div>
   <div id="feed"></div>
   <div id="banner"><div id="center"></div><div id="sub"></div></div>
   <canvas id="cross" aria-hidden="true"></canvas>

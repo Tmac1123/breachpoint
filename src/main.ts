@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HOLD } from './viewarms';
 import type { MapDef } from './maps/types';
 import { KNIFE_SKINS, type KnifeSkin } from './skins';
 import { Sfx } from './audio';
@@ -107,7 +108,7 @@ for (const t of tabs) t.addEventListener('click', () => openTab(t.dataset.tab!))
 
 // ---- world ----
 const host = $('game');
-const gfx = new Graphics(host);
+const gfx = new Graphics(host, settings.lowLatency);
 const scene = gfx.scene;
 gfx.opts = videoOpts();
 gfx.configure(gfx.opts);
@@ -368,6 +369,7 @@ async function startMatch() {
   for (const [g, it] of Object.entries(eqd)) match.skinLabels[g] = inspectLabel(it!);
   p.vmScene.environment = scene.environment;
   p.vmScene.environmentIntensity = scene.environmentIntensity;
+  gfx.onEnv = (t) => { if (match) match.player.vmScene.environment = t; };
   p.vmSun.position.copy(SUN_DIR);
   gfx.warmup(p.camera, p.vmScene);
   match.onOver = (won) => {
@@ -549,4 +551,4 @@ function frame() {
 frame();
 
 // handle for automated smoke tests and debugging in the console
-(window as unknown as Record<string, unknown>).__bp = { sfx, profile, openTab, makeSkin, FINISHES, settings, setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };
+(window as unknown as Record<string, unknown>).__bp = { sfx, profile, openTab, makeSkin, FINISHES, settings, setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, HOLD, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };

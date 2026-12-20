@@ -22,8 +22,8 @@ const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const deg = Math.PI / 180;
 
 /** Where each held item sits in view (root space: camera at the origin looking down -Z). */
-const HOLD: Record<Stance, { pos: THREE.Vector3; rot: THREE.Euler; twoHand: boolean }> = {
-  rifle: { pos: v3(0.2, -0.2, -0.47), rot: new THREE.Euler(-3 * deg, 3 * deg, -4 * deg), twoHand: true },
+export const HOLD: Record<Stance, { pos: THREE.Vector3; rot: THREE.Euler; twoHand: boolean }> = {
+  rifle: { pos: v3(0.19, -0.2, -0.53), rot: new THREE.Euler(-2 * deg, 8 * deg, -4 * deg), twoHand: true },
   pistol: { pos: v3(0.12, -0.13, -0.45), rot: new THREE.Euler(0.03, 3 * deg, 0), twoHand: true },
   knife: { pos: v3(0.15, -0.105, -0.39), rot: new THREE.Euler(0.05, 8 * deg, -8 * deg), twoHand: false },
   nade: { pos: v3(0.13, -0.095, -0.41), rot: new THREE.Euler(0.1, 6 * deg, 0), twoHand: false },
@@ -69,6 +69,73 @@ const SHOULDER_SHIFT: Record<Side, THREE.Vector3> = { Right: v3(-0.01, -0.12, 0)
 const POLE: Record<Side, THREE.Vector3> = { Right: v3(0.9, -1, 0.3), Left: v3(-0.8, -1, 0.15) };
 
 interface VRef { m: THREE.SkinnedMesh; i: number }
+
+/**
+ * The pack's AK furniture is a bright orange wood; old rifles read as deep red-brown walnut.
+ * Pulls only orange texels toward that, so the steel parts keep their colour.
+ */
+function woodTone(mat: THREE.MeshStandardMaterial) {
+  if (mat.userData.woodTone) return;
+  mat.userData.woodTone = true;
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => {
+    prev.call(mat, sh, r);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        vec3 c = diffuseColor.rgb;
+        float wood = smoothstep(1.25, 1.7, c.r / max(c.g, 1e-3)) * smoothstep(0.02, 0.06, c.r);
+        diffuseColor.rgb = mix(c, vec3(c.r * 0.62, c.g * 0.5, c.b * 0.55), wood);
+      }`);
+  };
+  const key = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => key() + '|wood';
+}
+
+/** Shading region of an arm bone: 0 upper arm, 1 forearm, 2 hand, then finger joints 2.4 .. 3.6. */
+function regionOf(name: string) {
+  const m = /Hand(Index|Middle|Ring|Pinky|Thumb)(\d)/.exec(name);
+  if (m) return [2.4, 3.15, 3.6, 3.6][Math.min(3, +m[2] - 1)];
+  if (/Hand$/.test(name)) return 2;
+  if (/ForeArm$/.test(name)) return 1;
+  return 0;
+}
+
+/**
+ * First-person arm look (CS:GO style): sleeves keep the outfit texture, lifted so it reads;
+ * hands get gloves (defenders: tan tactical, attackers: dark fingerless with bare fingertips).
+ * Glove colour is flat, with the outfit texture's light and dark kept as wrinkle detail.
+ */
+function gloveShader(mat: THREE.MeshStandardMaterial, team: 'attack' | 'defend', tint: [number, number, number]) {
+  const def = team === 'defend';
+  const lift = (k: number) => new THREE.Color(k * (0.4 + 0.6 * tint[0]), k * (0.4 + 0.6 * tint[1]), k * (0.4 + 0.6 * tint[2]));
+  const u = {
+    // defenders keep their camo print (lifted); attackers get a plain slate sleeve to match their dark kit
+    uSleeve: { value: def ? lift(1.75) : lift(1).multiply(new THREE.Color(0.14, 0.15, 0.17)) },
+    uFlat: { value: def ? 0 : 1 },
+    uGlove: { value: def ? new THREE.Color(0.46, 0.37, 0.24) : new THREE.Color(0.2, 0.15, 0.11) },
+    uSkin: { value: new THREE.Color(0.45, 0.3, 0.22) },
+    uTips: { value: 0 },
+  };
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float region;\nvarying float vRegion;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRegion = region;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSleeve, uGlove, uSkin;\nuniform float uTips, uFlat;\nvarying float vRegion;\nfloat gMask;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        float det = clamp(0.8 + (lum - 0.16) * 2.6, 0.5, 1.3);
+        gMask = smoothstep(1.32, 1.42, vRegion);
+        float tip = uTips * smoothstep(2.95, 3.05, vRegion);
+        // a darker cuff where the glove meets the sleeve
+        float cuff = gMask * (1.0 - smoothstep(1.42, 1.6, vRegion));
+        vec3 col = mix(mix(diffuseColor.rgb, vec3(det), uFlat) * uSleeve, uGlove * det * (1.0 - 0.35 * cuff), gMask);
+        diffuseColor.rgb = mix(col, uSkin * (0.9 + 0.2 * det), tip);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.9, gMask);');
+  };
+  mat.customProgramCacheKey = () => 'arms-' + team;
+}
 /** Bump when the fitting rules or the models change, so stale cached fits are redone. */
 const FIT_VERSION = 1;
 const fitStore = (team: string) => `bp.grips.v${FIT_VERSION}.${team}`;
@@ -202,8 +269,8 @@ export class ViewArms {
         mat.metalnessMap = null;
         mat.roughnessMap = null;
         mat.roughness = 0.75;
-        // the outfit texture is near black; lift it so gloves and sleeves read in first person
-        mat.color.setRGB(1.9 * (0.4 + 0.6 * tint[0]), 1.9 * (0.4 + 0.6 * tint[1]), 1.9 * (0.4 + 0.6 * tint[2]));
+        mat.color.setRGB(1, 1, 1);
+        gloveShader(mat, team, tint);
         this.mats.push(mat);
         const sm = new THREE.SkinnedMesh(geo, mat);
         sm.bind(m.skeleton, m.bindMatrix);
@@ -241,6 +308,7 @@ export class ViewArms {
       const g = new THREE.Group();
       const gm = models().guns[id];
       g.add(gm.near.clone(true));
+      if (id === 'ak47') g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) woodTone(m.material as THREE.MeshStandardMaterial); });
       const mz = new THREE.Object3D();
       mz.position.copy(gm.muzzle);
       g.add(mz);
@@ -353,11 +421,19 @@ export class ViewArms {
       const s = side[a];
       if (s && side[b] === s && side[c] === s) (s === 1 ? L : R).push(a, b, c);
     }
+    // region per vertex, blended by skin weight: 0 upper arm, 1 forearm, 2 hand, 3+ fingers (glove/sleeve shading)
+    const reg = new Float32Array(n);
+    for (let v = 0; v < n; v++) {
+      let r = 0, ws = 0;
+      for (let k = 0; k < 4; k++) { const w = sw.getComponent(v, k); if (w > 0) { r += w * regionOf(bones[si.getComponent(v, k)]?.name ?? ''); ws += w; } }
+      reg[v] = ws > 0 ? r / ws : 0;
+    }
     const make = (list: number[]) => {
       if (!list.length) return null;
       const out = g.clone();
       out.setIndex(list);
       out.clearGroups();
+      out.setAttribute('region', new THREE.BufferAttribute(reg, 1));
       return out;
     };
     return { Left: make(L), Right: make(R) };

@@ -76,23 +76,34 @@ export class GradedOutputPass extends OutputPass {
     const m = this.material as THREE.RawShaderMaterial;
     this.u.tBloom = { value: null };
     this.u.bloomOn = { value: 0 };
+    for (const k of ['uSat', 'uCurve', 'uLift', 'uVig']) this.u[k] = { value: 0 };
+    this.u.uShadowTint = { value: new THREE.Vector3() };
+    this.u.uLightTint = { value: new THREE.Vector3() };
     m.fragmentShader = m.fragmentShader
-      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse; uniform sampler2D tBloom; uniform float bloomOn;')
+      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse; uniform sampler2D tBloom; uniform float bloomOn; uniform float uSat, uCurve, uLift, uVig; uniform vec3 uShadowTint, uLightTint;')
       // the stock bloom blend was additive with the bloom's own alpha as the factor
       .replace('gl_FragColor = texture2D( tDiffuse, vUv );', 'gl_FragColor = texture2D( tDiffuse, vUv ); if (bloomOn > 0.) { vec4 bl = texture2D( tBloom, vUv ); gl_FragColor.rgb += bl.rgb * bl.a; }')
       .replace(/}\s*$/, `
       vec3 c = gl_FragColor.rgb;
       float l = dot(c, vec3(.2126,.7152,.0722));
-      c = mix(vec3(l), c, 0.96);
-      // gentle S-curve: deeper shade, brighter sunlit plaster, without crushing either end
-      c = mix(c, c * c * (3. - 2. * c), 0.28);
-      // split tone: cool shadows, warm sunlight
-      c += mix(vec3(-.012, .0, .022), vec3(.03, .012, -.03), smoothstep(.15, .75, l));
+      c = mix(vec3(l), c, uSat);
+      // S-curve: deeper shade, brighter sunlit plaster
+      c = mix(c, c * c * (3. - 2. * c), uCurve);
+      // lifted floor: the hazy, airy shade of a bright desert noon
+      c = uLift + c * (1. - uLift);
+      // split tone: shadow tint and light tint
+      c += mix(uShadowTint, uLightTint, smoothstep(.15, .75, l));
       float v = smoothstep(.95, .35, length(vUv - .5));
-      c *= mix(.78, 1., v);
+      c *= mix(uVig, 1., v);
       gl_FragColor = vec4(clamp(c, 0., 1.), 1.);
     }`);
     if (!m.fragmentShader.includes('texture2D( tBloom')) throw new Error('OutputShader changed: bloom fold failed');
+  }
+
+  setLook(l: { sat: number; curve: number; lift: number; vig: number; shadowTint: number[]; lightTint: number[] }) {
+    this.u.uSat.value = l.sat; this.u.uCurve.value = l.curve; this.u.uLift.value = l.lift; this.u.uVig.value = l.vig;
+    (this.u.uShadowTint.value as THREE.Vector3).fromArray(l.shadowTint);
+    (this.u.uLightTint.value as THREE.Vector3).fromArray(l.lightTint);
   }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean) {

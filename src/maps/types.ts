@@ -20,7 +20,8 @@ export interface PropLayout {
 }
 
 export type MatKey = 'sand' | 'sandDark' | 'cream' | 'red' | 'floor' | 'crate' | 'shutter' | 'door' | 'metal' | 'awning'
-  | 'glass' | 'iron' | 'beam' | 'lamp' | 'pot' | 'leaf' | 'bulb' | 'awningB' | 'awningG' | 'water' | 'white' | 'blueDoor' | 'tile';
+  | 'glass' | 'iron' | 'beam' | 'lamp' | 'pot' | 'leaf' | 'bulb' | 'awningB' | 'awningG' | 'water' | 'white' | 'blueDoor' | 'tile'
+  | 'asphalt' | 'paintRed' | 'paintWhite';
 
 export interface Facade { axis: 'x' | 'z'; face: number; out: 1 | -1; a0: number; a1: number; base: number; h: number; m: MatKey; floors: number }
 
@@ -58,6 +59,10 @@ export interface MapDef {
   cables: [number, number, number, number, number, number, number, 0 | 1][];
   /** House plaster colours used along the outer rows, in order. */
   houseMats: MatKey[];
+  /** Area names for the HUD (name, x, z, radius), like the location line above a CS radar. */
+  callouts?: [string, number, number, number][];
+  /** Asphalt streets: x0, z0, x1, z1, and which long sides get a painted curb (1 low side, 2 high side, 3 both). */
+  roads?: [number, number, number, number, number][];
   tint?: Partial<Record<MatKey, number>>;
   props: PropLayout;
   decor?: (k: Kit) => void;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { placeProps } from './props';
+import { weather } from './weather';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { World } from './physics';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -83,7 +84,7 @@ function rippleNormals(size = 256) {
   return t;
 }
 
-const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 2.4, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2 };
+const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 2.4, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2, asphalt: 3, paintRed: 1, paintWhite: 1 };
 
 const SIDEWALK = 1.7; // depth of the raised walkway along the north and south houses
 const CURB_H = 0.22;
@@ -119,8 +120,27 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     white: texMat('cream', { color: 0xffffff }),
     blueDoor: texMat('door', { color: 0x6f9fe0 }),
     tile: texMat('red', { color: 0xd98a5f }),
+    asphalt: texMat("floor", { color: new THREE.Color(0.38, 0.38, 0.4) }),
+    paintRed: texMat('cream', { color: new THREE.Color(0.62, 0.2, 0.16) }),
+    paintWhite: texMat('cream', { color: new THREE.Color(0.86, 0.85, 0.82) }),
   };
+  // dusty, sun-faded palette: plaster and stone a little darker and greyer than the photo
+  // textures, so sunlit walls keep their detail instead of glaring white
+  const fade: Partial<Record<MatKey, [number, number, number]>> = {
+    cream: [0.74, 0.73, 0.72], white: [0.78, 0.78, 0.77], sand: [0.86, 0.84, 0.82], sandDark: [0.84, 0.83, 0.82],
+    red: [0.84, 0.8, 0.78], floor: [0.86, 0.85, 0.84], shutter: [0.82, 0.8, 0.76], door: [0.86, 0.82, 0.78],
+  };
+  for (const [k, c] of Object.entries(fade) as [MatKey, [number, number, number]][]) mats[k].color.multiply(new THREE.Color(...c));
   for (const [k, hex] of Object.entries(def.tint ?? {}) as [MatKey, number][]) mats[k].color.multiply(new THREE.Color(hex));
+  weather(mats.cream, { base: 0.32, streaks: 0.2, blotch: 0.6, brick: true });
+  weather(mats.white, { base: 0.3, streaks: 0.18, blotch: 0.55, brick: true });
+  weather(mats.red, { base: 0.3, streaks: 0.16, blotch: 0.5, brick: true });
+  weather(mats.sand, { base: 0.26, streaks: 0.13, blotch: 0.45 });
+  weather(mats.sandDark, { base: 0.22, streaks: 0.1, blotch: 0.35 });
+  weather(mats.floor, { ground: true, blotch: 0.7 });
+  weather(mats.asphalt, { ground: true, blotch: 0.9 });
+  weather(mats.paintRed, { base: 0.5, blotch: 0.8 });
+  weather(mats.paintWhite, { base: 0.5, blotch: 0.8 });
   // water: two ripple layers drifting in different directions read as a moving sea
   const ripple = rippleNormals();
   mats.water.normalMap = ripple;
@@ -225,6 +245,21 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     box('floor', MAP.minX, 0, z0, MAP.maxX - MAP.minX, CURB_H, SIDEWALK);
     box('sandDark', MAP.minX, 0, side > 0 ? z0 - 0.2 : z0 + SIDEWALK, MAP.maxX - MAP.minX, CURB_H + 0.02, 0.2);
     phys.add(new THREE.Vector3(MAP.minX, 0, side > 0 ? z0 - 0.2 : z0), new THREE.Vector3(MAP.maxX, CURB_H + 0.02, side > 0 ? MAP.maxZ : z0 + SIDEWALK + 0.2));
+  }
+
+  // ---- asphalt streets with painted curbs (red and white blocks, like an old town's main roads)
+  for (const [x0, z0, x1, z1, curbs] of def.roads ?? []) {
+    box('asphalt', x0, 0, z0, x1 - x0, 0.025, z1 - z0);
+    const alongX = x1 - x0 >= z1 - z0;
+    const len = alongX ? x1 - x0 : z1 - z0, n = Math.max(1, Math.round(len / 1.2)), seg = len / n;
+    for (const side of [1, 2]) {
+      if (!(curbs & side)) continue;
+      for (let i = 0; i < n; i++) {
+        const m: MatKey = i % 2 ? 'paintRed' : 'paintWhite';
+        if (alongX) box(m, x0 + i * seg, 0, side === 1 ? z0 - 0.3 : z1, seg, 0.13, 0.3);
+        else box(m, side === 1 ? x0 - 0.3 : x1, 0, z0 + i * seg, 0.3, 0.13, seg);
+      }
+    }
   }
 
   // ---- map blocks

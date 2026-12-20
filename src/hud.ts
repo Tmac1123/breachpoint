@@ -6,7 +6,7 @@ import { GUNS, type GunId } from './weapons';
 import { itemThumbs } from './thumbs';
 
 const NADE_SHORT: Record<NadeId, string> = { flash: 'Flash', smoke: 'Smoke', he: 'HE', molotov: 'Molotov' };
-import { MAP } from './map';
+import { CURRENT, MAP, SITES, SPAWNS } from './map';
 import { Box } from './physics';
 
 // HUD writes only when a value changes: rewriting the same text, width or markup every frame
@@ -92,12 +92,17 @@ export class Hud {
     const W = (MAP.maxX - MAP.minX) * this.scale, H = (MAP.maxZ - MAP.minZ) * this.scale;
     c.width = W; c.height = H;
     const g = c.getContext('2d')!;
-    g.fillStyle = 'rgba(30,34,40,0.85)';
+    // CS-style radar: open ground pale, buildings and walls dark, with a soft edge between
+    g.fillStyle = 'rgba(150,148,138,0.82)';
     g.fillRect(0, 0, W, H);
-    g.fillStyle = 'rgba(190,190,180,0.75)';
-    for (const b of boxes) {
-      if (b.max.y <= 0.01 || b.min.y > 1) continue;
-      g.fillRect((b.min.x - MAP.minX) * this.scale, (b.min.z - MAP.minZ) * this.scale, (b.max.x - b.min.x) * this.scale, (b.max.z - b.min.z) * this.scale);
+    const rect = (b: Box, grow: number) => g.fillRect((b.min.x - MAP.minX) * this.scale - grow, (b.min.z - MAP.minZ) * this.scale - grow, (b.max.x - b.min.x) * this.scale + grow * 2, (b.max.z - b.min.z) * this.scale + grow * 2);
+    const solid = boxes.filter((b) => b.max.y > 0.01 && b.min.y <= 1);
+    g.fillStyle = 'rgba(20,22,24,0.55)';
+    for (const b of solid) if (b.max.y > 1.6) rect(b, 1.5);
+    for (const b of solid) {
+      // low cover (crates, walls under head height) reads lighter than buildings
+      g.fillStyle = b.max.y > 1.6 ? 'rgba(14,16,18,0.92)' : 'rgba(70,70,66,0.9)';
+      rect(b, 0);
     }
     this.mapImg = c;
   }
@@ -124,7 +129,7 @@ export class Hud {
     this.timer.classList.toggle('planted', planted);
     txt(this.sA, String(scoreA));
     txt(this.sD, String(scoreD));
-    const dots = (team: string) => agents.filter((a) => a.team === team).map((a) => `<i class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}">${a.isPlayer ? '★' : a.name[0]}<b style="width:${Math.round(Math.max(0, Math.min(100, a.health)))}%"></b></i>`).join('');
+    const dots = (team: string) => agents.filter((a) => a.team === team).map((a) => `<i class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}" title="${esc(a.name)}">${AVATAR}<b style="width:${Math.round(Math.max(0, Math.min(100, a.health)))}%"></b></i>`).join('');
     html(this.aliveA, dots('attack'));
     html(this.aliveD, dots('defend'));
   }
@@ -459,40 +464,60 @@ export class Hud {
     setTimeout(() => row.remove(), 9000);
   }
 
-  /** Radar centered on the viewer, rotated so up is forward. */
+  /** Radar centered on the viewer, rotated so up is forward (round, like CS:GO's). */
   drawRadar(cx: number, cz: number, yaw: number, agents: Agent[], spotted: Set<Agent>, team: string) {
     const g = this.rctx, R = this.radar.width / 2, s = this.scale;
     g.clearRect(0, 0, R * 2, R * 2);
     g.save();
     g.beginPath();
-    g.roundRect(1, 1, R * 2 - 2, R * 2 - 2, 10);
+    g.arc(R, R, R - 1.5, 0, Math.PI * 2);
     g.clip();
-    g.fillStyle = 'rgba(10,12,16,0.7)';
+    g.fillStyle = 'rgba(4,6,8,0.72)';
     g.fillRect(0, 0, R * 2, R * 2);
     g.translate(R, R);
     if (this.radarRotate) g.rotate(yaw);
     // the map image is drawn once at 3 px per metre; zoom scales it
     g.drawImage(this.mapImg, (MAP.minX - cx) * s, (MAP.minZ - cz) * s, this.mapImg.width * (s / 3), this.mapImg.height * (s / 3));
+    // site letters stay upright
+    g.font = '700 15px "Barlow Semi Condensed", Barlow, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const st of SITES) {
+      g.save();
+      g.translate((st.x - cx) * s, (st.z - cz) * s);
+      if (this.radarRotate) g.rotate(-yaw);
+      g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillText(st.id, 1, 1);
+      g.fillStyle = '#e0473a'; g.fillText(st.id, 0, 0);
+      g.restore();
+    }
     for (const a of agents) {
-      if (!a.alive) continue;
+      if (!a.alive || a.isPlayer) continue;
       const mine = a.team === team;
       if (!mine && !spotted.has(a)) continue;
-      g.fillStyle = a.isPlayer ? '#ffffff' : mine ? '#5aa0ff' : '#ff6a3d';
+      g.fillStyle = mine ? '#7aa6ff' : '#ff4a3a';
+      g.strokeStyle = 'rgba(0,0,0,0.7)'; g.lineWidth = 1.2;
       g.beginPath();
-      g.arc((a.pos.x - cx) * s, (a.pos.z - cz) * s, a.isPlayer ? 3.5 : 3, 0, Math.PI * 2);
-      g.fill();
+      g.arc((a.pos.x - cx) * s, (a.pos.z - cz) * s, 3.4, 0, Math.PI * 2);
+      g.fill(); g.stroke();
     }
     g.restore();
-    // view cone
-    g.strokeStyle = 'rgba(255,255,255,0.35)';
+    // you: a white arrow in the middle, pointing the way you look
     g.save();
     g.translate(R, R);
     if (!this.radarRotate) g.rotate(-yaw);
-    g.beginPath();
-    g.moveTo(-18, -30); g.lineTo(0, 0); g.lineTo(18, -30);
-    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.08)';
+    g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R * 0.55, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5); g.closePath(); g.fill();
+    g.fillStyle = '#ffffff'; g.strokeStyle = 'rgba(0,0,0,0.8)'; g.lineWidth = 1.2;
+    g.beginPath(); g.moveTo(0, -6.5); g.lineTo(4.6, 5); g.lineTo(0, 2.6); g.lineTo(-4.6, 5); g.closePath(); g.fill(); g.stroke();
     g.restore();
+    // rim
+    g.strokeStyle = 'rgba(255,255,255,0.22)'; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(R, R, R - 1.5, 0, Math.PI * 2); g.stroke();
+    // area name above the radar
+    const name = areaName(cx, cz);
+    if (name !== this.areaShown) { this.areaShown = name; txt(this.area, name); }
   }
+  private areaShown = '-';
+  private area = $('area');
 
   frame(dt: number) {
     if (this.hitT > 0) { this.hitT -= dt; if (this.hitT <= 0) this.hitm.style.opacity = '0'; }
@@ -506,4 +531,24 @@ export class Hud {
       this.fpsAcc = 0; this.fpsN = 0;
     }
   }
+}
+
+/** Head-and-shoulders portrait for the score bar. */
+const AVATAR = '<svg viewBox="0 0 24 27" aria-hidden="true"><circle cx="12" cy="8.5" r="5.6"/><path d="M1.5 27c0-6.6 4.4-10.6 10.5-10.6S22.5 20.4 22.5 27z"/></svg>';
+
+/** Area name for a position: a site, a named spot of the map, or a spawn. */
+export function areaName(x: number, z: number) {
+  for (const st of SITES) if (Math.hypot(x - st.x, z - st.z) < st.r + 4.5) return `Site ${st.id}`;
+  let best = "", bk = 1.5;
+  for (const [n, cx, cz, r] of CURRENT.callouts ?? []) {
+    const k = Math.hypot(x - cx, z - cz) / r;
+    if (k < bk) { bk = k; best = n; }
+  }
+  if (best) return best;
+  for (const team of ['attack', 'defend'] as const) {
+    const sp = SPAWNS[team];
+    const mx = sp.reduce((a, p) => a + p[0], 0) / sp.length, mz = sp.reduce((a, p) => a + p[1], 0) / sp.length;
+    if (Math.hypot(x - mx, z - mz) < 10) return team === 'attack' ? 'Breach Spawn' : 'Hold Spawn';
+  }
+  return '';
 }
