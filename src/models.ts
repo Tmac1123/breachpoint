@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { Team } from './agent';
+import { STAND_H, type Team } from './agent';
 import { GUN_FILES, models } from './assets';
 import { GUNS, type GunId } from './weapons';
 import type { NadeId } from './economy';
@@ -75,8 +75,8 @@ const DEATHS = ['Death', 'DeathBack', 'DeathHead', 'DeathSide'] as const;
 export type Gesture = 'stab' | 'throw';
 const UPPER = /Spine1|Spine2|Neck|Head|Shoulder|Arm|Hand/;
 
-/** Mixamo characters are ~1.79m; drawn at the game's 2.1m stand height (see agent.ts). */
-const SOLDIER_SCALE = 2.1 / 1.79;
+/** Mixamo characters are ~1.79m; drawn at the game's stand height (2.3 m, see agent.ts). */
+const SOLDIER_SCALE = STAND_H / 1.79;
 
 const TEAM_TINT: Record<Team, number> = { attack: 0xdde3ee, defend: 0xf2e6d0 }; // light: each team has its own character
 
@@ -326,6 +326,9 @@ export class SoldierModel {
     this.death.reset().setEffectiveWeight(1).play();
   }
 
+  private fwdS = 0;
+  private rightS = 0;
+
   update(dt: number, s: SoldierState) {
     if (s.weapon !== this.shown) {
       this.guns[this.shown].visible = false;
@@ -337,14 +340,17 @@ export class SoldierModel {
 
     // locomotion blend from velocity in the soldier's own frame
     const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw);
-    const fwd = -(s.vx * sin + s.vz * cos);
-    const right = s.vx * cos - s.vz * sin;
+    // smoothed, so direction changes cross-fade between the walk/strafe clips instead of popping
+    const kk = Math.min(1, dt * 10);
+    this.fwdS += (-(s.vx * sin + s.vz * cos) - this.fwdS) * kk;
+    this.rightS += (s.vx * cos - s.vz * sin - this.rightS) * kk;
+    const fwd = this.fwdS, right = this.rightS;
     const speed = Math.hypot(fwd, right);
     const move = Math.min(1, speed / 0.8);
     const n = speed || 1;
     const wF = Math.max(0, fwd) / n, wB = Math.max(0, -fwd) / n, wR = Math.max(0, right) / n, wL = Math.max(0, -right) / n;
     const c = Math.min(1, Math.max(0, s.crouch));
-    const run = THREE.MathUtils.clamp((speed - 2.6) / 1.6, 0, 1); // walk -> run
+    const run = THREE.MathUtils.clamp((speed - 3.0) / 1.8, 0, 1); // walk -> run
     this.airW += ((s.air ? 1 : 0) - this.airW) * Math.min(1, dt * 10);
     const ground = 1 - this.airW;
     const L = this.loco;
@@ -359,7 +365,7 @@ export class SoldierModel {
     set(L.Jump, this.airW);
     for (const id of LOCO) {
       const cs = CLIP_SPEED[id];
-      if (cs) L[id].timeScale = THREE.MathUtils.clamp(speed / cs, 0.6, 1.6);
+      if (cs) L[id].timeScale = THREE.MathUtils.clamp(speed / (cs * SOLDIER_SCALE), 0.6, 1.6); // clip speeds are at Mixamo size
     }
 
     // upper body overlays: firing, reloading (weights >1 so they win over the arm swing)

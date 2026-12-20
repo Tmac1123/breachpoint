@@ -10,21 +10,17 @@ import { knifeTex, type KnifeSkin } from './skins';
 import { karambitModel, knifeModel } from './models';
 import { ViewArms } from './viewarms';
 import { spriteTex } from './textures';
+import { ACCEL as ACCEL_G, accelerate, airAccelerate, CROUCH_K, friction, GRAVITY, JUMP_VEL, MAX_SPEED, WALK_K } from './movement';
 
-export const RUN_SPEED = 5.6;
-/** Speed multiplier with the knife out (a sprint). */
-export const KNIFE_SPRINT = 1.3;
+/** Knife-out speed, CS2's 250 units/s. Guns slow you down by their own factor. */
+export const RUN_SPEED = MAX_SPEED;
+/** A little extra on top of CS2's knife speed (Breachpoint's knife sprint). */
+export const KNIFE_SPRINT = 1.1;
 export const BASE_FOV = 74;
 /** CS2's m_yaw: 0.022 degrees of turn per mouse count at sensitivity 1. */
 export const YAW_PER_COUNT = (0.022 * Math.PI) / 180;
 /** Viewmodel camera: CS2 draws the gun with a 60° (4:3 horizontal) view, about 47° vertical, so guns look big and close. */
 const VM_FOV = 49;
-const WALK_SPEED = 2.9;
-const CROUCH_SPEED = 2.1;
-const GROUND_ACCEL = 70;
-const AIR_ACCEL = 10;
-const GRAVITY = 18;
-const JUMP_VEL = 6.0;
 
 function buildViewmodels(team: Team, tint?: [number, number, number]) {
   const blade = karambitModel() ?? knifeModel();
@@ -293,9 +289,8 @@ export class Player extends Agent {
       this.crouch += (target - this.crouch) * Math.min(1, dt * 12);
     }
     const walking = input.down('ShiftLeft');
-    // knife out: sprint (about 30% faster than running with a rifle, a bit faster than empty-handed CS)
-    const handSpeed = this.hand === 'knife' ? KNIFE_SPRINT : this.hand === 'nade' ? 1 : w.def.speed ?? 1;
-    const max = (this.crouch > 0.5 ? CROUCH_SPEED : walking ? WALK_SPEED : RUN_SPEED) * handSpeed * (this.scoped ? 0.6 : 1);
+    const handSpeed = this.hand === 'knife' ? KNIFE_SPRINT : this.hand === 'nade' ? 0.98 : w.def.speed ?? 1;
+    const max = RUN_SPEED * handSpeed * (this.crouch > 0.5 ? CROUCH_K : walking ? WALK_K : 1) * (this.scoped ? 0.5 : 1);
     const len = Math.hypot(fx, fz);
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     let wx = 0, wz = 0;
@@ -304,24 +299,14 @@ export class Player extends Agent {
       wx = lx * cos + lz * sin;
       wz = -lx * sin + lz * cos;
     }
-    if (this.grounded) {
-      // friction then accelerate toward desired velocity
-      const tx = wx * max, tz = wz * max;
-      const dvx = tx - this.vel.x, dvz = tz - this.vel.z;
-      const dl = Math.hypot(dvx, dvz);
-      const step = GROUND_ACCEL * dt;
-      if (dl <= step) { this.vel.x = tx; this.vel.z = tz; }
-      else { this.vel.x += (dvx / dl) * step; this.vel.z += (dvz / dl) * step; }
-      if (!frozen && input.pressed.has('Space')) {
-        this.vel.y = JUMP_VEL;
-        this.grounded = false;
-      }
+    // Source/CS2 movement: friction, then accelerate toward the keys; a tiny wished speed in the air
+    const jump = this.grounded && !frozen && input.pressed.has('Space');
+    if (this.grounded && !jump) {
+      friction(this.vel, dt);
+      if (len > 0) accelerate(this.vel, wx, wz, max, ACCEL_G, dt);
     } else {
-      this.vel.x += wx * AIR_ACCEL * dt;
-      this.vel.z += wz * AIR_ACCEL * dt;
-      const hs = Math.hypot(this.vel.x, this.vel.z);
-      const cap = RUN_SPEED * Math.max(1, this.hand === 'knife' ? KNIFE_SPRINT : 1);
-      if (hs > cap) { this.vel.x *= cap / hs; this.vel.z *= cap / hs; }
+      if (jump) { this.vel.y = JUMP_VEL; this.grounded = false; }
+      if (len > 0) airAccelerate(this.vel, wx, wz, max, dt);
     }
     this.vel.y -= GRAVITY * dt;
     const d = new THREE.Vector3(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt);

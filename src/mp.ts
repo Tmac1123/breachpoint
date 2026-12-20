@@ -17,7 +17,7 @@ import { GUNS, type GunId } from './weapons';
  */
 
 /** Bumped when the messages change, so mismatched builds refuse to play together. */
-export const MP_VERSION = 1;
+export const MP_VERSION = 2;
 export const MP_MODES: ModeId[] = ['classic', 'wingman', 'deathmatch'];
 
 export interface RosterEntry { nid: number; name: string; team: Team; bot: boolean; peer?: string; agent?: string }
@@ -130,11 +130,13 @@ export class NetSync {
   }
 
   /** Friend: our bullet hit someone. The host applies the damage; we show the hit marker now. */
-  hit(victim: Agent, amount: number, head: boolean, weapon: string) {
+  hit(victim: Agent, amount: number, head: boolean, weapon: string, legs = 0) {
     const p = this.m.player;
-    this.client!.send({ t: 'hit', v: victim.nid, d: Math.round(amount * 10) / 10, h: head ? 1 : 0, w: weapon });
-    const armorCut = victim.armor > 0 && (!head || victim.helmet) ? 0.5 : 1;
-    const dealt = Math.min(Math.max(0, victim.health), amount * armorCut);
+    this.client!.send({ t: 'hit', v: victim.nid, d: Math.round(amount * 10) / 10, h: head ? 1 : 0, w: weapon, l: Math.round(legs * 10) / 10 });
+    const pen = penFor(weapon);
+    const covered = Math.max(0, amount - legs);
+    const armorCut = victim.armor > 0 && (!head || victim.helmet) ? covered * pen + legs : amount;
+    const dealt = Math.min(Math.max(0, victim.health), armorCut);
     this.m.hud.hit(head, victim.health - dealt <= 0);
     this.m.sfx.hit(head);
     const r = p.roundDmg.get(victim) ?? { dmg: 0, hits: 0 };
@@ -529,8 +531,9 @@ export class NetSync {
       case 'hit': {
         const v = this.agent(msg.v as number);
         if (!v || !v.alive || v.team === b.team || m.state === 'over') break;
-        const d = Math.min(Math.max(0, Number(msg.d) || 0), 400);
-        m.damage(b, v, d, !!msg.h, String(msg.w).slice(0, 24));
+        const d = Math.min(Math.max(0, Number(msg.d) || 0), 500);
+        const w = String(msg.w).slice(0, 24);
+        m.damage(b, v, d, !!msg.h, w, false, penFor(w), Math.min(d, Math.max(0, Number(msg.l) || 0)));
         break;
       }
       case 'kn':
@@ -599,4 +602,9 @@ export class NetSync {
     m.hud.notice(`${name} joined and took over a bot`);
     return { ...this.setup, role: 'client', you: b.nid, host: undefined, client: undefined };
   }
+}
+
+/** Armour penetration of a gun by its display name (0.5 for anything else). */
+function penFor(name: string) {
+  return Object.values(GUNS).find((g) => g.name === name)?.armorPen ?? 0.5;
 }

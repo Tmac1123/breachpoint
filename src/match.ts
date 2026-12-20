@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { Agent, CROUCH_DROP, STAND_H, Team } from './agent';
+import { Agent, CROUCH_DROP, EYE_DROP, HEAD_R, STAND_H, Team } from './agent';
+import { U } from './movement';
 import { angleDiff, Bot, BotCtx, DIFFICULTY } from './bot';
 import { Effects } from './effects';
 import { Hud } from './hud';
@@ -533,7 +534,7 @@ export class Match {
     // inaccuracy
     const def = w.def;
     const speed = Math.hypot(a.vel.x, a.vel.z);
-    let spread = def.baseSpread + def.moveSpread * Math.min(1, speed / RUN_SPEED) ** 1.5;
+    let spread = def.baseSpread + def.moveSpread * moveInacc(speed, def.speed);
     if (!a.grounded) spread += def.airSpread;
     spread += Math.min(a.shotIndex, 10) * 0.0025;
     if (a.crouch > 0.5) spread *= 0.75;
@@ -563,7 +564,7 @@ export class Match {
     this.ambient?.disturb(a.pos, 32);
 
     const pellets = def.pellets ?? 1;
-    const dmg = new Map<Agent, { amount: number; head: boolean }>();
+    const dmg = new Map<Agent, { amount: number; head: boolean; legs: number }>();
     const ends: number[] = []; // multiplayer: where each pellet went (x, y, z, 0 air / 1 wall / 2 body)
     for (let k = 0; k < pellets; k++) {
       _d.copy(_aim);
@@ -585,7 +586,7 @@ export class Match {
       let head = false;
       for (const e of this.agents) {
         if (!e.alive || e.team === a.team) continue;
-        const th = raySphere(_o, _d, e.head(_h), 0.19, best);
+        const th = raySphere(_o, _d, e.head(_h), HEAD_R, best);
         if (th < best) { best = th; victim = e; head = true; }
         const tb = rayBox(_o, _d, e.bodyMin(_bmin), e.bodyMax(_bmax), best).t;
         if (tb < best) { best = tb; victim = e; head = false; }
@@ -599,9 +600,13 @@ export class Match {
       this.ambient?.shoot(_o, _d, best);
       if (victim) {
         this.fx.puff(_p, true);
-        const falloff = pellets > 1 ? THREE.MathUtils.clamp(1.25 - best / range, 0.25, 1) : 1;
-        const d0 = dmg.get(victim) ?? { amount: 0, head: false };
-        d0.amount += def.damage * (head ? def.headMult : 1) * falloff;
+        // CS2 damage: range falloff per 500 units, then the hit group (head 4x, stomach 1.25x, legs 0.75x)
+        const falloff = Math.pow(def.rangeMod, best / U / 500);
+        const zone = head ? 'head' : hitZone(victim, _p.y);
+        const d0 = dmg.get(victim) ?? { amount: 0, head: false, legs: 0 };
+        const amt = def.damage * falloff * (head ? def.headMult : ZONE_MULT[zone]);
+        d0.amount += amt;
+        if (zone === 'legs') d0.legs += amt;
         d0.head ||= head;
         dmg.set(victim, d0);
       } else if (tMap !== Infinity) {
@@ -611,8 +616,8 @@ export class Match {
       }
     }
     if (this.net) this.net.shot(a, _o, ends);
-    if (this.net?.isClient) { for (const [victim, d0] of dmg) if (victim.alive) this.net.hit(victim, d0.amount, d0.head, def.name); }
-    else for (const [victim, d0] of dmg) if (victim.alive) this.damage(a, victim, d0.amount, d0.head);
+    if (this.net?.isClient) { for (const [victim, d0] of dmg) if (victim.alive) this.net.hit(victim, d0.amount, d0.head, def.name, d0.legs); }
+    else for (const [victim, d0] of dmg) if (victim.alive) this.damage(a, victim, d0.amount, d0.head, def.name, false, def.armorPen, d0.legs);
     this.shotNoscope = false;
   }
 
@@ -647,14 +652,22 @@ export class Match {
     }
   }
 
-  damage(from: Agent, to: Agent, amount: number, head: boolean, weapon = from.weapon.def.name, armorPierce = false) {
+  /**
+   * Apply damage the CS2 way. `legs` is the part of `amount` that hit the legs (armour never covers them).
+   * Armour lets `pen` of the damage through to health and loses half of what it stopped; when it runs out,
+   * the rest goes to health.
+   */
+  damage(from: Agent, to: Agent, amount: number, head: boolean, weapon = from.weapon.def.name, armorPierce = false, pen = 0.5, legs = 0) {
     if (to.shield > 0 && from !== to) return; // spawn protection (respawn modes)
     const before = Math.max(0, to.health);
     if (armorPierce) { to.health -= amount; amount = 0; }
-    if (to.armor > 0 && (!head || to.helmet)) {
-      const absorbed = amount * 0.5;
-      to.armor = Math.max(0, to.armor - absorbed * 0.5);
-      amount -= absorbed;
+    const covered = Math.max(0, amount - legs);
+    if (to.armor > 0 && covered > 0 && (!head || to.helmet)) {
+      let toHealth = covered * pen;
+      let armorLoss = (covered - toHealth) * 0.5;
+      if (armorLoss > to.armor) { armorLoss = to.armor; toHealth = covered - to.armor * 2; }
+      to.armor = Math.max(0, to.armor - armorLoss);
+      amount = toHealth + legs;
     }
     to.health -= amount;
     const killedNow = to.health <= 0;
@@ -920,7 +933,7 @@ export class Match {
     this.hud.blind(p.alive ? p.blind : 0);
     this.hud.smoke(this.nades.smokeAt(this.player.camera.position));
     const kick = p.sinceShot < 0.06 ? 3 + w.recoil[0] * 60 : 0; // brief bloom on each shot
-    this.hud.crosshair((w.moveSpread * Math.min(1, sp / RUN_SPEED) + (p.grounded ? 0 : w.airSpread) + Math.min(p.shotIndex, 10) * 0.0025) * 300 + kick, dt,
+    this.hud.crosshair((w.moveSpread * moveInacc(sp, w.speed) + (p.grounded ? 0 : w.airSpread) + Math.min(p.shotIndex, 10) * 0.0025) * 300 + kick, dt,
       // follow recoil: the view shows 60% of the kick, the shots go where the other 40% points
       this.settings.xRecoil ? -Math.tan(p.recoilYaw * 0.4) * this.pxPerTan() : 0,
       this.settings.xRecoil ? -Math.tan(p.recoilPitch * 0.4) * this.pxPerTan() : 0);
@@ -1270,7 +1283,7 @@ export class Match {
     // over the killer's shoulder, looking where they aimed
     const ki = this.agents.indexOf(k.killer);
     const yaw = yawAt(ki), pitch = lerp(ki, 4), crouch = lerp(ki, 5);
-    _o.set(lerp(ki, 0), lerp(ki, 1) + STAND_H - CROUCH_DROP * crouch - 0.15, lerp(ki, 2));
+    _o.set(lerp(ki, 0), lerp(ki, 1) + STAND_H - CROUCH_DROP * crouch - EYE_DROP, lerp(ki, 2));
     const cp = Math.cos(pitch);
     _d.set(-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp);
     _n.set(Math.cos(yaw), 0, -Math.sin(yaw)); // right
@@ -1325,7 +1338,7 @@ export class Match {
       this.fx.puff(_p, true);
       this.sfx.knifeHit(this.player.camera, _p);
       if (this.net?.isClient) this.net.hit(victim, dmg, false, 'Knife');
-      else this.damage(a, victim, dmg, false, 'Knife');
+      else this.damage(a, victim, dmg, false, 'Knife', false, 0.85);
       for (const b of this.bots) b.hear(a.pos, a.team);
     } else if (tMap !== Infinity) {
       _p.copy(_o).addScaledVector(_aim, tMap);
@@ -1411,7 +1424,7 @@ export class Match {
         if (!a.alive || (a.team === n.owner.team && a !== n.owner)) continue;
         const d = a.chest(_h).distanceTo(_o);
         if (d > 8 || !this.map.world.clear(_o, _h) || this.net?.isClient) continue;
-        this.damage(n.owner, a, 98 * Math.pow(1 - d / 8, 1.3), false, NADE_NAME.he);
+        this.damage(n.owner, a, 98 * Math.pow(1 - d / 8, 1.3), false, NADE_NAME.he, false, 0.575);
       }
     } else if (n.type === 'flash') {
       this.fx.flashPop(at);
@@ -1520,4 +1533,18 @@ function killReward(weapon: string) {
   if ((NADES as string[]).some((n) => NADE_NAME[n as NadeId] === weapon)) return KILL_REWARD.grenade;
   const g = Object.values(GUNS).find((d) => d.name === weapon);
   return g ? KILL_REWARD[g.cls] ?? 300 : 300;
+}
+
+/** CS2 hit group damage multipliers (head uses the gun's own). */
+const ZONE_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 } as const;
+/** Which part of the body a hit at height y lands on: legs below the belt, stomach just above, chest and arms higher. */
+function hitZone(e: Agent, y: number): keyof typeof ZONE_MULT {
+  const h = (y - e.pos.y) / e.height;
+  return h < 0.45 ? 'legs' : h < 0.6 ? 'stomach' : 'chest';
+}
+
+/** CS2-style moving inaccuracy: none below 34% of the gun's top speed (so counter-strafing works), full at top speed. */
+function moveInacc(speed: number, gunSpeed = 1) {
+  const top = RUN_SPEED * gunSpeed;
+  return THREE.MathUtils.clamp((speed - top * 0.34) / (top * 0.66), 0, 1);
 }

@@ -5,9 +5,18 @@ import type { NadeId } from './economy';
 export type Team = 'attack' | 'defend';
 export type Hand = 'gun' | 'knife' | 'nade';
 
-export const RADIUS = 0.35;
-export const STAND_H = 2.1; // soldiers are drawn at this height too (models.ts)
-export const CROUCH_DROP = 0.65;
+/**
+ * Body sizes follow CS2's proportions (72 units tall, 54 crouched, eyes at 64 and 46 units, 32 wide),
+ * scaled so a soldier stands 2.3 m in our world.
+ */
+export const STAND_H = 2.3; // soldiers are drawn at this height too (models.ts)
+export const RADIUS = 0.4;
+export const CROUCH_DROP = STAND_H * (18 / 72);
+/** Eyes sit 8 units below the top of the head, standing or crouched. */
+export const EYE_DROP = STAND_H * (8 / 72);
+/** Head hitbox: a sphere this big, centred this far below the top of the head. */
+export const HEAD_R = 0.19;
+const HEAD_DROP = 0.22;
 
 /** Shared state for the player and bots: position, health, weapons, hitboxes. */
 export class Agent {
@@ -74,13 +83,13 @@ export class Agent {
 
   get weapon() { return this.weapons[this.current]; }
   get height() { return STAND_H - CROUCH_DROP * this.crouch; }
-  get eyeHeight() { return this.height - 0.15; }
+  get eyeHeight() { return this.height - EYE_DROP; }
 
   eye(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z); }
-  head(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.height - 0.2, this.pos.z); }
+  head(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.height - HEAD_DROP, this.pos.z); }
   chest(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + this.height * 0.65, this.pos.z); }
-  bodyMin(out: THREE.Vector3) { return out.set(this.pos.x - 0.3, this.pos.y, this.pos.z - 0.3); }
-  bodyMax(out: THREE.Vector3) { return out.set(this.pos.x + 0.3, this.pos.y + this.height - 0.4, this.pos.z + 0.3); }
+  bodyMin(out: THREE.Vector3) { return out.set(this.pos.x - 0.33, this.pos.y, this.pos.z - 0.33); }
+  bodyMax(out: THREE.Vector3) { return out.set(this.pos.x + 0.33, this.pos.y + this.height - 0.44, this.pos.z + 0.33); }
 
   /** Direction the agent is looking. */
   forward(out: THREE.Vector3) {

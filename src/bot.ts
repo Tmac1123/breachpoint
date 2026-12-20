@@ -4,6 +4,7 @@ import { HOLDS, LANES, NavGrid } from './map';
 import { World } from './physics';
 import { buildSoldier, SoldierModel, type SoldierState } from './models';
 import type { NadeId } from './economy';
+import { ACCEL, accelerate, CROUCH_K, friction, GRAVITY, MAX_SPEED, WALK_K } from './movement';
 
 export type DifficultyId = 'easy' | 'normal' | 'hard' | 'expert';
 
@@ -51,8 +52,6 @@ const _v = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 
-const RUN = 5.0;
-const GRAVITY = 18;
 
 export class Bot extends Agent {
   model: SoldierModel;
@@ -242,6 +241,9 @@ export class Bot extends Agent {
 
     const move = _v.set(0, 0, 0);
     let wantCrouch = 0;
+    // the same top speeds as the player: CS2's 250 units/s times the gun's own factor
+    const RUN = MAX_SPEED * (this.weapon.def.speed ?? 1);
+    const WALK = RUN * WALK_K;
     let speed = RUN;
 
     if (this.target) this.onObjective = false;
@@ -271,11 +273,11 @@ export class Bot extends Agent {
       const shooting = this.burstPause <= 0 && this.react <= 0;
       if (!shooting && this.strafe) {
         move.set(Math.cos(this.yaw) * this.strafe, 0, -Math.sin(this.yaw) * this.strafe);
-        speed = 2.6;
+        speed = WALK;
       }
       if (this.knifeOnly) {
         move.set(t.pos.x - this.pos.x, 0, t.pos.z - this.pos.z).normalize();
-        speed = RUN * 1.25;
+        speed = MAX_SPEED * 1.1;
       }
       if ((this.diff === DIFFICULTY.hard || this.diff === DIFFICULTY.expert) && shooting && this.pos.distanceTo(t.pos) > 15) wantCrouch = 1;
 
@@ -333,19 +335,32 @@ export class Bot extends Agent {
 
       // follow path
       if (ctx.live && this.goal && this.pathIdx < this.path.length) {
+        // pass corner waypoints without stopping (the last one still has to be reached)
+        while (this.pathIdx < this.path.length - 1 && Math.hypot(this.path[this.pathIdx].x - this.pos.x, this.path[this.pathIdx].z - this.pos.z) < 1.1) this.pathIdx++;
         const wp = this.path[this.pathIdx];
         const dx = wp.x - this.pos.x, dz = wp.z - this.pos.z;
         const d = Math.hypot(dx, dz);
         if (d < 0.5) this.pathIdx++;
-        else move.set(dx / d, 0, dz / d);
+        else {
+          move.set(dx / d, 0, dz / d);
+          // round the corner: lean toward the next waypoint while closing in on this one
+          const nx = this.path[this.pathIdx + 1];
+          if (nx && d < 2.5) {
+            const ex = nx.x - wp.x, ez = nx.z - wp.z, el = Math.hypot(ex, ez) || 1, k = (1 - d / 2.5) * 0.7;
+            move.x += (ex / el) * k; move.z += (ez / el) * k;
+            move.normalize();
+          }
+        }
         // the defender holding: walk slowly onto spot
-        if (this.hold && !this.pushed && this.pathIdx >= this.path.length - 1 && d < 3) speed = 2.6;
+        if (this.hold && !this.pushed && this.pathIdx >= this.path.length - 1 && d < 3) speed = WALK;
       }
 
       // face movement, or watch the hold direction
+      const vs = Math.hypot(this.vel.x, this.vel.z);
       if (move.lengthSq() > 0) {
-        const want = Math.atan2(-move.x, -move.z);
-        this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 8);
+        // face where the body is actually going (smooth), not where the next waypoint snaps to
+        const want = vs > 0.8 ? Math.atan2(-this.vel.x, -this.vel.z) : Math.atan2(-move.x, -move.z);
+        this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 6);
       } else if (this.hold && !this.pushed) {
         this.lookSweep += dt * 0.6;
         const base = Math.atan2(-this.hold.look[0], -this.hold.look[1]);
@@ -377,12 +392,13 @@ export class Bot extends Agent {
 
     // physics
     this.crouch += (wantCrouch - this.crouch) * Math.min(1, dt * 10);
-    if (this.crouch > 0.5) speed = Math.min(speed, 2);
+    if (this.crouch > 0.5) speed = Math.min(speed, RUN * CROUCH_K);
     const ml = move.length();
-    if (ml > 1) move.divideScalar(ml);
-    const k = Math.min(1, dt * 12);
-    this.vel.x += (move.x * speed - this.vel.x) * k;
-    this.vel.z += (move.z * speed - this.vel.z) * k;
+    // same ground movement as the player: friction, then acceleration toward the wished direction
+    if (this.grounded) {
+      friction(this.vel, dt);
+      if (ml > 0.05) accelerate(this.vel, move.x / ml, move.z / ml, speed * Math.min(1, ml), ACCEL, dt);
+    }
     this.vel.y -= GRAVITY * dt;
     const res = ctx.world.move(this.pos, _a.set(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt), RADIUS, this.height, this.grounded);
     this.grounded = res.grounded;
