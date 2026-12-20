@@ -36,6 +36,7 @@ const settings = loadSettings();
 const params = new URLSearchParams(location.search);
 const forced = params.get('q');
 if (forced && ['low', 'medium', 'high', 'ultra'].includes(forced)) settings.quality = forced as Quality;
+if (MODES.some((m) => m.id === params.get('mode'))) settings.mode = params.get('mode') as ModeId;
 if (MAPS.some((m) => m.id === params.get('map'))) settings.map = params.get('map')!;
 const mapDef = () => MAPS.find((m) => m.id === settings.map) ?? MAPS[0];
 
