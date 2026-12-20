@@ -95,6 +95,7 @@ const CURB_H = 0.22;
 export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   setMap(def);
   const root = new THREE.Group();
+  root.userData.staticShadow = true; // nothing in here moves: its shadow is drawn once and cached (post.ts ShadowCache)
   const phys = new World();
   const used: Partial<Record<SurfaceKey, THREE.MeshStandardMaterial[]>> = {};
   const texMat = (k: SurfaceKey, o: THREE.MeshStandardMaterialParameters = {}) => {
@@ -413,7 +414,10 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
       for (const side of [-1, 1]) grime(b.x, b.z + side * (b.d / 2 + 0.06), b.w, side > 0 ? 0 : Math.PI, 0);
     }
     // stones and grit along curbs and wall bases
-    const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), mats.sandDark, 1800); // tiny: low-poly, no shadow casting
+    // its own material copy: one shared by instanced and plain meshes rebuilds shader state every frame
+    const rockMat = mats.sandDark.clone();
+    (used.sandDark ??= []).push(rockMat);
+    const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), rockMat, 1800); // tiny: low-poly, no shadow casting
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
     let seed = 7;
     const bases = def.defs.filter((b) => b.m === 'brick' || b.m === 'house');

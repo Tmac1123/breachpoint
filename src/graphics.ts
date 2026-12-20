@@ -1,11 +1,9 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { FastGTAOPass, FoldedBloomPass, GradedOutputPass, ShadowCache } from './post';
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 
@@ -29,23 +27,6 @@ export const PRESETS: Record<Quality, Preset> = {
 };
 
 export const SUN_DIR = new THREE.Vector3(0.42, 0.85, 0.32).normalize();
-
-/** Sun-bleached grade: slightly muted colour, warm tint, soft vignette. */
-const GradeShader = {
-  uniforms: { tDiffuse: { value: null } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
-    void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb;
-      float l = dot(c, vec3(.2126,.7152,.0722));
-      c = mix(vec3(l), c, 0.96);
-      // gentle S-curve: deeper shade, brighter sunlit plaster, without crushing either end
-      c = mix(c, c * c * (3. - 2. * c), 0.28);
-      // split tone: cool shadows, warm sunlight
-      c += mix(vec3(-.012, .0, .022), vec3(.03, .012, -.03), smoothstep(.15, .75, l));
-      float v = smoothstep(.95, .35, length(vUv - .5));
-      c *= mix(.78, 1., v);
-      gl_FragColor = vec4(clamp(c, 0., 1.), 1.); }`,
-};
 
 /**
  * Contrast-adaptive sharpening (after AMD's FidelityFX CAS idea): sharpens more where local
@@ -115,12 +96,15 @@ const SKY_FRAG = /* glsl */ `
 function skyDome(desat = 0): THREE.Mesh {
   const m = new THREE.ShaderMaterial({
     uniforms: { sunDir: { value: SUN_DIR }, uDesat: { value: desat } },
-    vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }',
+    // just inside the far plane, so the depth test keeps it behind everything
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w * 0.99999; }',
     fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
   });
   const s = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24), m);
   s.frustumCulled = false;
-  s.renderOrder = -1;
+  // drawn after all solid geometry: the cloud noise then only runs on pixels where sky is
+  // actually visible, instead of under every wall that later covers it
+  s.renderOrder = 1e6;
   return s;
 }
 
@@ -148,11 +132,11 @@ export class Graphics {
   preset: Preset = PRESETS.high;
   quality: Quality | null = null;
   autoRes = true;
-  private frameN = 0;
   scale = 1; // dynamic resolution factor 0.55..1
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
-  private aoPass: GTAOPass | null = null;
+  private aoPass: FastGTAOPass | null = null;
+  shadows: ShadowCache;
   private frameTimes: number[] = [];
   private resT = 0;
   private camera: THREE.Camera = new THREE.PerspectiveCamera();
@@ -188,6 +172,7 @@ export class Graphics {
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.03;
     s.add(this.sun, this.sun.target);
+    this.shadows = new ShadowCache(this.renderer, this.sun, SUN_DIR);
   }
 
   /** Apply video options; cheap ones take effect at once, the rest rebuild the post chain. */
@@ -210,10 +195,11 @@ export class Graphics {
     const r = this.renderer;
     const shadows = p.shadowSize > 0;
     r.shadowMap.enabled = shadows;
-    // the sun never moves, so the shadow map only needs redrawing for moving people and props:
-    // below ultra it refreshes every other frame (render() drives it), which halves its cost
-    r.shadowMap.autoUpdate = q === 'ultra';
+    // the sun never moves: the town's shadow is cached (ShadowCache) and render() redraws only
+    // moving casters each frame
+    r.shadowMap.autoUpdate = false;
     r.shadowMap.needsUpdate = true;
+    this.shadows.dirty = true;
     this.sun.castShadow = shadows;
     const size = Math.min(p.shadowSize, r.capabilities.maxTextureSize);
     if (shadows && this.sun.shadow.mapSize.x !== size) {
@@ -235,7 +221,7 @@ export class Graphics {
     });
     this.scale = 1;
     this.buildComposer();
-    this.resize();
+    this.resize(true);
   }
 
   private buildComposer() {
@@ -243,41 +229,36 @@ export class Graphics {
     this.composer = null;
     this.aoPass = null;
     if (!this.preset.post) return;
-    const c = new EffectComposer(this.renderer);
+    // the scene targets carry a depth texture: the AO reads the depth the main pass drew
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(1, 1) });
+    const c = new EffectComposer(this.renderer, rt);
+    // its own depth texture: a cloned one shares the GL texture with rt1 (a feedback loop)
+    c.renderTarget2.depthTexture = new THREE.DepthTexture(1, 1);
     this.renderPass = new RenderPass(this.scene, this.camera);
     c.addPass(this.renderPass);
     if (this.preset.ao) {
-      const ao = new GTAOPass(this.scene, this.camera, innerWidth, innerHeight);
+      const ao = new FastGTAOPass(this.scene, this.camera, innerWidth, innerHeight);
       ao.blendIntensity = 0.9;
       ao.updateGtaoMaterial({ radius: 1.0, distanceExponent: 1.2, thickness: 1, scale: 1, samples: this.preset.ao });
-      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: this.preset.ao });
-      // The AO pass redraws the scene with a solid normal material. Sprites (smoke, fire, flashes)
-      // and see-through decals would turn into solid flat cards there, and the AO darkened the
-      // world around those cards: the black boxes next to smokes and grenades. Hide them for it.
-      const cache = new Map<THREE.Object3D, boolean>();
-      const seeThrough = (o: THREE.Object3D) => {
-        if ((o as THREE.Sprite).isSprite || (o as THREE.Points).isPoints || (o as THREE.Line).isLine) return true;
-        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-        return !!m && !Array.isArray(m) && m.transparent && !m.depthWrite;
-      };
-      ao.overrideVisibility = () => {
-        this.scene.traverse((o) => { cache.set(o, o.visible); if (seeThrough(o)) o.visible = false; });
-      };
-      ao.restoreVisibility = () => {
-        for (const [o, v] of cache) o.visible = v;
-        cache.clear();
-      };
+      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, rings: 2, samples: this.preset.ao });
+      ao.setPdRadius(6);
+      // also clamps NaN/Inf (see below), so no separate guard pass
       c.addPass(ao);
       this.aoPass = ao;
+    } else {
+      // NaN/Inf guard: one bad pixel (a very bright light right next to a wall overflows half floats)
+      // would otherwise be smeared by bloom into a black box
+      c.addPass(new ShaderPass(SanitizeShader));
     }
-    // NaN/Inf guard: one bad pixel (a very bright light right next to a wall overflows half floats)
-    // would otherwise be smeared by bloom into a black box
-    c.addPass(new ShaderPass(SanitizeShader));
     // bloom only on what is brighter than sunlit plaster (lamps, muzzle flashes, fire, flashbangs):
     // a low threshold made every sunny wall glow, which read as blur at a distance
-    if (this.preset.bloom) c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.45, 2.2));
-    c.addPass(new OutputPass());
-    c.addPass(new ShaderPass(GradeShader));
+    const out = new GradedOutputPass();
+    if (this.preset.bloom) {
+      out.bloom = new FoldedBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.45, 2.2);
+      c.addPass(out.bloom);
+    }
+    // bloom add, tone mapping, sRGB and the colour grade in one pass
+    c.addPass(out);
     if (this.opts.aa) c.addPass(new SMAAPass(innerWidth, innerHeight));
     this.sharpenPass = null;
     if (this.opts.sharpen > 0) {
@@ -301,8 +282,14 @@ export class Graphics {
     return Math.max(dpr, top * this.scale);
   }
 
-  resize() {
+  private sizeKey = '';
+  resize(force = false) {
     const ratio = this.ratio();
+    // auto resolution can ask for the same size again (it is clamped at native): reallocating
+    // every buffer for nothing is a visible hitch
+    const key = `${ratio}|${innerWidth}|${innerHeight}|${this.composer ? this.composer.passes.length : 0}`;
+    if (!force && key === this.sizeKey) return;
+    this.sizeKey = key;
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(innerWidth, innerHeight);
     if (this.composer) {
@@ -316,19 +303,48 @@ export class Graphics {
     }
   }
 
-  /** Measure frame time and adjust render scale. Call once per frame with real dt. */
+  private vsync: number[] = [];
+  private probeT = 0;
+  private probeWait = 20;
+  /**
+   * Measure frame time and adjust the supersampling. Call once per frame with real dt.
+   * Lowers it when frames run slow (p75 under 50 fps) or when frames keep missing the display's
+   * refresh (with vsync a frame that takes 18 ms shows for 33 ms: a stutter that the p75 alone
+   * didn't see). Never drops below native. After a calm spell it tries one step back up; if that
+   * stutters again it waits twice as long before the next try.
+   */
   adapt(dt: number) {
     if (!this.autoRes || this.opts.renderScale < 1) return;
     this.frameTimes.push(dt);
     this.resT += dt;
     if (this.resT < 1.2) return;
     const sorted = this.frameTimes.slice().sort((a, b) => a - b);
-    const p75 = sorted[Math.floor(sorted.length * 0.75)];
+    const n = sorted.length;
+    const p75 = sorted[Math.floor(n * 0.75)];
+    // refresh interval: the quickest typical frame over the last ~10 s
+    this.vsync.push(sorted[Math.floor(n * 0.1)]);
+    if (this.vsync.length > 8) this.vsync.shift();
+    const refresh = Math.max(1 / 360, Math.min(...this.vsync));
+    let miss = 0;
+    for (const t of sorted) if (t > refresh * 1.5 + 0.002) miss++;
+    const missing = miss / n > 0.06;
     this.frameTimes.length = 0;
+    const span = this.resT;
     this.resT = 0;
+    const dpr = devicePixelRatio || 1, top = Math.max(dpr, Math.min(dpr * 1.5, this.preset.maxRatio));
+    const floor = Math.max(0.5, dpr / top); // below this the ratio is clamped to native anyway
     let next = this.scale;
-    if (p75 > 1 / 50) next = Math.max(0.5, this.scale - (p75 > 1 / 30 ? 0.15 : 0.08));
-    else if (p75 < 1 / 75 && this.scale < 1) next = Math.min(1, this.scale + 0.05);
+    if (p75 > 1 / 50 || missing) {
+      next = Math.max(floor, this.scale - (p75 > 1 / 30 ? 0.15 : 0.08));
+      if (this.probeT < 0) this.probeWait = Math.min(320, this.probeWait * 2); // the last step up didn't hold
+      this.probeT = 0;
+    } else if (this.scale < 1) {
+      if (p75 < 1 / 75) next = Math.min(1, this.scale + 0.05);
+      else if ((this.probeT += span) > this.probeWait) {
+        next = Math.min(1, this.scale + 0.05);
+        this.probeT = -10; // on trial for 10 s
+      }
+    }
     if (next !== this.scale) {
       this.scale = next;
       this.resize();
@@ -338,7 +354,8 @@ export class Graphics {
   /** Render the world, then the first-person gun on top. */
   render(camera: THREE.Camera, overlay?: { scene: THREE.Scene; camera: THREE.Camera }) {
     const r = this.renderer;
-    if (!r.shadowMap.autoUpdate && (this.frameN++ & 1) === 0) r.shadowMap.needsUpdate = true;
+    r.shadowMap.needsUpdate = true; // only moving casters are redrawn (ShadowCache)
+    this.shadows.prime();
     r.clear();
     if (this.composer && this.renderPass) {
       if (this.camera !== camera) {

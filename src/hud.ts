@@ -9,6 +9,21 @@ const NADE_SHORT: Record<NadeId, string> = { flash: 'Flash', smoke: 'Smoke', he:
 import { MAP } from './map';
 import { Box } from './physics';
 
+// HUD writes only when a value changes: rewriting the same text, width or markup every frame
+// still invalidates styles and layout for the whole page, every frame
+const lastW = new WeakMap<HTMLElement, Map<string, string>>();
+function changed(el: HTMLElement, k: string, v: string) {
+  let m = lastW.get(el);
+  if (!m) lastW.set(el, (m = new Map()));
+  if (m.get(k) === v) return false;
+  m.set(k, v);
+  return true;
+}
+const txt = (el: HTMLElement, v: string) => { if (changed(el, 't', v)) el.textContent = v; };
+const html = (el: HTMLElement, v: string) => { if (changed(el, 'h', v)) el.innerHTML = v; };
+const css = (el: HTMLElement, prop: 'width' | 'display' | 'opacity', v: string) => { if (changed(el, prop, v)) el.style[prop] = v; };
+const cls = (el: HTMLElement, v: string) => { if (changed(el, 'c', v)) el.className = v; };
+
 const $ = (id: string) => document.getElementById(id)!;
 
 const svgUrl = (vb: string, body: string) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" fill="#f4efe6">${body}</svg>`);
@@ -91,27 +106,27 @@ export class Hud {
 
   setStats(a: Agent) {
     const w = a.weapon;
-    this.health.textContent = String(Math.max(0, Math.ceil(a.health)));
+    txt(this.health, String(Math.max(0, Math.ceil(a.health))));
     this.health.parentElement!.classList.toggle('low', a.health <= 30);
-    this.ammo.textContent = String(w.ammo);
+    txt(this.ammo, String(w.ammo));
     const box = $('ammobox');
     box.classList.toggle('reloading', w.reloading > 0);
     box.classList.toggle('lowammo', w.ammo <= Math.ceil(w.def.mag * 0.25));
-    if (w.reloading > 0) $('rlb').style.width = `${(1 - w.reloading / w.def.reloadTime) * 100}%`;
-    this.reserve.textContent = String(w.reserve);
-    this.wname.textContent = w.def.name;
+    if (w.reloading > 0) css($('rlb'), 'width', `${((1 - w.reloading / w.def.reloadTime) * 100).toFixed(1)}%`);
+    txt(this.reserve, String(w.reserve));
+    txt(this.wname, w.def.name);
   }
 
   setRound(time: number, scoreA: number, scoreD: number, agents: Agent[], planted = false) {
     const t = Math.max(0, Math.ceil(time));
-    this.timer.textContent = Number.isFinite(time) ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : '\u221e';
+    txt(this.timer, Number.isFinite(time) ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : '\u221e');
     this.timer.classList.toggle('low', t <= 10 && !planted);
     this.timer.classList.toggle('planted', planted);
-    this.sA.textContent = String(scoreA);
-    this.sD.textContent = String(scoreD);
-    const dots = (team: string) => agents.filter((a) => a.team === team).map((a) => `<i class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}">${a.isPlayer ? '★' : a.name[0]}<b style="width:${Math.max(0, Math.min(100, a.health))}%"></b></i>`).join('');
-    this.aliveA.innerHTML = dots('attack');
-    this.aliveD.innerHTML = dots('defend');
+    txt(this.sA, String(scoreA));
+    txt(this.sD, String(scoreD));
+    const dots = (team: string) => agents.filter((a) => a.team === team).map((a) => `<i class="${a.alive ? '' : 'dead'}${a.isPlayer ? ' me' : ''}">${a.isPlayer ? '★' : a.name[0]}<b style="width:${Math.round(Math.max(0, Math.min(100, a.health)))}%"></b></i>`).join('');
+    html(this.aliveA, dots('attack'));
+    html(this.aliveD, dots('defend'));
   }
 
   private slotKey = '';
@@ -125,11 +140,11 @@ export class Hud {
       $('money').innerHTML = `$${me.money}${diff > 0 ? `<small>+$${diff}</small>` : ''}`;
       this.lastMoney = me.money;
     }
-    $('ap').textContent = String(Math.ceil(a.armor));
-    $('hpm').style.width = `${Math.max(0, a.health)}%`;
-    $('apm').style.width = `${a.armor}%`;
-    $('slot1n').textContent = a.weapons.rifle.def.name;
-    $('slot2n').textContent = a.weapons.pistol.def.name;
+    txt($('ap'), String(Math.ceil(a.armor)));
+    css($('hpm'), 'width', `${Math.round(Math.max(0, a.health))}%`);
+    css($('apm'), 'width', `${Math.round(a.armor)}%`);
+    txt($('slot1n'), a.weapons.rifle.def.name);
+    txt($('slot2n'), a.weapons.pistol.def.name);
     const pics = itemThumbs();
     const pic = (id: string, src: string | undefined) => { const im = $(id).querySelector('img'); if (im && src && im.getAttribute('src') !== src) im.setAttribute('src', src); };
     pic('slot1', pics[a.weapons.rifle.def.gun]);
@@ -139,14 +154,14 @@ export class Hud {
     // like CS: the weapon list shows when it changes, then fades back
     const slotKey = `${a.current}|${a.hand}|${a.nadeSel}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${NADES.map((n) => a.nades[n]).join()}|${a.carrying}`;
     if (slotKey !== this.slotKey) { this.slotKey = slotKey; this.slotT = 2.5; $('slots').classList.remove('idle'); }
-    $('slot5').className = a.carrying ? '' : 'gone';
-    $('slot1').className = a.hasRifle ? (a.current === 'rifle' && a.hand === 'gun' ? 'on' : '') : 'gone';
-    $('slot2').className = a.current === 'pistol' && a.hand === 'gun' ? 'on' : '';
-    $('slot3').className = a.hand === 'knife' ? 'on' : '';
+    cls($('slot5'), a.carrying ? '' : 'gone');
+    cls($('slot1'), a.hasRifle ? (a.current === 'rifle' && a.hand === 'gun' ? 'on' : '') : 'gone');
+    cls($('slot2'), a.current === 'pistol' && a.hand === 'gun' ? 'on' : '');
+    cls($('slot3'), a.hand === 'knife' ? 'on' : '');
     const nades = NADES.filter((n) => a.nades[n] > 0);
-    $('slot4').className = nades.length ? (a.hand === 'nade' ? 'on' : '') : 'gone';
-    $('slot4n').innerHTML = nades.map((n) => `<b class="${a.hand === 'nade' && a.nadeSel === n ? 'sel' : ''}">${NADE_SHORT[n]}${a.nades[n] > 1 ? '×' + a.nades[n] : ''}</b>`).join(' ');
-    $('kit').style.display = a.kit ? '' : 'none';
+    cls($('slot4'), nades.length ? (a.hand === 'nade' ? 'on' : '') : 'gone');
+    html($('slot4n'), nades.map((n) => `<b class="${a.hand === 'nade' && a.nadeSel === n ? 'sel' : ''}">${NADE_SHORT[n]}${a.nades[n] > 1 ? '×' + a.nades[n] : ''}</b>`).join(' '));
+    css($('kit'), 'display', a.kit ? '' : 'none');
   }
 
   notice(text: string) {
@@ -157,19 +172,20 @@ export class Hud {
   }
 
   progress(label: string | null, frac: number) {
-    const p = $('prog');
-    p.style.display = label ? 'block' : 'none';
-    if (label) { $('progl').textContent = label; $('progb').style.width = `${Math.min(100, frac * 100)}%`; }
+    css($('prog'), 'display', label ? 'block' : 'none');
+    if (label) { txt($('progl'), label); css($('progb'), 'width', `${Math.min(100, frac * 100).toFixed(1)}%`); }
   }
 
   hint(text: string) {
     const h = $('hintline');
-    h.style.display = text ? 'block' : 'none';
-    h.textContent = text;
+    css(h, 'display', text ? 'block' : 'none');
+    txt(h, text);
   }
 
   private buyKey = '';
   private buyHover: ItemId | null = null;
+  private cards: { c: HTMLElement; r: DOMRect }[] = [];
+  private cardSize = '';
   /**
    * The buy menu: one column per category, a picture card per item. Mouse moves a cursor
    * (the pointer stays locked) and clicks buy; digits pick a column, then an item.
@@ -177,7 +193,7 @@ export class Hud {
   buyMenu(a: Agent | null, cat: ItemCat | null = null, cur: { x: number; y: number } | null = null, timeLeft = 0) {
     const el = $('buy'), cursor = $('bcur');
     if (!a) {
-      if (this.buyKey) { el.style.display = 'none'; cursor.style.display = 'none'; this.buyKey = ''; this.buyHover = null; }
+      if (this.buyKey) { el.style.display = 'none'; css(cursor, 'display', 'none'); this.buyKey = ''; this.buyHover = null; this.cards = []; }
       return;
     }
     const key = `${cat}|${a.money}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${a.armor}|${a.helmet}|${a.kit}|${NADES.map((n) => a.nades[n]).join()}`;
@@ -199,14 +215,19 @@ export class Hud {
       }).join('');
       el.innerHTML = `<header><h3>Buy</h3><span class="cash">$${a.money.toLocaleString('en-US')}</span><span class="bt" id="buyt"></span><span class="cl"><kbd>B</kbd> Close</span></header><div class="cols${cat ? ' picking' : ''}">${cols}</div><footer id="buyinfo"></footer>`;
     }
-    $('buyt').textContent = `Buy time ${Math.max(0, Math.ceil(timeLeft))} s`;
+    txt($('buyt'), `Buy time ${Math.max(0, Math.ceil(timeLeft))} s`);
     if (cur) {
-      cursor.style.display = 'block';
+      css(cursor, 'display', 'block');
       cursor.style.transform = `translate(${cur.x}px,${cur.y}px)`;
-      // the HUD ignores real pointer events, so hit-test the cards by their boxes
+      // the HUD ignores real pointer events, so hit-test the cards by their boxes, measured once
+      // per menu layout (measuring every frame forced a full page layout every frame)
+      const size = `${innerWidth}x${innerHeight}`;
+      if (fresh || this.cardSize !== size) {
+        this.cardSize = size;
+        this.cards = [...el.querySelectorAll<HTMLElement>('.card')].map((c) => ({ c, r: c.getBoundingClientRect() }));
+      }
       let hit: HTMLElement | null = null;
-      for (const c of el.querySelectorAll<HTMLElement>('.card')) {
-        const r = c.getBoundingClientRect();
+      for (const { c, r } of this.cards) {
         if (cur.x >= r.left && cur.x <= r.right && cur.y >= r.top && cur.y <= r.bottom) { hit = c; break; }
       }
       const id = (hit?.dataset.id ?? null) as ItemId | null;
@@ -350,13 +371,13 @@ export class Hud {
   clearFeed() { this.feed.innerHTML = ''; }
 
   spectate(name: string | null) {
-    this.spec.style.display = name ? 'block' : 'none';
-    if (name) this.spec.textContent = `Spectating ${name} · click to switch`;
+    css(this.spec, 'display', name ? 'block' : 'none');
+    if (name) txt(this.spec, `Spectating ${name} · click to switch`);
   }
 
   private boardT = 0;
   scoreboard(on: boolean, agents: Agent[], info: BoardInfo) {
-    this.board.style.display = on ? 'block' : 'none';
+    css(this.board, 'display', on ? 'block' : 'none');
     if (!on) { this.boardT = 0; return; }
     const now = performance.now();
     if (now - this.boardT < 250) return; // a few refreshes a second is plenty
@@ -379,7 +400,7 @@ export class Hud {
     const t = (team: 'attack' | 'defend') => `<table class="${team === 'defend' ? 'def' : 'att'}">${head(team, team === 'attack' ? 'Breach' : 'Hold', info.score[team])}<tbody>${rows(team)}</tbody></table>`;
     const order: ('attack' | 'defend')[] = me.team === 'attack' ? ['attack', 'defend'] : ['defend', 'attack'];
     const title = { classic: 'Classic', wingman: 'Wingman', deathmatch: 'Deathmatch', armsrace: 'Arms Race', practice: 'Practice' }[info.mode] ?? '';
-    this.board.innerHTML = `<p class="bt">${title}${respawn ? '' : ` \u2014 round ${info.rounds}`}</p>` + order.map(t).join('');
+    html(this.board, `<p class="bt">${title}${respawn ? '' : ` \u2014 round ${info.rounds}`}</p>` + order.map(t).join(''));
   }
 
   /** Damage given and taken this round, shown when you die (like CS's damage report). */

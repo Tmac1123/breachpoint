@@ -240,6 +240,7 @@ export class SoldierModel {
 
   constructor(team: Team, look?: { tint: [number, number, number]; band: number }) {
     const t = template(team);
+    this.root.userData.shadowCull = true; // shadow skipped while it can't reach the screen
     const body = SkeletonUtils.clone(t.scene);
     // an agent outfit: re-dye this soldier's own copies of the materials
     if (look) {

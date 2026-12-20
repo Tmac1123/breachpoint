@@ -493,14 +493,21 @@ addEventListener('resize', () => {
 
 // ---- main loop ----
 const clock = new THREE.Clock();
-let capAcc = 0;
+let capAcc = 0, sinceFrame = 0;
 function frame() {
   requestAnimationFrame(frame);
   // frame rate limit (fps_max): skip animation frames until enough time has passed
-  capAcc += clock.getDelta();
-  if (settings.fpsMax > 0 && capAcc < 1 / settings.fpsMax - 0.0015) return;
-  const raw = capAcc;
-  capAcc = 0;
+  const d = clock.getDelta();
+  capAcc += d;
+  sinceFrame += d;
+  if (settings.fpsMax > 0) {
+    const step = 1 / settings.fpsMax;
+    if (capAcc < step - 0.0015) return;
+    // keep the remainder: resetting to 0 made a 60 cap on a 144 Hz screen run at 48
+    capAcc = Math.min(capAcc - step, step);
+  } else capAcc = 0;
+  const raw = sinceFrame;
+  sinceFrame = 0;
   const dt = Math.min(0.05, raw);
   tickLoading(dt);
   map?.tick(dt);

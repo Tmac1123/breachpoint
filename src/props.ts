@@ -20,6 +20,13 @@ export interface PropCtx {
 
 interface Place { x: number; y: number; z: number; ry?: number; s?: number }
 
+const instMats = new WeakMap<THREE.Material, THREE.Material>();
+function instMat(m: THREE.Material) {
+  let c = instMats.get(m);
+  if (!c) instMats.set(m, (c = m.clone()));
+  return c;
+}
+
 /** One InstancedMesh per sub-mesh of the prop: a whole row of AC units is a couple of draw calls. */
 function instanced(id: PropId, places: Place[], root: THREE.Object3D, shadow = true) {
   if (!places.length) return;
@@ -39,7 +46,9 @@ function instanced(id: PropId, places: Place[], root: THREE.Object3D, shadow = t
       geo.setAttribute(name, new THREE.BufferAttribute(f, a.itemSize));
     }
     geo.applyMatrix4(mesh.matrixWorld);
-    const inst = new THREE.InstancedMesh(geo, mesh.material, places.length);
+    // its own copy of the material: sharing one between instanced and plain meshes makes three
+    // rebuild the shader parameters every frame as it flips between the two program variants
+    const inst = new THREE.InstancedMesh(geo, Array.isArray(mesh.material) ? mesh.material.map(instMat) : instMat(mesh.material), places.length);
     places.forEach((pl, i) => {
       q.setFromAxisAngle(up, pl.ry ?? 0);
       m.compose(p.set(pl.x, pl.y, pl.z), q, s.setScalar(pl.s ?? 1));
