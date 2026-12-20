@@ -10,6 +10,8 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
  * The pack has one right arm; the left one is the same arm mirrored.
  */
 type Side = 'Left' | 'Right';
+/** Sleeve fabric, glove leather, and the cuff band where the glove ends. */
+export interface ArmLook { sleeve: THREE.Color; glove: THREE.Color; cuff: THREE.Color }
 const FINGERS: [string, string][] = [['Index', 'BoneIndex'], ['Middle', 'BoneMiddle'], ['Ring', 'BoneRing'], ['Pinky', 'BonePinky']];
 const JOINT_G = (f: string) => f === 'BoneMiddle' ? ['BoneMiddleBase', 'BoneMiddleMid', 'BoneMiddleBaseEnd'] : f === 'BoneRing' ? ['BoneRingBase', 'BoneRingMiddle', 'BoneRingEnd'] : [f + 'Base', f + 'Mid', f + 'End'];
 const S = new THREE.Matrix4().makeScale(-1, 1, 1);
@@ -25,7 +27,7 @@ export class GloveArms {
   private scale = 1;
   private invRoot = new THREE.Matrix4();
 
-  constructor(src: THREE.Object3D, private bones: Record<string, THREE.Bone>, private root: THREE.Object3D, look: { skin: THREE.Color; glove: THREE.Color }) {
+  constructor(src: THREE.Object3D, private bones: Record<string, THREE.Bone>, private root: THREE.Object3D, look: ArmLook) {
     root.updateMatrixWorld(true);
     this.invRoot.copy(root.matrixWorld).invert();
     for (const side of ['Right', 'Left'] as Side[]) this.arms.push(this.build(src, side, look));
@@ -38,7 +40,7 @@ export class GloveArms {
     return out;
   }
 
-  private build(src: THREE.Object3D, side: Side, look: { skin: THREE.Color; glove: THREE.Color }): Arm {
+  private build(src: THREE.Object3D, side: Side, look: ArmLook): Arm {
     const scene = SkeletonUtils.clone(src);
     const gb: Record<string, THREE.Bone> = {};
     const meshes: THREE.Mesh[] = [];
@@ -51,13 +53,33 @@ export class GloveArms {
         const mat = (m.material as THREE.MeshStandardMaterial).clone();
         mat.metalness = 0;
         mat.envMapIntensity = 0.6;
-        tone(mat, look);
         m.material = mat;
         meshes.push(m);
       }
     });
     scene.updateMatrixWorld(true);
+    // per vertex: how much it follows the forearm (sleeve) rather than the hand (glove)
+    const hand = new Set<THREE.Object3D>();
+    gb.BoneHand?.traverse((o) => hand.add(o));
+    for (const m of meshes) {
+      const sk = (m as THREE.SkinnedMesh).skeleton, g = m.geometry;
+      const si = g.getAttribute('skinIndex'), sw = g.getAttribute('skinWeight');
+      if (!sk || !si || !sw || g.getAttribute('aSleeve')) continue;
+      const a = new Float32Array(si.count);
+      for (let i = 0; i < si.count; i++) {
+        let w = 0;
+        for (let k = 0; k < 4; k++) if (!hand.has(sk.bones[si.getComponent(i, k)])) w += sw.getComponent(i, k);
+        a[i] = w;
+      }
+      g.setAttribute('aSleeve', new THREE.BufferAttribute(a, 1));
+    }
     const P = (n: string) => gb[n].getWorldPosition(new THREE.Vector3());
+    // the sleeve sits a little proud of the arm (cloth over skin): 3% of the mesh's length, in its own units
+    for (const m of meshes) {
+      m.geometry.computeBoundingBox();
+      const sz = m.geometry.boundingBox!.getSize(new THREE.Vector3());
+      tone(m.material as THREE.MeshStandardMaterial, look, 0.03 * Math.max(sz.x, sz.y, sz.z));
+    }
     const Q = (n: string) => gb[n].getWorldQuaternion(new THREE.Quaternion());
     const mb = (n: string) => this.bones[side + n];
     const mPos = (n: string) => { this.srcM(mb(n), side, _m); return new THREE.Vector3().setFromMatrixPosition(_m); };
@@ -135,20 +157,35 @@ export class GloveArms {
   }
 }
 
-/** Skin a touch warmer and less pink; the glove's dark fabric takes the team colour as a tint. */
-function tone(mat: THREE.MeshStandardMaterial, look: { skin: THREE.Color; glove: THREE.Color }) {
-  const u = { uSkinT: { value: look.skin }, uGloveT: { value: look.glove } };
+/**
+ * Full gloves and a sleeve: skin is never shown. The pack's own glove texels keep their
+ * shading (stitching, knuckle pads) as detail; the hand becomes leather, the forearm cloth,
+ * with a band where the glove cuff meets the sleeve.
+ */
+function tone(mat: THREE.MeshStandardMaterial, look: ArmLook, puff: number) {
+  const u = { uSleeve: { value: look.sleeve }, uGlove: { value: look.glove }, uCuff: { value: look.cuff }, uPuff: { value: puff } };
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aSleeve; uniform float uPuff; varying float vSleeve; varying vec3 vArmP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSleeve = aSleeve; vArmP = position; transformed += objectNormal * smoothstep(0.3, 0.7, aSleeve) * uPuff;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uSkinT, uGloveT;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSleeve, uGlove, uCuff; varying float vSleeve; varying vec3 vArmP;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           float fabric = 1.0 - smoothstep(0.08, 0.2, l);
-          vec3 skin = mix(vec3(l), diffuseColor.rgb, 0.6) * uSkinT;
-          diffuseColor.rgb = mix(skin, diffuseColor.rgb * uGloveT, fabric);
-        }`);
+          // leather: pack glove texels as they are, bare skin turned into smooth leather of the same shading
+          vec3 leather = uGlove * mix(0.75 + 0.5 * smoothstep(0.2, 0.75, l), 0.6 + 4.0 * l, fabric);
+          // cloth: fine weave and folds from object-space position
+          float weave = 0.96 + 0.04 * sin(vArmP.x * 900.0) * sin(vArmP.y * 900.0 + vArmP.z * 700.0);
+          float fold = 0.85 + 0.15 * sin(vArmP.y * 60.0 + vArmP.x * 35.0);
+          vec3 cloth = uSleeve * weave * fold;
+          float s = smoothstep(0.35, 0.65, vSleeve);
+          float band = smoothstep(0.12, 0.3, vSleeve) * (1.0 - smoothstep(0.32, 0.5, vSleeve));
+          diffuseColor.rgb = mix(mix(leather, uCuff, band), cloth, s);
+        }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.62, 0.95, smoothstep(0.35, 0.65, vSleeve));');
   };
-  mat.customProgramCacheKey = () => 'fphands';
+  mat.customProgramCacheKey = () => 'fphands2';
 }

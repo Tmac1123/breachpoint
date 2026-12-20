@@ -14,7 +14,7 @@ All third-party art in Breachpoint is CC0 (public domain). Credit isn't required
 | `public/textures/cream_*`, `red_*` | Plaster001, weathered with white_plaster_rough_01 | [ambientCG](https://ambientcg.com), [Poly Haven](https://polyhaven.com) | CC0 |
 | `public/textures/sand_*` | sandstone_blocks_04 | Poly Haven | CC0 |
 | `public/textures/sandDark_*` | concrete_floor_worn_001 (tinted) | Poly Haven | CC0 |
-| `public/textures/floor_*` | dirt_floor | Poly Haven | CC0 |
+| `public/textures/floor_*` | cobblestone_floor_04 (moss removed, joints filled with dirt_floor, toned) | Poly Haven | CC0 |
 | `public/textures/metal_*` | rusty_metal_02 (normal and roughness derived) | Poly Haven | CC0 |
 
 Models were trimmed and compressed with gltf-transform; textures were resized to 1K and colour-levelled.

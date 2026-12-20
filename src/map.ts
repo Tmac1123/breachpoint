@@ -84,7 +84,7 @@ function rippleNormals(size = 256) {
   return t;
 }
 
-const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 2.4, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2, asphalt: 3, paintRed: 1, paintWhite: 1 };
+const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 7, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2, asphalt: 3, paintRed: 1, paintWhite: 1 };
 
 const SIDEWALK = 1.7; // depth of the raised walkway along the north and south houses
 const CURB_H = 0.22;
@@ -120,15 +120,15 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     white: texMat('cream', { color: 0xffffff }),
     blueDoor: texMat('door', { color: 0x6f9fe0 }),
     tile: texMat('red', { color: 0xd98a5f }),
-    asphalt: texMat("floor", { color: new THREE.Color(0.38, 0.38, 0.4) }),
+    asphalt: texMat('sandDark', { color: new THREE.Color(0.5, 0.5, 0.52) }),
     paintRed: texMat('cream', { color: new THREE.Color(0.62, 0.2, 0.16) }),
     paintWhite: texMat('cream', { color: new THREE.Color(0.86, 0.85, 0.82) }),
   };
   // dusty, sun-faded palette: plaster and stone a little darker and greyer than the photo
   // textures, so sunlit walls keep their detail instead of glaring white
   const fade: Partial<Record<MatKey, [number, number, number]>> = {
-    cream: [0.74, 0.73, 0.72], white: [0.78, 0.78, 0.77], sand: [0.86, 0.84, 0.82], sandDark: [0.84, 0.83, 0.82],
-    red: [0.84, 0.8, 0.78], floor: [0.86, 0.85, 0.84], shutter: [0.82, 0.8, 0.76], door: [0.86, 0.82, 0.78],
+    cream: [0.9, 0.76, 0.56], white: [0.84, 0.8, 0.74], sand: [0.98, 0.84, 0.66], sandDark: [0.9, 0.84, 0.76],
+    red: [0.9, 0.78, 0.66], floor: [0.66, 0.63, 0.58], shutter: [0.82, 0.8, 0.76], door: [0.86, 0.82, 0.78],
   };
   for (const [k, c] of Object.entries(fade) as [MatKey, [number, number, number]][]) mats[k].color.multiply(new THREE.Color(...c));
   for (const [k, hex] of Object.entries(def.tint ?? {}) as [MatKey, number][]) mats[k].color.multiply(new THREE.Color(hex));
@@ -137,6 +137,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   weather(mats.red, { base: 0.3, streaks: 0.16, blotch: 0.5, brick: true });
   weather(mats.sand, { base: 0.26, streaks: 0.13, blotch: 0.45 });
   weather(mats.sandDark, { base: 0.22, streaks: 0.1, blotch: 0.35 });
+  mats.floor.normalScale.set(0.35, 0.35);
   weather(mats.floor, { ground: true, blotch: 0.7 });
   weather(mats.asphalt, { ground: true, blotch: 0.9 });
   weather(mats.paintRed, { base: 0.5, blotch: 0.8 });

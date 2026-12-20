@@ -25,7 +25,7 @@ const deg = Math.PI / 180;
 
 /** Where each held item sits in view (root space: camera at the origin looking down -Z). */
 export const HOLD: Record<Stance, { pos: THREE.Vector3; rot: THREE.Euler; twoHand: boolean }> = {
-  rifle: { pos: v3(0.19, -0.2, -0.53), rot: new THREE.Euler(-2 * deg, 8 * deg, -4 * deg), twoHand: true },
+  rifle: { pos: v3(0.2, -0.235, -0.47), rot: new THREE.Euler(-0.03, 0.19, -0.07), twoHand: true },
   pistol: { pos: v3(0.12, -0.13, -0.45), rot: new THREE.Euler(0.03, 3 * deg, 0), twoHand: true },
   knife: { pos: v3(0.15, -0.105, -0.39), rot: new THREE.Euler(0.05, 8 * deg, -8 * deg), twoHand: false },
   nade: { pos: v3(0.13, -0.095, -0.41), rot: new THREE.Euler(0.1, 6 * deg, 0), twoHand: false },
@@ -310,8 +310,10 @@ export class ViewArms {
     const fp = models().fpHands;
     if (fp) {
       this.gloves = new GloveArms(fp.scene, this.bones, this.root, {
-        skin: new THREE.Color(0.95, 0.84, 0.74),
-        glove: team === 'defend' ? new THREE.Color(3.2, 2.6, 1.8) : new THREE.Color(1.15, 1.15, 1.15),
+        // defenders: tan tactical gloves, navy sleeves; attackers: black leather, charcoal-olive sleeves
+        sleeve: team === 'defend' ? new THREE.Color(0.035, 0.05, 0.085) : new THREE.Color(0.055, 0.055, 0.045),
+        glove: team === 'defend' ? new THREE.Color(0.3, 0.21, 0.12) : new THREE.Color(0.045, 0.04, 0.036),
+        cuff: team === 'defend' ? new THREE.Color(0.06, 0.05, 0.04) : new THREE.Color(0.02, 0.02, 0.02),
       });
       for (const m of this.mats) (m.userData.cut as { value: number }).value = -1;
     }

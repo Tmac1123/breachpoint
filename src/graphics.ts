@@ -108,12 +108,12 @@ export interface Look {
   sat: number; curve: number; lift: number; shadowTint: number[]; lightTint: number[]; vig: number;
 }
 export const LOOK: Look = {
-  // tuned against CS:GO daylight reference shots: hard neutral sun, low ambient, pale hazy sky, muted colour
-  zen: [0.14, 0.32, 0.62], hor: [0.74, 0.79, 0.84], cloud: 0.15,
-  sun: [1, 0.95, 0.87], sunI: 3.4,
-  hemiSky: [0.72, 0.8, 0.98], hemiGround: [0.55, 0.5, 0.44], hemiI: 0.55,
-  envI: 0.35, fog: [0.76, 0.8, 0.84],
-  sat: 0.8, curve: 0.25, lift: 0.015, shadowTint: [-0.006, 0, 0.01], lightTint: [0.008, 0.004, -0.008], vig: 0.9,
+  // tuned against CS2 daylight reference shots: deep blue sky, hard warm sun, bright bounce light, warm ochre stone
+  zen: [0.03, 0.13, 0.52], hor: [0.36, 0.54, 0.82], cloud: 0.12,
+  sun: [1, 0.95, 0.87], sunI: 4.2,
+  hemiSky: [0.72, 0.8, 0.98], hemiGround: [0.55, 0.5, 0.44], hemiI: 0.85,
+  envI: 0.5, fog: [0.62, 0.72, 0.86],
+  sat: 1.1, curve: 0.25, lift: 0.015, shadowTint: [-0.006, 0, 0.01], lightTint: [0.008, 0.004, -0.008], vig: 0.9,
 };
 
 function skyDome(desat = 0): THREE.Mesh {
