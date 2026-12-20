@@ -604,6 +604,35 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
 #hpbox .sep{background:none;width:10px}
 #slots div{font:600 14px var(--hf)}
 #center{font:700 38px var(--hf)}
+/* play with friends */
+#tab-friends{max-height:calc(100vh - 64px);overflow:auto}
+.mp-idle{display:grid;gap:16px}
+.mp-fld{display:grid;gap:6px;max-width:320px}
+.mp-fld span{font-weight:600;font-size:14px;color:var(--dust)}
+#tab-friends input[type=text],#tab-friends input:not([type]){font:600 17px 'Chakra Petch',sans-serif;background:rgba(0,0,0,.35);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:3px;padding:10px 12px;min-height:44px}
+.mp-act{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:flex-start}
+.mp-act>div{display:grid;gap:6px}
+.mp-act small{color:var(--dust);font-size:13px}
+.mp-join{display:flex!important;gap:8px;grid-auto-flow:column}
+#mpCode{width:120px;letter-spacing:.2em;text-transform:uppercase;text-align:center}
+.mp-note{margin:0;color:var(--dust);min-height:1.2em}
+.mp-err{margin:0;color:#ff9a7a;min-height:1.2em}
+.mp-small{margin:0;color:var(--dust);font-size:13px}
+.mp-code{display:flex;align-items:center;gap:14px;margin:0 0 16px}
+.mp-code span{color:var(--dust);font-weight:600}
+.mp-code b{font:700 34px 'Chakra Petch',sans-serif;letter-spacing:.18em;color:var(--sun)}
+.mp-code em{font-style:normal;color:#b6e58f;font-weight:600}
+.mp-teams{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px}
+.mp-team h3{margin:0 0 8px;font:700 17px 'Chakra Petch',sans-serif}
+.mp-team.a h3{color:#e8b25a}.mp-team.d h3{color:#7fb6e8}
+.mp-team h3 small{color:var(--dust);font-weight:600;font-size:13px;margin-left:6px}
+.mp-team ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.mp-team li{display:flex;align-items:center;gap:8px;background:rgba(0,0,0,.3);padding:6px 10px;min-height:40px;border-radius:3px}
+.mp-team li.bot{color:var(--dust);opacity:.7}
+.mp-team li i{font-style:normal;font-size:12px;font-weight:700;color:var(--dust);background:rgba(255,255,255,.08);padding:2px 6px;border-radius:2px}
+.mp-team li span{margin-left:auto;display:flex;gap:4px}
+.mp-opts .seg input:disabled+span{opacity:.55;cursor:default}
+@media (max-width:640px){.mp-teams{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -641,7 +670,7 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
       <button class="tab" role="tab" aria-selected="false" data-tab="inventory">Inventory<small>Finishes, cases, stickers</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="loadout">Loadout<small>Agents and knife</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="profile">Profile<small>Level, achievements, history</small></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="friends">Play with friends<small>Coming in a later build</small></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="friends">Play with friends<small>Host or join with a code</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="settings">Settings<small>Graphics, mouse, sound</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="controls">Controls</button>
     </nav>
@@ -678,8 +707,6 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
       <div class="go"><p id="hint"></p><button id="play">Play Sunhold</button></div>
     </section>
     <section class="pane" id="tab-friends" role="tabpanel">
-      <h2>Play with friends</h2>
-      <p class="lead">Host a match, send your friends a short code, and bots fill any empty slots. This mode is the next big build, so it isn't playable yet.</p>
     </section>
     <section class="pane wide" id="tab-inventory" role="tabpanel"></section>
     <section class="pane wide" id="tab-profile" role="tabpanel"></section>

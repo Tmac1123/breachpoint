@@ -11,6 +11,8 @@ export const CROUCH_DROP = 0.65;
 
 /** Shared state for the player and bots: position, health, weapons, hitboxes. */
 export class Agent {
+  /** Multiplayer: the same id on every machine in the match. */
+  nid = 0;
   pos = new THREE.Vector3();
   vel = new THREE.Vector3();
   yaw = 0;

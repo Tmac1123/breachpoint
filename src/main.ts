@@ -25,6 +25,8 @@ import { drawAgent, drawItem } from './preview';
 import { stickerCanvas } from './skinart';
 import type { GunId } from './weapons';
 import type { ModeId } from './settings';
+import { Lobby } from './lobby';
+import type { MpSetup } from './mp';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -347,19 +349,33 @@ function menuShots(def: MapDef): [[number, number], [number, number]][] {
 
 function show(id: string, on: boolean) { $(id).classList.toggle('on', on); }
 
-async function startMatch() {
-  readSettings();
-  paintCards(); // makes sure the map suits the mode
+/** The multiplayer setup of the match being played (null offline). */
+let mpNow: MpSetup | null = null;
+
+async function startMatch(mp?: MpSetup) {
+  if (mp) {
+    // the host decides the map; load it if it isn't the one on screen
+    if (match) { match.dispose(); match = null; }
+    settings.map = mp.map;
+    show('over', false);
+  } else {
+    if (lobby.role) { $('hint').textContent = 'Leave your friends room first (Play with friends tab).'; return; }
+    readSettings();
+    paintCards(); // makes sure the map suits the mode
+  }
+  mpNow = mp ?? null;
   if (loading) await loading;
   await prepareWorld();
   if (!map || !fx || !hud) return;
+  if (mp && mpNow !== mp) return; // the room went away while loading
   sfx.unlock();
   sfx.setVolume(settings.volume);
   sfx.setEq(settings.eq);
   sfx.setAmbience(settings.ambience);
   match?.dispose();
   const h = hud;
-  match = new Match(scene, map, h, fx, sfx, settings, innerWidth / innerHeight);
+  match = new Match(scene, map, h, fx, sfx, mp ? { ...settings, mode: mp.mode, difficulty: mp.difficulty, killcam: false } : settings, innerWidth / innerHeight, mp);
+  lobby.sync = match.net;
   match.ambient = ambient;
   ambient?.reset();
   sfx.startAmbience();
@@ -374,6 +390,7 @@ async function startMatch() {
   gfx.warmup(p.camera, p.vmScene);
   match.onOver = (won) => {
     input.unlock();
+    $('again').textContent = mpNow ? 'Back to the room' : 'Play again';
     showResults(match!, won);
     show('over', true);
     h.show(false);
@@ -433,10 +450,12 @@ function showResults(m: Match, won: boolean) {
 function pause() {
   if (!match || match.state === 'over') return;
   paused = true;
+  $('pauseHint').textContent = mpNow ? 'Multiplayer: the match keeps running while you\u2019re here. Click Resume to grab the mouse again.' : 'Click Resume to grab the mouse again.';
   show('pause', true);
 }
 
 async function resume() {
+  sfx.unlock();
   if (await input.lock()) {
     paused = false;
     show('pause', false);
@@ -446,6 +465,19 @@ async function resume() {
 }
 
 function toMenu() {
+  if (mpNow) {
+    // leaving a multiplayer match: quitting mid-match ends it for everyone (host) or leaves the room (friend)
+    const quit = !!match && match.state !== 'over';
+    mpNow = null;
+    lobby.matchClosed(quit);
+    closeMatch();
+    openTab('friends');
+    return;
+  }
+  closeMatch();
+}
+
+function closeMatch() {
   input.unlock();
   sfx.stopAmbience();
   match?.dispose();
@@ -459,8 +491,8 @@ function toMenu() {
   applyGraphics(); // texture detail picked mid-match applies now
 }
 
-$('play').addEventListener('click', startMatch);
-$('again').addEventListener('click', startMatch);
+$('play').addEventListener('click', () => startMatch());
+$('again').addEventListener('click', () => { if (mpNow) toMenu(); else startMatch(); });
 $('resume').addEventListener('click', resume);
 $('quit').addEventListener('click', toMenu);
 // settings from the pause menu: the same screen, over the paused game
@@ -493,6 +525,33 @@ addEventListener('resize', () => {
   menuCam.updateProjectionMatrix();
 });
 
+// ---- friends: the room, and keeping a multiplayer match running in a background tab
+const lobby = new Lobby($('tab-friends'), settings, {
+  start: (setup) => { startMatch(setup); },
+  endMatch: (why) => {
+    mpNow = null;
+    closeMatch();
+    openTab('friends');
+    void why; // the room screen shows the reason
+  },
+  inMatch: () => !!match && !!mpNow,
+});
+addEventListener('beforeunload', () => lobby.leave());
+// browsers stop animation frames in hidden tabs; a worker's timer keeps the match (and the host's
+// snapshots to everyone else) going at 30 Hz until the tab is visible again
+let lastFrameAt = performance.now();
+let lastTick = performance.now();
+try {
+  const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 33)'], { type: 'text/javascript' })));
+  w.onmessage = () => {
+    const t = performance.now();
+    const dt = Math.min(0.1, (t - lastTick) / 1000);
+    lastTick = t;
+    if (!match?.net || !document.hidden || t - lastFrameAt < 200) return;
+    match.update(Math.min(0.05, dt), input);
+  };
+} catch { /* no workers: the match pauses in a hidden tab */ }
+
 // ---- main loop ----
 const clock = new THREE.Clock();
 let capAcc = 0, sinceFrame = 0;
@@ -515,7 +574,8 @@ function frame() {
   map?.tick(dt);
   if (match) {
     if (host.style.opacity !== '1') host.style.opacity = '1';
-    if (!paused) {
+    lastFrameAt = performance.now();
+    if (!paused || match.net) {
       match.update(dt, input);
       ambient?.update(dt, match.player.camera, match.agents, true);
       fx?.update(dt, match.player.camera.position);
@@ -551,4 +611,4 @@ function frame() {
 frame();
 
 // handle for automated smoke tests and debugging in the console
-(window as unknown as Record<string, unknown>).__bp = { sfx, profile, openTab, makeSkin, FINISHES, settings, setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, HOLD, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };
+(window as unknown as Record<string, unknown>).__bp = { sfx, profile, openTab, makeSkin, FINISHES, settings, setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, lobby, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, HOLD, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };

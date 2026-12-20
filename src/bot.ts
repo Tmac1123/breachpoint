@@ -89,6 +89,18 @@ export class Bot extends Agent {
   passive = false;
   /** Arms Race final level: run at the target with the knife. */
   knifeOnly = false;
+  /**
+   * Multiplayer: someone else drives this body (a friend, on the host; everyone but you, on a
+   * friend's screen). No AI runs: the puppet moves it to where the network says it is.
+   */
+  puppet: { step(b: Bot, dt: number): void } | null = null;
+  /** Host: the friend's connection id (empty for real bots). */
+  peer = '';
+  /** Host: bumped on every respawn so stale position updates from before it are ignored. */
+  spawnSeq = 0;
+
+  /** Multiplayer: take the body off the field until the network says where it is. */
+  vanish() { this.alive = false; this.deadT = 99; this.model.root.visible = false; }
 
   constructor(name: string, team: Team, diff: Difficulty, look?: { tint: [number, number, number]; band: number }) {
     super(name, team);
@@ -171,6 +183,14 @@ export class Bot extends Agent {
       m.die();
       m.update(dt, this.animState());
       if (this.deadT > 6) m.root.visible = false;
+      return;
+    }
+    if (this.puppet) {
+      this.sinceShot += dt;
+      this.puppet.step(this, dt);
+      m.root.position.copy(this.pos);
+      m.root.rotation.set(0, this.yaw, 0);
+      m.update(dt, this.animState());
       return;
     }
     if (this.passive) {

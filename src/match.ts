@@ -16,6 +16,7 @@ import { agentDef } from './agents';
 import { chatLine, type ChatEvent } from './chat';
 import { DM_POINTS, LADDER, modeInfo, type ModeInfo } from './modes';
 import { buildSoldier, type SoldierModel } from './models';
+import { NetSync, Puppet, type MpSetup } from './mp';
 
 import type { Settings } from './settings';
 export type { Settings };
@@ -108,12 +109,12 @@ export class Match {
   mode: ModeInfo;
   winRounds: number;
   /** Who planted / defused this round (for the MVP). */
-  private planter: Agent | null = null;
-  private defuser: Agent | null = null;
+  planter: Agent | null = null;
+  defuser: Agent | null = null;
   /** Round MVP, shown in the round banner. */
   lastMvp: { a: Agent; why: string } | null = null;
   private shotNoscope = false;
-  private chatQ: { t: number; a: Agent; text: string }[] = [];
+  chatQ: { t: number; a: Agent; text: string }[] = [];
   private chatCD = 0;
   // killcam
   private snaps: Float32Array[] = [];
@@ -128,40 +129,44 @@ export class Match {
   private pathBuf = new Float32Array(3 * 400);
   private landMark: THREE.Mesh;
   /** Deathmatch: the gun you last picked keeps coming back on respawn. */
-  private dmPick: GunId | null = null;
+  dmPick: GunId | null = null;
   /** How the match ended, for the results screen. */
   result = { won: false, reason: '' };
-  private spotted = new Set<Agent>();
+  spotted = new Set<Agent>();
   private spotT = 0;
-  private specIdx = 0;
-  private ctx: BotCtx;
+  specIdx = 0;
+  ctx: BotCtx;
   charge: Charge = { state: 'carried', carrier: null, pos: new THREE.Vector3(), site: SITES[0], timer: 0, progress: 0, worker: null, beepT: 0 };
-  private chargeObj = chargeMesh();
+  chargeObj = chargeMesh();
   /** Outline of the buy zone on the ground, shown during buy time. */
   private zoneObj = buyZoneMesh();
   private buyCur = { x: 0, y: 0 };
   /** CS2 rules: both teams start one loss up, so the pistol-round loser gets $1,900. */
-  private lossStreak = { attack: 1, defend: 1 };
+  lossStreak = { attack: 1, defend: 1 };
   /** Was the charge planted this round (attackers' consolation money). */
-  private plantedThisRound = false;
+  plantedThisRound = false;
   buyOpen = false;
   buyCat: ItemCat | null = null;
   /** Birds, cloth, breakables and the sound bed (owned by the map, shared across matches). */
   ambient: Ambient | null = null;
   nades: Grenades;
+  /** Multiplayer link (null offline). */
+  net: NetSync | null = null;
 
   constructor(
-    private scene: THREE.Scene,
-    private map: BuiltMap,
-    private hud: Hud,
-    private fx: Effects,
-    private sfx: Sfx,
+    public scene: THREE.Scene,
+    public map: BuiltMap,
+    public hud: Hud,
+    public fx: Effects,
+    public sfx: Sfx,
     public settings: Settings,
     aspect: number,
+    mp?: MpSetup,
   ) {
     this.mode = modeInfo(settings.mode);
     this.winRounds = this.mode.win ?? WIN_ROUNDS;
-    const side = this.mode.id === 'practice' ? 'attack' : settings.side;
+    const me = mp?.roster.find((r) => r.nid === mp.you);
+    const side = me ? me.team : this.mode.id === 'practice' ? 'attack' : settings.side;
     const look = agentDef(side === 'attack' ? settings.agentA : settings.agentD, side);
     this.player = new Player(aspect, side, look.tint);
     this.player.setKnifeSkin(settings.knifeSkin);
@@ -177,8 +182,19 @@ export class Match {
     const n = this.mode.team ?? settings.teamSize;
     const other = side === 'attack' ? 'defend' : 'attack';
     const names = (t: Team) => (t === 'attack' ? NAMES_A : NAMES_D);
-    for (let i = 0; i < n - 1; i++) this.addBot(new Bot(names(side)[i], side, diff));
-    if (this.mode.id === 'practice') {
+    if (mp) {
+      // multiplayer: everyone from the host's roster; friends (and, on a friend's screen, everyone) are puppets
+      this.player.nid = mp.you;
+      for (const r of mp.roster) {
+        if (r.nid === mp.you) continue;
+        const b = new Bot(r.name, r.team, diff, r.bot ? undefined : agentDef(r.agent, r.team));
+        b.nid = r.nid;
+        if (mp.role === 'client' || !r.bot) b.puppet = new Puppet();
+        if (mp.role === 'host' && r.peer) b.peer = r.peer;
+        this.addBot(b);
+      }
+    } else for (let i = 0; i < n - 1; i++) this.addBot(new Bot(names(side)[i], side, diff));
+    if (mp) { /* roster done */ } else if (this.mode.id === 'practice') {
       // target dummies at the defenders' spots
       for (let i = 0; i < 5; i++) { const b = new Bot(NAMES_D[i], 'defend', diff); b.passive = true; this.addBot(b); }
     } else for (let i = 0; i < n; i++) this.addBot(new Bot(names(other)[i], other, diff));
@@ -216,7 +232,9 @@ export class Match {
     scene.add(this.chargeObj);
     this.zoneObj.position.set(SPAWNS[side][0][0], 0.025, SPAWNS[side][0][1]);
     scene.add(this.zoneObj);
-    if (this.mode.respawn || this.mode.id === 'practice') this.startFree();
+    if (mp) this.net = new NetSync(this, mp);
+    if (mp?.role === 'client') this.net!.clientInit();
+    else if (this.mode.respawn || this.mode.id === 'practice') this.startFree();
     else this.startRound();
     if (this.mode.id !== 'practice') this.sayLater(1.5 + Math.random() * 2, 'matchStart', 0.8);
   }
@@ -253,8 +271,9 @@ export class Match {
   }
 
   /** Can the player open the buy menu right now? */
-  canShop() {
-    const p = this.player;
+  canShop() { return this.canShopFor(this.player); }
+
+  canShopFor(p: Agent) {
     if (!p.alive) return false;
     if (this.mode.id === 'practice' || this.mode.id === 'deathmatch') return this.state !== 'over';
     if (this.mode.id === 'armsrace') return false;
@@ -268,7 +287,7 @@ export class Match {
     return this.state === 'freeze' ? this.stateT + BUY_WINDOW : this.state === 'live' ? BUY_WINDOW - this.roundClock : 0;
   }
 
-  private openBuy(open: boolean) {
+  openBuy(open: boolean) {
     this.buyOpen = open;
     if (open) this.buyCur = { x: innerWidth / 2, y: innerHeight / 2 };
   }
@@ -276,6 +295,7 @@ export class Match {
   playerBuy(id: ItemId) {
     if (!this.canShop()) return false;
     const ok = buy(this.player, id);
+    if (ok) this.net?.buy(id);
     if (ok) {
       this.sfx.buy();
       if (id in GUNS) { this.player.switchTo(GUNS[id as GunId].id, true); if (GUNS[id as GunId].id === 'rifle') this.dmPick = id as GunId; }
@@ -297,7 +317,7 @@ export class Match {
       if (c.state === 'dropped') {
         // nearest living attacker fetches it
         let best: Agent | null = null, bd = Infinity;
-        for (const a of this.agents) if (a.team === 'attack' && a.alive && !a.isPlayer) { const d = a.pos.distanceToSquared(c.pos); if (d < bd) { bd = d; best = a; } }
+        for (const a of this.agents) if (a.team === 'attack' && a.alive && !a.isPlayer && !(a as Bot).puppet) { const d = a.pos.distanceToSquared(c.pos); if (d < bd) { bd = d; best = a; } }
         return best === b ? { x: c.pos.x, z: c.pos.z, r: 0.4 } : null;
       }
       if (c.state === 'planted') {
@@ -308,7 +328,7 @@ export class Match {
     }
     if (c.state === 'planted') {
       let best: Agent | null = null, bd = Infinity;
-      for (const a of this.agents) if (a.team === 'defend' && a.alive && !a.isPlayer) { const d = a.pos.distanceToSquared(c.pos); if (d < bd) { bd = d; best = a; } }
+      for (const a of this.agents) if (a.team === 'defend' && a.alive && !a.isPlayer && !(a as Bot).puppet) { const d = a.pos.distanceToSquared(c.pos); if (d < bd) { bd = d; best = a; } }
       return best === b ? { x: c.pos.x, z: c.pos.z, r: 0.8 } : { x: c.pos.x, z: c.pos.z, r: 6 };
     }
     return null;
@@ -364,11 +384,6 @@ export class Match {
     // ticking and defusing
     if (c.state === 'planted') {
       c.timer -= dt;
-      c.beepT -= dt;
-      const led = this.chargeObj.getObjectByName('led') as THREE.Mesh;
-      const rate = c.timer > 10 ? 1 : c.timer > 4 ? 0.5 : 0.2;
-      if (c.beepT <= 0) { c.beepT = rate; this.sfx.chargeBeep(); }
-      (led.material as THREE.MeshStandardMaterial).emissiveIntensity = c.beepT > rate - 0.08 ? 6 : 0.3;
       let defuser: Agent | null = null;
       for (const a of this.agents) {
         if (a.team !== 'defend' || !a.alive || a.pos.distanceTo(c.pos) > 1.4) continue;
@@ -388,6 +403,20 @@ export class Match {
       } else { c.worker = null; c.progress = 0; }
       if (c.state === 'planted' && c.timer <= 0) this.detonate();
     }
+    this.chargeView(dt);
+  }
+
+  /** The charge as everyone sees it: the blinking light and beeps, the model, your progress bar and hints. */
+  chargeView(dt: number) {
+    const c = this.charge;
+    const p = this.player;
+    if (c.state === 'planted') {
+      c.beepT -= dt;
+      const led = this.chargeObj.getObjectByName('led') as THREE.Mesh;
+      const rate = c.timer > 10 ? 1 : c.timer > 4 ? 0.5 : 0.2;
+      if (c.beepT <= 0) { c.beepT = rate; this.sfx.chargeBeep(); }
+      (led.material as THREE.MeshStandardMaterial).emissiveIntensity = c.beepT > rate - 0.08 ? 6 : 0.3;
+    }
     this.chargeObj.visible = c.state === 'dropped' || c.state === 'planted' || c.state === 'defused';
     this.chargeObj.position.copy(c.pos);
     // HUD: progress bar and hints for the player
@@ -402,13 +431,19 @@ export class Match {
     this.hud.hint(hint);
   }
 
-  private detonate() {
+  /** The charge going off, as everyone sees and hears it. */
+  boomFx() {
     const c = this.charge;
-    c.state = 'exploded';
     this.sfx.explosion();
     this.fx.blast(c.pos, 2.6);
     this.nades.clearSmoke(c.pos, 8);
     this.ambient?.blast(c.pos, 14);
+  }
+
+  private detonate() {
+    const c = this.charge;
+    c.state = 'exploded';
+    this.boomFx();
     for (const a of this.agents) {
       if (!a.alive) continue;
       const d = a.pos.distanceTo(c.pos);
@@ -442,7 +477,7 @@ export class Match {
     const [px, pz] = SPAWNS[pt][0];
     this.player.respawn(px, pz, pt === 'attack' ? -Math.PI / 2 : Math.PI / 2);
     for (const team of ['attack', 'defend'] as const) {
-      const mates = this.bots.filter((b) => b.team === team);
+      const mates = this.bots.filter((b) => b.team === team && !b.puppet);
       const them = team === 'attack' ? 'defend' : 'attack';
       const plan = teamPlan(mates, this.round === 1, this.score[them] === this.winRounds - 1);
       for (const b of mates) botBuy(b, plan);
@@ -482,6 +517,7 @@ export class Match {
     this.hud.message(`Round ${this.round}`, 'Buy time');
     this.hud.spectate(null);
     if (carrier.isPlayer) this.hud.notice(SITES.length > 1 ? 'You carry the charge: plant it at site A or B' : 'You carry the charge: plant it at the site');
+    this.net?.roundStarted();
   }
 
   /** Resolve one shot from any agent. Hitscan against map boxes and enemy hitboxes. */
@@ -528,6 +564,7 @@ export class Match {
 
     const pellets = def.pellets ?? 1;
     const dmg = new Map<Agent, { amount: number; head: boolean }>();
+    const ends: number[] = []; // multiplayer: where each pellet went (x, y, z, 0 air / 1 wall / 2 body)
     for (let k = 0; k < pellets; k++) {
       _d.copy(_aim);
       const sp = pellets > 1 ? def.baseSpread : spread; // shotgun cone is fixed; moving adds to the centre
@@ -554,6 +591,7 @@ export class Match {
         if (tb < best) { best = tb; victim = e; head = false; }
       }
       _p.copy(_o).addScaledVector(_d, best);
+      ends.push(_p.x, _p.y, _p.z, victim ? 2 : tMap !== Infinity ? 1 : 0);
       // tracers: every third player bullet (cleaner view), most bot bullets, a few shotgun pellets
       const tracer = pellets > 1 ? k < 3 : a instanceof Player ? a.shotIndex % 3 === 1 : Math.random() < 0.6;
       if (tracer) this.fx.tracer(_m, _p);
@@ -572,11 +610,44 @@ export class Match {
         if (!(a instanceof Player)) this.ambient?.disturb(_p, 8);
       }
     }
-    for (const [victim, d0] of dmg) if (victim.alive) this.damage(a, victim, d0.amount, d0.head);
+    if (this.net) this.net.shot(a, _o, ends);
+    if (this.net?.isClient) { for (const [victim, d0] of dmg) if (victim.alive) this.net.hit(victim, d0.amount, d0.head, def.name); }
+    else for (const [victim, d0] of dmg) if (victim.alive) this.damage(a, victim, d0.amount, d0.head);
     this.shotNoscope = false;
   }
 
-  private damage(from: Agent, to: Agent, amount: number, head: boolean, weapon = from.weapon.def.name, armorPierce = false) {
+  /** Multiplayer: someone else's shot, as you see and hear it (muzzle flash, tracers, impacts). */
+  shotFx(a: Agent, o: THREE.Vector3, ends: number[]) {
+    if (!a.alive) return;
+    const def = a.weapon.def;
+    a.shotIndex++;
+    a.sinceShot = 0;
+    if (a instanceof Bot) a.muzzleWorld(_m); else a.eye(_m);
+    this.fx.flash(_m);
+    this.sfx.shot(def.gun, this.player.camera, _m, a.name);
+    for (const b of this.bots) b.hear(a.pos, a.team);
+    this.ambient?.disturb(a.pos, 32);
+    for (let i = 0; i + 3 < ends.length; i += 4) {
+      _p.set(ends[i], ends[i + 1], ends[i + 2]);
+      const kind = ends[i + 3];
+      if (i < 12 && Math.random() < 0.7) this.fx.tracer(_m, _p);
+      if (this.nades.clouds.length) this.nades.cut(o, _p);
+      if (kind === 2) this.fx.puff(_p, true);
+      else if (kind === 1) {
+        _d.subVectors(_p, o);
+        const len = _d.length();
+        if (len < 1e-3) continue;
+        _d.divideScalar(len);
+        const t = this.map.world.ray(o, _d, len + 0.5, _n);
+        if (t === Infinity) continue;
+        _p.copy(o).addScaledVector(_d, t);
+        this.fx.impact(_p, _n);
+        if (i === 0 && _p.distanceToSquared(this.player.camera.position) < 28 * 28) this.sfx.impact(_n.y > 0.6 ? this.ambient?.surface(_p) ?? 'sand' : 'stone', this.player.camera, _p);
+      }
+    }
+  }
+
+  damage(from: Agent, to: Agent, amount: number, head: boolean, weapon = from.weapon.def.name, armorPierce = false) {
     if (to.shield > 0 && from !== to) return; // spawn protection (respawn modes)
     const before = Math.max(0, to.health);
     if (armorPierce) { to.health -= amount; amount = 0; }
@@ -607,11 +678,12 @@ export class Match {
     }
     if (to.isPlayer && from === to) this.hud.hurt();
     if (to instanceof Bot && from !== to) to.onHurt(from);
+    if (to instanceof Bot && to.peer) this.net?.hurt(to, from, dealt);
     if (killedNow) this.kill(from, to, head, weapon);
   }
 
   /** Bookkeeping for a death: score, money, assists, the kill feed, killcam and chat. */
-  private kill(from: Agent, to: Agent, head: boolean, weapon: string) {
+  kill(from: Agent, to: Agent, head: boolean, weapon: string) {
     to.alive = false;
     to.health = 0;
     to.deaths++;
@@ -653,6 +725,7 @@ export class Match {
     to.loseLoadout();
     to.blindBy = null;
     this.hud.kill(from, to, weapon, flags);
+    this.net?.killed(from, to, weapon, flags);
     if (this.mode.respawn) to.respawnT = RESPAWN_TIME;
     if (this.mode.id === 'practice' && !to.isPlayer) to.respawnT = 2.5;
     if (this.mode.id === 'practice' && to.isPlayer) to.respawnT = 2;
@@ -706,12 +779,12 @@ export class Match {
     }
     if (mvp) mvp.mvps++;
     this.lastMvp = mvp ? { a: mvp, why } : null;
+    this.net?.roundEnded(winner, reason, mvp, why);
     // last one standing: won a round as the only one alive on your team, with more than one teammate
     const p = this.player;
     if (won && p.alive && this.agents.filter((a) => a.team === p.team).length > 1 && this.aliveCount(p.team) === 1) this.onEvent('clutch');
     const over = this.score[winner] >= this.winRounds;
-    const mvpLine = mvp ? ` MVP: ${mvp.isPlayer ? 'You' : mvp.name}, ${why}.` : '';
-    this.hud.message(`${winner === 'attack' ? 'Breach' : 'Hold'} wins the round`, `${reason}. Breach ${this.score.attack}, Hold ${this.score.defend}.${mvpLine}`, winner);
+    this.roundBanner(winner, reason, mvp, why);
     // chat
     const talker = (t: Team) => { const l = this.bots.filter((b) => b.team === t); return l[Math.floor(Math.random() * l.length)]; };
     if (!over) {
@@ -721,8 +794,15 @@ export class Match {
     if (over) this.finish(won, reason);
   }
 
+  /** "Breach wins the round", the reason, the score and the MVP. */
+  roundBanner(winner: Team, reason: string, mvp: Agent | null, why: string) {
+    const mvpLine = mvp ? ` MVP: ${mvp.isPlayer ? 'You' : mvp.name}, ${why}.` : '';
+    this.hud.message(`${winner === 'attack' ? 'Breach' : 'Hold'} wins the round`, `${reason}. Breach ${this.score.attack}, Hold ${this.score.defend}.${mvpLine}`, winner);
+  }
+
   update(dt: number, input: Input) {
     const p = this.player;
+    this.net?.pre(dt);
     // buy menu: B toggles, number keys buy (and don't switch weapons while it's open)
     if (input.pressed.has('KeyB')) this.openBuy(!this.buyOpen && this.canShop());
     if (!this.buyOpen) this.buyCat = null;
@@ -747,8 +827,9 @@ export class Match {
         }
       }
     }
-    // state machine
-    if (this.mode.respawn) this.updateFree(dt);
+    // state machine (a friend's screen follows the host's)
+    if (this.net?.isClient) this.net.clientState(dt);
+    else if (this.mode.respawn) this.updateFree(dt);
     else if (this.mode.id === 'practice') this.updatePractice(dt, input);
     else if (this.state === 'freeze') {
       this.stateT -= dt;
@@ -803,8 +884,8 @@ export class Match {
     this.tickChat(dt);
     this.footsteps(dt);
     this.updateNades(dt);
-    if (this.state === 'live' && !this.mode.respawn && this.mode.id !== 'practice') this.updateCharge(dt, input);
-    else { this.hud.progress(null, 0); this.hud.hint(''); }
+    if (this.state === 'live' && !this.mode.respawn && this.mode.id !== 'practice') { if (this.net?.isClient) this.chargeView(dt); else this.updateCharge(dt, input); }
+    else { this.hud.progress(null, 0); this.hud.hint(''); if (this.net?.isClient && !this.mode.respawn) this.chargeView(0); }
     if (this.buyOpen && !this.canShop()) this.buyOpen = false;
 
     // radar: enemies the player can see, or that just fired
@@ -845,6 +926,7 @@ export class Match {
       this.settings.xRecoil ? -Math.tan(p.recoilPitch * 0.4) * this.pxPerTan() : 0);
     this.hud.drawRadar(viewer.pos.x, viewer.pos.z, viewer.yaw, this.agents, this.spotted, p.team);
     this.hud.scoreboard(input.down('Tab'), this.agents, { mode: this.mode.id, rounds: Math.max(1, this.round - (this.state === 'live' || this.state === 'freeze' ? 1 : 0)), score: this.score, map: '' });
+    this.net?.post(dt, input);
   }
 
   // ------------------------------------------------------------------ modes
@@ -854,12 +936,13 @@ export class Match {
   /** Things the player did this match (for achievements). */
   events = new Set<string>();
   private lastGun: GunId = 'glock';
-  private onEvent(id: string) { this.events.add(id); }
+  onEvent(id: string) { this.events.add(id); }
 
-  private finish(won: boolean, reason: string) {
+  finish(won: boolean, reason: string) {
     if (this.state === 'over') return;
     this.state = 'over';
     this.result = { won, reason };
+    this.net?.matchOver(reason);
     this.endKillcam();
     this.hud.practice(null);
     for (const b of this.bots) this.sayLater(0.6 + Math.random() * 2, b.team === this.player.team ? (won ? 'matchWon' : 'matchLost') : (won ? 'matchLost' : 'matchWon'), 0.35, b);
@@ -1010,7 +1093,8 @@ export class Match {
     a.armor = 100;
     a.helmet = true;
     for (const o of this.agents) o.roundDmg.delete(a);
-    if (this.mode.id === 'armsrace') this.arGive(a);
+    if (a instanceof Bot && a.puppet) { a.money = 16000; this.net?.respawned(a); }
+    else if (this.mode.id === 'armsrace') this.arGive(a);
     else if (a instanceof Bot) {
       const pool: GunId[] = ['ak47', 'ak47', 'm4', 'm4', 'scar', 'awm', 'mp9', 'mp5', 'm870', 'deagle'];
       const g = pool[Math.floor(Math.random() * pool.length)];
@@ -1089,9 +1173,9 @@ export class Match {
   // ------------------------------------------------------------------ chat
 
   private sayLater(delay: number, ev: ChatEvent, chance: number, who?: Agent) {
-    if (!this.settings.botChat || Math.random() > chance) return;
+    if (!this.settings.botChat || Math.random() > chance || this.net?.isClient) return;
     const a = who ?? this.bots[Math.floor(Math.random() * this.bots.length)];
-    if (!a || a.isPlayer || (a as Bot).passive) return;
+    if (!a || a.isPlayer || (a as Bot).passive || (a as Bot).puppet) return;
     this.chatQ.push({ t: delay, a, text: chatLine(ev) });
   }
 
@@ -1102,6 +1186,7 @@ export class Match {
     if (i >= 0 && this.chatCD <= 0) {
       const q = this.chatQ.splice(i, 1)[0];
       this.hud.chat(q.a.name, q.a.team, q.text, q.a.alive);
+      this.net?.chat(q.a, q.text);
       this.chatCD = 1.1;
     }
     this.chatQ = this.chatQ.filter((q) => q.t > -5);
@@ -1109,7 +1194,7 @@ export class Match {
 
   // ------------------------------------------------------------------ after death
 
-  private showDamageReport(killer: Agent | null, weapon: string) {
+  showDamageReport(killer: Agent | null, weapon: string) {
     const p = this.player;
     const rows = this.agents.filter((e) => e.team !== p.team).map((e) => {
       const g = p.roundDmg.get(e), t = e.roundDmg.get(p);
@@ -1157,7 +1242,7 @@ export class Match {
     this.ghost!.update(dt, { vx, vz, yaw: A[3], pitch: A[4], crouch: A[5], weapon: this.lastGun, sinceShot: 10, reloading: false });
   }
 
-  private endKillcam() {
+  endKillcam() {
     if (!this.kc) return;
     this.kc = null;
     this.hud.killcam(null);
@@ -1230,6 +1315,7 @@ export class Match {
       if (tb < best) { best = tb; victim = e; }
     }
     if (a.isPlayer) this.sfx.knifeSwing(heavy);
+    this.net?.swing(a, heavy, !!victim);
     if (victim) {
       // behind: the victim faces the same way the attacker is swinging
       victim.forward(_d);
@@ -1238,7 +1324,8 @@ export class Match {
       _p.copy(_o).addScaledVector(_aim, best);
       this.fx.puff(_p, true);
       this.sfx.knifeHit(this.player.camera, _p);
-      this.damage(a, victim, dmg, false, 'Knife');
+      if (this.net?.isClient) this.net.hit(victim, dmg, false, 'Knife');
+      else this.damage(a, victim, dmg, false, 'Knife');
       for (const b of this.bots) b.hear(a.pos, a.team);
     } else if (tMap !== Infinity) {
       _p.copy(_o).addScaledVector(_aim, tMap);
@@ -1256,6 +1343,7 @@ export class Match {
     _p.copy(_o).addScaledVector(_d, 0.45).add(_n.set(0, -0.15, 0));
     if (!this.map.world.clear(_o, _p)) _p.copy(_o);
     this.nades.throw(a, type, _p, vel);
+    this.net?.thrown(a, type, _p, vel);
     if (a.isPlayer) this.lastThrow = { type, pos: _p.clone(), vel: vel.clone() };
     if (a.isPlayer) this.sfx.throwNade();
     else this.sfx.throwNade(this.player.camera, _p);
@@ -1322,7 +1410,7 @@ export class Match {
       for (const a of this.agents) {
         if (!a.alive || (a.team === n.owner.team && a !== n.owner)) continue;
         const d = a.chest(_h).distanceTo(_o);
-        if (d > 8 || !this.map.world.clear(_o, _h)) continue;
+        if (d > 8 || !this.map.world.clear(_o, _h) || this.net?.isClient) continue;
         this.damage(n.owner, a, 98 * Math.pow(1 - d / 8, 1.3), false, NADE_NAME.he);
       }
     } else if (n.type === 'flash') {
@@ -1331,6 +1419,7 @@ export class Match {
       this.sfx.flashPop(cam, at);
       for (const a of this.agents) {
         if (!a.alive || (a === n.owner && !a.isPlayer)) continue;
+        if (this.net?.isClient && !a.isPlayer) continue; // the host works out everyone else's
         a.eye(_o);
         const d = _o.distanceTo(at);
         if (d > 40 || !this.sightClear(at, _o)) continue;
@@ -1369,7 +1458,7 @@ export class Match {
     for (const f of this.nades.fires) {
       if (f.t > left) { newest = f.pos; left = f.t; } // the light follows the newest fire
       f.tick -= dt;
-      if (f.tick <= 0) {
+      if (f.tick <= 0 && !this.net?.isClient) {
         f.tick = 0.25;
         for (const a of this.agents) {
           if (!a.alive || (a.team === f.owner.team && a !== f.owner)) continue;
