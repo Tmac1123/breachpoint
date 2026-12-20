@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Mag, reloadPose, splitMag } from './reload';
 import { dressGun } from './skinart';
 import type { Item } from './profile';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -236,7 +237,7 @@ export class ViewArms {
   private holder = {} as Record<Stance, THREE.Group>;
   guns = {} as Record<GunId, THREE.Group>;
   muzzles = {} as Record<GunId, THREE.Object3D>;
-  private magAt = {} as Record<GunId, THREE.Vector3>;
+  private mags = {} as Partial<Record<GunId, Mag>>;
   private leftGrip = {} as Record<GunId, Grip>;
   knife = new THREE.Group();
   nades = {} as Record<NadeId, THREE.Group>;
@@ -326,7 +327,10 @@ export class ViewArms {
     for (const id of Object.keys(GUNS) as GunId[]) {
       const g = new THREE.Group();
       const gm = models().guns[id];
-      g.add(gm.near.clone(true));
+      const near = gm.near.clone(true);
+      g.add(near);
+      const mag = splitMag(near, id);
+      if (mag) this.mags[id] = mag;
       if (id === 'ak47') g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) woodTone(m.material as THREE.MeshStandardMaterial); });
       const mz = new THREE.Object3D();
       mz.position.copy(gm.muzzle);
@@ -334,9 +338,7 @@ export class ViewArms {
       g.visible = false;
       this.guns[id] = g;
       this.muzzles[id] = mz;
-      // reload: the support hand goes to the magazine, just ahead of the grip and below it
       const rifle = GUNS[id].id === 'rifle';
-      this.magAt[id] = rifle ? v3(0, -0.12, -0.11) : v3(0, -0.13, 0.03);
       // support hand under the handguard, about halfway to the muzzle; on pistols it cups the firing hand
       this.leftGrip[id] = rifle
         ? grip(v3(0.004, gm.muzzle.y - 0.058, Math.max(-0.36, gm.muzzle.z * 0.5)), v3(0.55, 0.3, -0.8), v3(0.2, 1, 0.1))
@@ -499,8 +501,13 @@ export class ViewArms {
     const hold = HOLD[this.stance];
     const holder = this.holder[this.stance];
     const k = this.insK, kw = this.insW;
-    holder.position.set(hold.pos.x - k * 0.05, hold.pos.y + k * 0.06, hold.pos.z + k * 0.05);
-    holder.rotation.set(hold.rot.x + k * 0.25, hold.rot.y + k * 0.85 + kw, hold.rot.z + k * 0.6);
+    // reload: the real magazine comes out and a fresh one goes in, the support hand on it throughout
+    const mag = this.gun ? this.mags[this.gun] : undefined;
+    const rp = mag && this.reloadT > 0 && hold.twoHand ? reloadPose(mag, 1 - this.reloadT / this.reloadDur) : null;
+    if (mag) mag.set(rp ? rp.off : _t2.set(0, 0, 0), rp ? rp.tilt : 0, rp ? rp.magVisible : true);
+    const rr = rp?.roll ?? 0, rpi = rp?.pitch ?? 0;
+    holder.position.set(hold.pos.x - k * 0.05 - rr * 0.1, hold.pos.y + k * 0.06 + rr * 0.08, hold.pos.z + k * 0.05);
+    holder.rotation.set(hold.rot.x + k * 0.25 + rpi, hold.rot.y + k * 0.85 + kw, hold.rot.z + k * 0.6 + rr);
     holder.updateMatrixWorld(true);
     const key = this.shownKey;
     let fit = this.fits.get(key);
@@ -514,20 +521,11 @@ export class ViewArms {
     const melee = this.stance === 'knife' || this.stance === 'nade';
     this.place(this.rig.Right, holder, fit ? at(RIGHT_GRIP, fit.pR) : RIGHT_GRIP, null, null);
     if (hold.twoHand) {
-      let mag: THREE.Vector3 | null = null;
-      let away: THREE.Vector3 | null = null;
-      if (this.reloadT > 0 && this.gun) {
-        // support hand: to the magazine, down out of view with it, back up, back to its grip
-        const t = 1 - this.reloadT / this.reloadDur;
-        const seg = (a: number, b: number) => THREE.MathUtils.smoothstep(t, a, b);
-        const toMag = seg(0.05, 0.25) * (1 - seg(0.8, 0.95));
-        if (toMag > 0) mag = this.magAt[this.gun];
-        const down = seg(0.28, 0.42) * (1 - seg(0.55, 0.75));
-        if (down > 0) away = v3(-0.12, -0.35, 0.12).multiplyScalar(down);
-        this.reloadMix = toMag;
-      } else this.reloadMix = 0;
+      let toward: THREE.Vector3 | null = null;
+      if (rp && mag) { toward = mag.grab.clone().add(rp.off).add(mag.base); this.reloadMix = rp.hand; }
+      else this.reloadMix = 0;
       const lg = this.baseLeft();
-      this.place(this.rig.Left, holder, fit?.pL ? at(lg, fit.pL) : lg, mag, away);
+      this.place(this.rig.Left, holder, fit?.pL ? at(lg, fit.pL) : lg, toward, null);
     }
     // the glove hands are fuller than the soldier's, so they keep the authored wraps instead of the
     // contact-fitted curls (which were measured on the soldier's thinner fingers)
