@@ -57,6 +57,12 @@ export const CISTERN: MapDef = {
     crate(16, 6, 0, 0.6, 1.4, 1.4), crate(15, 9, 0.4, 0.4, 1.3, 1.3),
     // ---- spawns
     crate(2, 5, 0.5, 0.6, 1.4, 1.2), crate(20, 8, 0, 0.8, 1.4, 1.4),
+
+    // ---- spawn sightline breakers (tested: no spawn-to-spawn line in the first 6 s of a round)
+    B(2, -5.5, 2.2, 5, 2.6, 'contBlue'),          // middle hall
+    B(22, -6.2, 2.2, 3.6, 2.6, 'wood'),           // CT door corridor
+    B(22, -17.5, 2.4, 5, 2.6, 'contRed'),         // end of the long tunnel
+    B(11, 5.6, 2.2, 2.6, 2.6, 'wood'),            // A, facing the passage
   ],
   barrels: [
     [...P(3, 1, 0.8, 0.6), 0], [...P(12, 1, 1.2, 1.2), 1],

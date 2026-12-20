@@ -328,6 +328,11 @@ export class SoldierModel {
 
   private fwdS = 0;
   private rightS = 0;
+  private bodyYaw: number | null = null;
+  private lastPos = new THREE.Vector3(1e9, 0, 0);
+  private turning = false;
+  private accF = 0;
+  private prevF = 0;
 
   update(dt: number, s: SoldierState) {
     if (s.weapon !== this.shown) {
@@ -338,17 +343,39 @@ export class SoldierModel {
     }
     if (this.dead) { this.mixer.update(dt); return; }
 
-    // locomotion blend from velocity in the soldier's own frame
-    const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw);
+    // planted feet: standing still, the legs keep their heading and the upper body twists to aim;
+    // the feet step round once the twist passes about 55 degrees, or as soon as the soldier moves
+    const vsp = Math.hypot(s.vx, s.vz);
+    // first frame, or teleported (spawn, respawn): face the aim straight away
+    if (this.bodyYaw === null || this.root.position.distanceToSquared(this.lastPos) > 9) this.bodyYaw = s.yaw;
+    this.lastPos.copy(this.root.position);
+    const tw0 = wrapAngle(s.yaw - this.bodyYaw);
+    if (vsp > 0.6) { this.bodyYaw += tw0 * Math.min(1, dt * 8); this.turning = false; }
+    else {
+      if (Math.abs(tw0) > 0.95) this.turning = true;
+      if (this.turning) { this.bodyYaw += tw0 * Math.min(1, dt * 6); if (Math.abs(tw0) < 0.08) this.turning = false; }
+    }
+    this.root.rotation.y = this.bodyYaw;
+    const twist = wrapAngle(s.yaw - this.bodyYaw);
+
+    // locomotion blend from velocity in the legs' own frame
+    const sin = Math.sin(this.bodyYaw), cos = Math.cos(this.bodyYaw);
     // smoothed, so direction changes cross-fade between the walk/strafe clips instead of popping
     const kk = Math.min(1, dt * 10);
     this.fwdS += (-(s.vx * sin + s.vz * cos) - this.fwdS) * kk;
     this.rightS += (s.vx * cos - s.vz * sin - this.rightS) * kk;
     const fwd = this.fwdS, right = this.rightS;
+    // weight shift: lean into speeding up, back when stopping (smoothed acceleration)
+    const ia = dt > 0 ? 1 / dt : 0;
+    this.accF += (((fwd - this.prevF) * ia) - this.accF) * Math.min(1, dt * 6);
+    this.prevF = fwd;
     const speed = Math.hypot(fwd, right);
-    const move = Math.min(1, speed / 0.8);
+    // turning on the spot: a short sidestep shuffle while the feet catch up
+    const shuffle = this.turning && speed < 0.6 ? 0.45 : 0;
+    const move = Math.max(Math.min(1, speed / 0.8), shuffle);
     const n = speed || 1;
-    const wF = Math.max(0, fwd) / n, wB = Math.max(0, -fwd) / n, wR = Math.max(0, right) / n, wL = Math.max(0, -right) / n;
+    let wF = Math.max(0, fwd) / n, wB = Math.max(0, -fwd) / n, wR = Math.max(0, right) / n, wL = Math.max(0, -right) / n;
+    if (shuffle && speed < 0.3) { wF = 0; wB = 0; wR = twist < 0 ? 1 : 0; wL = twist < 0 ? 0 : 1; }
     const c = Math.min(1, Math.max(0, s.crouch));
     const run = THREE.MathUtils.clamp((speed - 3.0) / 1.8, 0, 1); // walk -> run
     this.airW += ((s.air ? 1 : 0) - this.airW) * Math.min(1, dt * 10);
@@ -386,8 +413,10 @@ export class SoldierModel {
     this.mixer.update(dt);
 
     // aim up/down by bending the spine (split over three bones)
-    const bend = -s.pitch / this.spine.length;
-    for (const b of this.spine) b.rotateX(bend);
+    const lean = THREE.MathUtils.clamp(this.accF * 0.012, -0.12, 0.12);
+    const bend = (-s.pitch + lean) / this.spine.length;
+    const tws = twist / this.spine.length;
+    for (const b of this.spine) { b.rotateX(bend); b.rotateY(tws); }
   }
 }
 
@@ -502,3 +531,6 @@ export function knifeModel() {
   g.add(grip, guard, blade, accent);
   return g;
 }
+
+/** Angle wrapped to -PI..PI. */
+function wrapAngle(a: number) { return Math.atan2(Math.sin(a), Math.cos(a)); }

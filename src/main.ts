@@ -306,7 +306,7 @@ let menuT = 0;
 let shotCache: { id: string; shots: [[number, number], [number, number]][] } | null = null;
 function menuShots(def: MapDef): [[number, number], [number, number]][] {
   if (shotCache?.id === def.id + builtId) return shotCache.shots;
-  const shots: [[number, number], [number, number]][] = [];
+  const shots: [[number, number], [number, number]][] = [], spare: typeof shots = [];
   const eye = new THREE.Vector3(), tgt = new THREE.Vector3();
   for (const l of def.lanes) {
     if (!map) break;
@@ -327,6 +327,13 @@ function menuShots(def: MapDef): [[number, number], [number, number]][] {
       }
       return true;
     };
+    const openView = (x: number, z: number, fx: number, fz: number) => {
+      for (let a = -0.7; a <= 0.71; a += 0.175) {
+        const c = Math.cos(a), s = Math.sin(a), dx = fx * c - fz * s, dz = fx * s + fz * c;
+        for (const [y, r] of [[2.4, 8], [1.0, 5]]) if (!map!.world.clear(eye.set(x, y, z), side.set(x + dx * r, y, z + dz * r))) return false;
+      }
+      return true;
+    };
     for (let i = l.length - 2; i >= 0; i--) {
       const [ax, az] = l[i], [bx, bz] = l[i + 1];
       for (let t = 1; t >= 0; t -= 0.2) {
@@ -336,13 +343,17 @@ function menuShots(def: MapDef): [[number, number], [number, number]][] {
         if (!map.world.clear(eye.set(x, 2.4, z), tgt)) continue;
         const nx = -(to[1] - z) / d, nz = (to[0] - x) / d;
         const rl = room(x, z, nx, nz), rr = room(x, z, -nx, -nz);
-        // keep two units off any wall so the near plane never cuts a facade
-        const score = Math.min(d, 30) + 2 * (rl + rr) + (Math.min(rl, rr) >= 2 && roomy(x, z) ? 100 : 0);
+        // keep two units off any wall so the near plane never cuts a facade, and keep the
+        // picture itself free: nothing in the cone the camera looks down for the first 8 units
+        const score = Math.min(d, 30) + 2 * (rl + rr) + (Math.min(rl, rr) >= 2 && roomy(x, z) ? 100 : 0) + (openView(x, z, (to[0] - x) / d, (to[1] - z) / d) ? 200 : 0);
         if (score > bestScore) { bestScore = score; best = [x, z]; }
       }
     }
-    if (best) shots.push([best, to]);
+    // a lane with no clean picture anywhere along it (a narrow alley) is left out of the intro
+    if (best && bestScore >= 200) shots.push([best, to]);
+    else if (best) spare.push([best, to]);
   }
+  if (shots.length < 2) shots.push(...spare.slice(0, 2 - shots.length));
   if (!shots.length) for (const s of def.sites) shots.push([[s.x - 14, s.z], [s.x, s.z]]);
   shotCache = { id: def.id + builtId, shots };
   return shots;

@@ -530,7 +530,8 @@ export class NetSync {
       }
       case 'hit': {
         const v = this.agent(msg.v as number);
-        if (!v || !v.alive || v.team === b.team || m.state === 'over') break;
+        // nobody can be hurt in freeze time, whatever a friend's client claims
+        if (!v || !v.alive || v.team === b.team || m.state === 'over' || (m.state === 'freeze' && !m.mode.respawn)) break;
         const d = Math.min(Math.max(0, Number(msg.d) || 0), 500);
         const w = String(msg.w).slice(0, 24);
         m.damage(b, v, d, !!msg.h, w, false, penFor(w), Math.min(d, Math.max(0, Number(msg.l) || 0)));
@@ -542,7 +543,7 @@ export class NetSync {
         break;
       case 'nade': {
         const k = msg.k as NadeId;
-        if (!b.alive || !NADES.includes(k) || b.nades[k] <= 0) break;
+        if (!b.alive || !NADES.includes(k) || b.nades[k] <= 0 || (m.state === 'freeze' && !m.mode.respawn)) break;
         b.nades[k]--;
         const pp = msg.p as number[], v = msg.v as number[];
         const at = new THREE.Vector3(pp[0], pp[1], pp[2]);

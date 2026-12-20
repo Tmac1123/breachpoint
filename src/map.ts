@@ -6,6 +6,7 @@ import { World } from './physics';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { SurfaceSet } from './textures';
 import type { SurfaceKey } from './texgen';
+import { STAND_H } from './agent';
 
 import { SUNHOLD } from './maps/sunhold';
 import { CISTERN } from './maps/cistern';
@@ -15,6 +16,19 @@ export type { Site, MapDef } from './maps/types';
 
 /** Every playable map, in menu order. */
 export const MAPS: MapDef[] = [SUNHOLD, TIDEMARK, CISTERN];
+
+/**
+ * Cover (crates, low walls, containers, stalls) was laid out for 2.3 m soldiers; it grows with them,
+ * so a crate still hides as much of a player as before. Stacks keep their stacking.
+ */
+const COVER_K = STAND_H / 2.3;
+const COVER = new Set(['wood', 'concrete', 'contBlue', 'contRed', 'contGreen', 'stall']);
+// anything low enough to jump onto (CS2's jump is about 1.45 m here) stays jumpable, so boost spots still work
+const JUMPABLE = 1.4;
+const up = (v: number) => v <= JUMPABLE ? v : v * COVER_K;
+for (const m of MAPS) {
+  m.defs = m.defs.map((b) => COVER.has(b.m) && b.h <= 3.4 ? { ...b, h: (b.y ?? 0) > 0 ? b.h * COVER_K : up(b.h), y: up(b.y ?? 0), w: b.w * Math.sqrt(COVER_K), d: b.d * Math.sqrt(COVER_K) } : b);
+}
 
 // The live map's data. These are module bindings, so importers always see the current map.
 export let CURRENT: MapDef = SUNHOLD;

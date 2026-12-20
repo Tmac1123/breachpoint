@@ -86,6 +86,16 @@ export const TIDEMARK: MapDef = {
     crate(24, 1, 0, -0.4, 1.4, 1.4), crate(25, 4, 0.4, 0, 1.4, 1.2), low(23, 4, 0, -0.4, 3.4, 1, 1.1),
     // ---- spawns
     crate(2, 7, 0.6, 0.8, 1.4, 1.2), crate(31, 8, 0, -1.2, 1.4, 1.4),
+
+    // ---- spawn sightline breakers (tested: no spawn-to-spawn line in the first 11 s of a round)
+    B(-26, 2, 0.4, 4.2, 3.2, 'wood'),             // mid doors: the south leaf stays shut
+    B(-17, 6, 2.2, 6.4, 2.6, 'contBlue'),         // container inside the fountain plaza
+    B(40, 5.6, 2.2, 4.8, 2.6, 'contRed'),         // CT mid: two staggered containers
+    B(33, 2.4, 2.2, 4.8, 2.6, 'contGreen'),
+    B(-2, 26, 2.2, 4.4, 2.6, 'contGreen'),        // apartments exit into B
+    B(12, -15, 2.2, 3.6, 2.6, 'wood'),            // crates where the lower hall meets A
+    B(-6, -26.4, 2.2, 4.8, 2.6, 'contBlue'),      // quay: two staggered shipping containers
+    B(4, -29.6, 2.2, 4.8, 2.6, 'contRed'),
   ],
   barrels: [
     [...P(2, 13, -0.8, 0), 0], [...P(2, 13, -0.8, 0.8), 2], [...P(7, 16, 0, -1), 1],

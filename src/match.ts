@@ -870,9 +870,11 @@ export class Match {
       p.update(dt, input, this.map.world, frozen, () => this.sfx.reload(p.weapon.def.gun, p.weapon.def.reloadTime));
       if (p.hand === 'knife' && hand0 !== 'knife') this.sfx.knifeDraw();
       if (this.mode.id === 'armsrace') this.arHold(p);
-      if (p.fireRequest && this.state !== 'over') this.fire(p);
-      if (p.knifeRequest) this.knife(p, p.knifeRequest === 'heavy');
-      if (p.throwRequest) {
+      // nobody can hurt anyone during freeze time (CS rule): no shots, swings or throws until the round is live
+      const armed = this.state === 'live' || this.mode.respawn || this.mode.id === 'practice';
+      if (p.fireRequest && armed) this.fire(p);
+      if (p.knifeRequest && armed) this.knife(p, p.knifeRequest === 'heavy');
+      if (p.throwRequest && armed) {
         p.aimDir(_d);
         const far = p.throwRequest === 'far';
         _h.copy(_d).multiplyScalar(far ? 17 : 7).add(_n.set(0, far ? 1.5 : 1.2, 0)).addScaledVector(p.vel, 0.8);

@@ -109,6 +109,15 @@ export const SUNHOLD: MapDef = {
     // ---- spawns
     crate(2, 8, 0.5, 1, 1.4, 1.2), crate(2, 11, 0.5, -1, 1.4, 1.2),
     crate(31, 10, 0, 1.4, 1.4, 1.4),
+
+    // ---- spawn sightline breakers (tested: no spawn-to-spawn line in the first 9 s of a round)
+    B(-22, 0, 0.4, 4.2, 3.2, 'wood'),             // mid doors: the south leaf stays shut
+    B(-13, 3.6, 2.2, 6, 2.6, 'contRed'),          // container just inside mid
+    B(45, 0.5, 2.2, 5.0, 2.6, 'contGreen'),       // CT mid: container and a crate staggered
+    B(41, 3.6, 1.4, 2.0, 2.2, 'wood'),
+    B(6, -28, 0.4, 4.2, 3.2, 'wood'),             // B arch: the south leaf stays shut
+    B(13, -24, 2.2, 5.6, 2.6, 'contBlue'),        // container on site B in front of the arch
+    B(-30, 28, 2.2, 4, 2.6, 'contRed'),           // long: container past the long doors
   ],
   barrels: [
     [...P(3, 13, 1.2, 0), 0], [...P(3, 14, 1.3, 0.8), 1],
