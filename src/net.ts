@@ -22,23 +22,19 @@ export function canNet(): boolean {
 }
 
 /**
- * A relay for when two home networks can't reach each other directly (strict or "symmetric" NATs,
- * school and phone networks). Open Relay is a free public TURN service with time-limited logins
- * signed by a published shared secret, so it needs no account: login = expiry time, password =
- * HMAC-SHA1(secret, login). Most games still go direct; the relay is only the fallback.
+ * A relay for when two networks can't reach each other directly (strict or "symmetric" NATs,
+ * school and phone networks). Metered's free TURN plan (500 MB a month, no card): these logins
+ * only open relay connections on that plan, so they are fine to ship in the page. Most games still
+ * go direct; the relay is only the fallback, so the quota only drains on networks that need it.
  */
-async function relay(): Promise<RTCIceServer[]> {
-  try {
-    const enc = new TextEncoder();
-    const user = `${Math.floor(Date.now() / 1000) + 12 * 3600}:breachpoint`;
-    const key = await crypto.subtle.importKey('raw', enc.encode('openrelayprojectsecret'), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
-    const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(user)));
-    const credential = btoa(String.fromCharCode(...sig));
-    const host = 'staticauth.openrelay.metered.ca';
-    return [{ urls: [`turn:${host}:80`, `turn:${host}:80?transport=tcp`, `turn:${host}:443`, `turns:${host}:443?transport=tcp`], username: user, credential }];
-  } catch {
-    return [];
-  }
+const TURN_USER = 'd6fbb36140ce4ce27ce76da4';
+const TURN_PASS = 'HqgQ10tyDIiatNHx';
+function relay(): RTCIceServer[] {
+  const h = 'global.relay.metered.ca';
+  return [
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    { urls: [`turn:${h}:80`, `turn:${h}:80?transport=tcp`, `turn:${h}:443`, `turns:${h}:443?transport=tcp`], username: TURN_USER, credential: TURN_PASS },
+  ];
 }
 
 async function options(): Promise<PeerOptions> {
@@ -54,7 +50,7 @@ async function options(): Promise<PeerOptions> {
   return {
     debug: ice ? 2 : 0,
     config: {
-      iceServers: ice === 'none' ? [] : ice === 'stun' ? stun : [...stun, ...(await relay())],
+      iceServers: ice === 'none' ? [] : ice === 'stun' ? stun : [...stun, ...relay()],
       ...(ice === 'relay' ? { iceTransportPolicy: 'relay' as RTCIceTransportPolicy } : {}),
     },
   };
