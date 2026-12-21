@@ -25,7 +25,7 @@ import { drawAgent, drawItem } from './preview';
 import { stickerCanvas } from './skinart';
 import type { GunId } from './weapons';
 import type { ModeId } from './settings';
-import { Lobby } from './lobby';
+import { Lobby, inviteCode } from './lobby';
 import type { MpSetup } from './mp';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -548,6 +548,8 @@ const lobby = new Lobby($('tab-friends'), settings, {
   },
   inMatch: () => !!match && !!mpNow,
 });
+// opened from a friend's invite link: go straight to the room screen with the code filled in
+if (inviteCode()) openTab('friends');
 addEventListener('beforeunload', () => lobby.leave());
 // browsers stop animation frames in hidden tabs; a worker's timer keeps the match (and the host's
 // snapshots to everyone else) going at 30 Hz until the tab is visible again

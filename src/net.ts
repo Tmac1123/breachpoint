@@ -12,7 +12,36 @@ const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 
 export type Msg = { t: string; [k: string]: unknown };
 
-function options(): PeerOptions {
+/** Where the multiplayer build lives (the Claude preview blocks the connection). */
+export const PLAY_URL = 'https://tmac1123.github.io/breachpoint/';
+
+/** True on a page that can reach the matchmaking server (not the Claude preview). */
+export function canNet(): boolean {
+  const h = location.hostname;
+  return h.endsWith('github.io') || h === 'localhost' || h === '127.0.0.1' || new URLSearchParams(location.search).has('peer');
+}
+
+/**
+ * A relay for when two home networks can't reach each other directly (strict or "symmetric" NATs,
+ * school and phone networks). Open Relay is a free public TURN service with time-limited logins
+ * signed by a published shared secret, so it needs no account: login = expiry time, password =
+ * HMAC-SHA1(secret, login). Most games still go direct; the relay is only the fallback.
+ */
+async function relay(): Promise<RTCIceServer[]> {
+  try {
+    const enc = new TextEncoder();
+    const user = `${Math.floor(Date.now() / 1000) + 12 * 3600}:breachpoint`;
+    const key = await crypto.subtle.importKey('raw', enc.encode('openrelayprojectsecret'), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+    const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(user)));
+    const credential = btoa(String.fromCharCode(...sig));
+    const host = 'staticauth.openrelay.metered.ca';
+    return [{ urls: [`turn:${host}:80`, `turn:${host}:80?transport=tcp`, `turn:${host}:443`, `turns:${host}:443?transport=tcp`], username: user, credential }];
+  } catch {
+    return [];
+  }
+}
+
+async function options(): Promise<PeerOptions> {
   const q = new URLSearchParams(location.search).get('peer');
   if (q) {
     // local signalling server for tests: ?peer=localhost:9000 (no STUN needed on one machine)
@@ -23,9 +52,9 @@ function options(): PeerOptions {
     debug: 0,
     config: {
       iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
         { urls: 'stun:global.stun.twilio.com:3478' },
+        ...(await relay()),
       ],
     },
   };
@@ -55,10 +84,10 @@ export class NetHost {
   onMsg: (id: string, m: Msg) => void = () => {};
 
   open(): Promise<string> {
-    return new Promise((resolve, reject) => {
+    return options().then((opts) => new Promise((resolve, reject) => {
       const tryOpen = (left: number) => {
         const code = makeCode();
-        const peer = new Peer(PREFIX + code, options());
+        const peer = new Peer(PREFIX + code, opts);
         const timer = setTimeout(() => { peer.destroy(); reject(new Error(friendlyError({ type: 'network' }))); }, 12000);
         peer.on('open', () => { clearTimeout(timer); this.peer = peer; this.code = code; resolve(code); });
         peer.on('error', (e) => {
@@ -70,7 +99,7 @@ export class NetHost {
         peer.on('connection', (c) => this.accept(c));
       };
       tryOpen(3);
-    });
+    }));
   }
 
   private accept(c: DataConnection) {
@@ -129,14 +158,19 @@ export class NetClient {
 
   join(code: string): Promise<void> {
     const id = PREFIX + code.trim().toUpperCase();
-    return new Promise((resolve, reject) => {
-      const peer = new Peer(options());
+    return options().then((opts) => new Promise<void>((resolve, reject) => {
+      const peer = new Peer(opts);
       this.peer = peer;
       let done = false;
       const fail = (e: unknown) => { if (done) return; done = true; peer.destroy(); reject(new Error(friendlyError(e))); };
-      const timer = setTimeout(() => fail({ message: 'The host didn\u2019t answer. They may be behind a strict firewall, or the code is wrong.' }), 15000);
+      // a relayed connection can take a while to set up, so give it time before giving up
+      let reached = false;
+      const timer = setTimeout(() => fail({ message: reached
+        ? 'Found the room but couldn\u2019t connect to the host\u2019s computer. A school, work or phone network may block games; try another network.'
+        : 'The host didn\u2019t answer. Check the code, and that the host is still on the Play with friends tab.' }), 30000);
       peer.on('error', (e) => { if (!done) { clearTimeout(timer); fail(e); } else if ((e as { type?: string }).type === 'peer-unavailable') this.end('The host left.'); });
       peer.on('open', () => {
+        reached = true;
         const r = peer.connect(id, { label: 'r', reliable: true, serialization: 'json' });
         const u = peer.connect(id, { label: 'u', reliable: false, serialization: 'json' });
         this.r = r; this.u = u;
@@ -147,7 +181,7 @@ export class NetClient {
           c.on('error', () => { if (c === r) this.end('Lost the connection to the host.'); });
         }
       });
-    });
+    }));
   }
 
   private end(why: string) {

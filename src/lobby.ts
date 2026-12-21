@@ -3,7 +3,7 @@ import type { DifficultyId } from './bot';
 import { MAPS } from './map';
 import { modeInfo } from './modes';
 import { MP_MODES, MP_VERSION, type MpSetup, type NetSync, type RosterEntry } from './mp';
-import { NetClient, NetHost, type Msg } from './net';
+import { NetClient, NetHost, type Msg, PLAY_URL, canNet } from './net';
 import { saveSettings, type ModeId, type Settings } from './settings';
 
 /**
@@ -296,10 +296,11 @@ export class Lobby {
     if (this.view !== 'room') {
       el.innerHTML = `${head}
         <div class="mp-idle">
+          ${canNet() ? '' : `<p class="mp-err">Multiplayer can't connect from inside Claude. You and your friends open the game here instead: <a href="${PLAY_URL}" target="_blank" rel="noopener">${PLAY_URL.replace('https://', '')}</a></p>`}
           <label class="mp-fld"><span>Your name</span><input id="mpName" maxlength="16" autocomplete="nickname" value="${esc(localStorage.getItem('bp.name') ?? '')}" placeholder="Player"></label>
           <div class="mp-act">
             <div><button id="mpHost" ${this.view === 'busy' ? 'disabled' : ''}>Host a room</button><small>You run the match. Keep this tab open.</small></div>
-            <div class="mp-join"><input id="mpCode" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code"><button id="mpJoin" class="ghost" ${this.view === 'busy' ? 'disabled' : ''}>Join</button></div>
+            <div class="mp-join"><input id="mpCode" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code" value="${esc(inviteCode())}"><button id="mpJoin" class="ghost" ${this.view === 'busy' ? 'disabled' : ''}>Join</button></div>
           </div>
           <p class="mp-note" role="status">${esc(this.note)}</p>
           <p class="mp-err" role="alert">${esc(this.err)}</p>
@@ -333,7 +334,7 @@ export class Lobby {
       `<div class="seg">${opts.map(([v, l]) => `<label><input type="radio" name="${name}" value="${v}" ${v === val ? 'checked' : ''} ${!host || this.inMatch || off ? 'disabled' : ''}/><span>${l}</span></label>`).join('')}</div>`;
     const fixed = !!modeInfo(this.cfg.mode).team;
     el.innerHTML = `${head}
-      <div class="mp-code"><span>Room code</span><b id="mpCodeV">${esc(this.code)}</b><button class="ghost" id="mpCopy">Copy</button>${this.inMatch ? '<em>Match in progress</em>' : ''}</div>
+      <div class="mp-code"><span>Room code</span><b id="mpCodeV">${esc(this.code)}</b><button class="ghost" id="mpCopy">Copy invite link</button>${this.inMatch ? '<em>Match in progress</em>' : ''}</div>
       <div class="mp-teams">${col('attack')}${col('defend')}</div>
       <div class="opts mp-opts">
         <fieldset><legend>Mode</legend>${seg('mpMode', MP_MODES.map((m) => [m, modeInfo(m).name]), this.cfg.mode)}</fieldset>
@@ -342,9 +343,13 @@ export class Lobby {
         <fieldset><legend>Bot skill</legend>${seg('mpDiff', DIFFS, this.cfg.difficulty)}</fieldset>
       </div>
       <p class="mp-err" role="alert">${esc(this.err)}</p>
-      <div class="go"><p role="status">${esc(this.note || (host ? (this.inMatch ? 'Friends who join now take over a bot.' : 'Send the code to your friends, then start.') : this.inMatch ? 'Match in progress.' : 'Waiting for the host to start.'))}</p>
+      <div class="go"><p role="status">${esc(this.note || (host ? (this.inMatch ? 'Friends who join now take over a bot.' : 'Send your friends the invite link (or the code), then start.') : this.inMatch ? 'Match in progress.' : 'Waiting for the host to start.'))}</p>
         <button class="ghost" id="mpLeave">${host ? 'Close room' : 'Leave'}</button>${host ? `<button id="mpStart" ${this.inMatch ? 'disabled' : ''}>Start match</button>` : ''}</div>`;
-    el.querySelector('#mpCopy')!.addEventListener('click', () => { navigator.clipboard?.writeText(this.code).catch(() => {}); });
+    el.querySelector('#mpCopy')!.addEventListener('click', (e) => {
+      // a link opens the right page with the code filled in, so friends can't end up on the Claude preview
+      const btn = e.currentTarget as HTMLButtonElement;
+      navigator.clipboard?.writeText(`${PLAY_URL}?join=${this.code}`).then(() => { btn.textContent = 'Link copied'; }).catch(() => { btn.textContent = this.code; });
+    });
     el.querySelector('#mpLeave')!.addEventListener('click', () => { if (this.hooks.inMatch()) return; this.leave(); });
     el.querySelector('#mpStart')?.addEventListener('click', () => this.startMatch());
     el.querySelectorAll<HTMLButtonElement>('[data-swap]').forEach((b) => b.addEventListener('click', () => { const p = this.players.find((x) => x.id === b.dataset.swap); if (p) this.swap(p); }));
@@ -356,4 +361,10 @@ export class Lobby {
     radio('mpSize', (v) => this.setCfg({ teamSize: Number(v) }));
     radio('mpDiff', (v) => this.setCfg({ difficulty: v as DifficultyId }));
   }
+}
+
+/** A room code from an invite link (?join=CODE), if the page was opened from one. */
+export function inviteCode(): string {
+  const c = (new URLSearchParams(location.search).get('join') ?? '').trim().toUpperCase();
+  return /^[A-Z0-9]{5}$/.test(c) ? c : '';
 }
