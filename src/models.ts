@@ -3,23 +3,11 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { STAND_H, type Team } from './agent';
 import { GUN_FILES, models } from './assets';
 import { GUNS, type GunId } from './weapons';
-import type { NadeId } from './economy';
-import { nadeMesh } from './grenades';
 
 /**
  * Soldiers: Mixamo character and rifle animations, team-tinted with armbands, holding
  * their guns (RETROFLESHED Arsenal 128, low LOD for bots), see CREDITS.md.
  */
-
-const PALETTE: Record<Team, { cloth: number; joint: number; vest: number; accent: number; helmet: number }> = {
-  attack: { cloth: 0x3b4657, joint: 0x1c222c, vest: 0x2c3e5c, accent: 0x4f8dff, helmet: 0x283241 },
-  defend: { cloth: 0x7a6548, joint: 0x3a2f22, vest: 0x9a6236, accent: 0xff8a3d, helmet: 0x5e4b36 },
-};
-
-const shared = {
-  glove: new THREE.MeshStandardMaterial({ color: 0x24221f, roughness: 0.85 }),
-  accentKnife: new THREE.MeshStandardMaterial({ color: 0x2ad4ff, emissive: 0x2ad4ff, emissiveIntensity: 1.6, roughness: 0.4 }),
-};
 
 /** Soldier materials, for the player-contrast setting. */
 const SOLDIER_MATS = new Set<THREE.MeshStandardMaterial>();
@@ -34,24 +22,6 @@ export function setPlayerContrast(on: boolean) {
   for (const m of SOLDIER_MATS) { m.fog = !on; m.needsUpdate = true; }
 }
 
-const teamMats = new Map<Team, Record<'cloth' | 'joint' | 'vest' | 'accent' | 'helmet', THREE.MeshStandardMaterial>>();
-function mats(team: Team) {
-  if (!teamMats.has(team)) {
-    const p = PALETTE[team];
-    teamMats.set(team, {
-      cloth: new THREE.MeshStandardMaterial({ color: p.cloth, roughness: 0.92 }),
-      joint: new THREE.MeshStandardMaterial({ color: p.joint, roughness: 0.85 }),
-      vest: new THREE.MeshStandardMaterial({ color: p.vest, roughness: 0.75 }),
-      accent: new THREE.MeshStandardMaterial({ color: p.accent, roughness: 0.5, emissive: p.accent, emissiveIntensity: 0.35 }),
-      helmet: new THREE.MeshStandardMaterial({ color: p.helmet, roughness: 0.55, metalness: 0.2 }),
-    });
-  }
-  return teamMats.get(team)!;
-}
-
-const cap = (r: number, l: number) => new THREE.CapsuleGeometry(r, l, 3, 8);
-const cyl = (r: number, h: number, s = 10) => new THREE.CylinderGeometry(r, r, h, s);
-
 /** Gun clone (grip at origin, barrel -Z, metres). `near` = first-person detail. */
 export function gunModel(id: GunId, near = false): THREE.Group {
   const g = models().guns[id];
@@ -64,13 +34,14 @@ const GUN_IDS = Object.keys(GUN_FILES) as GunId[];
 // Animated soldier
 
 /** Clips packed into soldier.glb (Mixamo, root motion removed by the asset script). */
-const LOCO = ['Idle', 'Walk', 'Back', 'WalkL', 'WalkR', 'Run', 'RunBack', 'RunL', 'RunR', 'CrouchIdle', 'CrouchWalk', 'CrouchBack', 'CrouchL', 'CrouchR', 'Jump'] as const;
+// eight directions, clockwise from straight ahead, for each way of moving
+const WALK = ['Walk', 'WalkFR', 'WalkR', 'WalkBR', 'Back', 'WalkBL', 'WalkL', 'WalkFL'] as const;
+const RUN = ['Run', 'RunFR', 'RunR', 'RunBR', 'RunBack', 'RunBL', 'RunL', 'RunFL'] as const;
+const SNEAK = ['CrouchWalk', 'CrouchFR', 'CrouchR', 'CrouchBR', 'CrouchBack', 'CrouchBL', 'CrouchL', 'CrouchFL'] as const;
+const LOCO = ['Idle', 'CrouchIdle', 'Jump', ...WALK, ...RUN, ...SNEAK] as const;
 type LocoId = (typeof LOCO)[number];
-/** Ground speed (m/s) each clip was authored at (measured from Mixamo root motion), for matching foot speed. */
-const CLIP_SPEED: Partial<Record<LocoId, number>> = {
-  Walk: 1.9, Back: 1.9, WalkL: 1.9, WalkR: 1.9, Run: 4.8, RunBack: 4.8, RunL: 4.8, RunR: 4.8,
-  CrouchWalk: 2, CrouchBack: 2, CrouchL: 2, CrouchR: 2,
-};
+/** Ground covered by one full left-right cycle of each set, at Mixamo size (measured from the clips' root motion). */
+const CYCLE = { walk: 1.9, run: 2.4, sneak: 1.95 };
 const DEATHS = ['Death', 'DeathBack', 'DeathHead', 'DeathSide'] as const;
 export type Gesture = 'stab' | 'throw';
 const UPPER = /Spine1|Spine2|Neck|Head|Shoulder|Arm|Hand/;
@@ -79,6 +50,61 @@ const UPPER = /Spine1|Spine2|Neck|Head|Shoulder|Arm|Hand/;
 const SOLDIER_SCALE = STAND_H / 1.79;
 
 const TEAM_TINT: Record<Team, number> = { attack: 0xdde3ee, defend: 0xf2e6d0 }; // light: each team has its own character
+
+/**
+ * Soldier surface: the sky's blue is mostly taken out of the fill light (it turned upward-facing
+ * soles and shoulders blue), a soft rim keeps figures apart from the wall behind them, and the
+ * team armband is dyed into the sleeve itself, so it bends with the cloth.
+ */
+function soldierShader(mat: THREE.MeshStandardMaterial, band: number) {
+  const uBand = { value: new THREE.Color(band) };
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uBand = uBand;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aBand; varying float vBand;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBand = aBand;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uBand; varying float vBand; float gBand;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        gBand = smoothstep(0.330, 0.340, vBand) * (1. - smoothstep(0.590, 0.600, vBand));
+        float hem = gBand * (1. - smoothstep(0.345, 0.365, vBand) * (1. - smoothstep(0.565, 0.585, vBand)));
+        float cloth = clamp(0.9 + dot(diffuseColor.rgb, vec3(.33)) * 0.3, 0.88, 1.05);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uBand * cloth * (1. - 0.45 * hem), gBand);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = max(roughnessFactor, 0.55);')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, vec3(dot(reflectedLight.indirectDiffuse, vec3(.35, .5, .15))) * vec3(1.02, 1., .97), 0.65);
+        reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, vec3(dot(reflectedLight.indirectSpecular, vec3(.35, .5, .15))), 0.8);`)
+      .replace('#include <opaque_fragment>', `float rim = pow(1. - saturate(dot(normal, normalize(vViewPosition))), 3.5) * (0.4 + 0.6 * saturate(normal.y + 0.4));
+        outgoingLight += rim * vec3(0.30, 0.31, 0.32) * (0.25 + diffuseColor.rgb);
+        #include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => 'soldier';
+}
+
+/** Where each vertex sits along its upper arm (0 shoulder, 1 elbow; far away: -9), for the dyed armband. */
+function bandAttribute(m: THREE.SkinnedMesh, bones: Record<string, THREE.Bone>) {
+  const n = m.geometry.getAttribute('position').count, a = new Float32Array(n);
+  const p = new THREE.Vector3(), q = new THREE.Vector3();
+  const arms = ['Left', 'Right'].map((s) => {
+    const o = bones[s + 'Arm'].getWorldPosition(new THREE.Vector3()), d = bones[s + 'ForeArm'].getWorldPosition(new THREE.Vector3()).sub(o);
+    return { o, d, l2: d.lengthSq() };
+  });
+  for (let i = 0; i < n; i++) {
+    m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld);
+    a[i] = -9;
+    for (const { o, d, l2 } of arms) {
+      const t = q.copy(p).sub(o).dot(d) / l2;
+      if (t > -0.3 && t < 1.3 && q.addScaledVector(d, -t).length() < 0.13) a[i] = t;
+    }
+  }
+  m.geometry.setAttribute('aBand', new THREE.BufferAttribute(a, 1));
+}
+
+/** The two builds have different leg lengths but share clips: raise each so its soles, not its ankles, meet the ground. */
+const LIFT: Record<Team, { stand: number; low: number; dead: number }> = {
+  attack: { stand: 0.07, low: 0.076, dead: 0.03 },
+  defend: { stand: 0.01, low: 0.08, dead: 0.05 },
+};
 
 interface Template {
   scene: THREE.Object3D;
@@ -100,7 +126,6 @@ function template(team: Team): Template {
   if (hit) return hit;
   const src = models().soldier; // animations
   const scene = SkeletonUtils.clone((team === 'attack' ? models().soldierAttack : src).scene);
-  const M = mats(team);
   const find = (n: string) => {
     const c = src.animations.find((a) => a.name === n);
     if (!c) throw new Error('soldier.glb is missing clip ' + n);
@@ -118,18 +143,12 @@ function template(team: Team): Template {
         // the Mixamo outfit textures are very dark; lift them so bots read as clothed people
         // in hard daylight (CS:GO models are mid-toned), not black silhouettes
         t.color.setHex(TEAM_TINT[team]).multiplyScalar(team === 'attack' ? 3.2 : 1.5);
-        // Mixamo's metal/roughness map marks the boot soles glossy, so face-up soles mirrored the
-        // blue sky. Cloth, leather and rubber read fine as fully matte non-metal.
+        // cloth, leather and rubber: no metal; the gloss map only varies how matt it is
         t.metalness = 0;
         t.metalnessMap = null;
-        t.roughnessMap = null;
-        t.roughness = 0.82;
-        // its normal map also bends the sole normals up into the sky light (blue soles at
-        // some angles), and at bot distance it adds nothing
-        t.normalMap = null;
-        // grazing-angle reflections of the blue sky still tinted the sole edges blue; cloth
-        // and rubber barely reflect, so keep only a little of the sky light
-        t.envMapIntensity = 0.3;
+        t.normalScale.multiplyScalar(0.9);
+        t.envMapIntensity = 0.45;
+        soldierShader(t, team === 'attack' ? 0x3d72d6 : 0xdc7a2c);
         t.fog = !playerContrast;
         SOLDIER_MATS.add(t);
         tinted.set(base, t);
@@ -140,7 +159,10 @@ function template(team: Team): Template {
     }
   });
 
-  // pose in the rifle stance to place the guns and armbands, then parent them to bones
+  scene.updateMatrixWorld(true);
+  scene.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) bandAttribute(o as THREE.SkinnedMesh, bones); });
+
+  // pose in the rifle stance to place the guns, then parent them to the hand
   const rest = new Map<THREE.Bone, [THREE.Vector3, THREE.Quaternion]>();
   for (const b of Object.values(bones)) rest.set(b, [b.position.clone(), b.quaternion.clone()]);
   const mixer = new THREE.AnimationMixer(scene);
@@ -154,14 +176,6 @@ function template(team: Team): Template {
     obj.updateMatrixWorld(true);
     bones[bone].attach(obj);
   };
-  // team armbands (the character's own gear is dark, so these carry the colour)
-  for (const s of ['Left', 'Right']) {
-    const up = wp(s + 'Arm'), lo = wp(s + 'ForeArm');
-    const band = new THREE.Mesh(cyl(0.062, 0.07, 12), M.accent);
-    band.position.copy(up).lerp(lo, 0.45);
-    band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), lo.clone().sub(up).normalize());
-    put(s + 'Arm', band);
-  }
   // guns: grip in the right palm, barrel towards the left hand (rifle stance)
   const palmR = wp('RightHand').lerp(wp('RightHandMiddle1'), 0.55);
   const palmL = wp('LeftHand').lerp(wp('LeftHandMiddle1'), 0.55);
@@ -220,6 +234,17 @@ export interface SoldierState {
   air?: boolean; // in the air (jumping or falling)
 }
 
+const _t = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Vector3(), _e2 = new THREE.Vector3(), _h = new THREE.Vector3(), _p = new THREE.Vector3();
+const _u = new THREE.Vector3(), _q = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
+const _hq = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _wq = new THREE.Quaternion(), _dq = new THREE.Quaternion();
+/** Turn a bone so world direction `from` swings to `to`. */
+function swing(b: THREE.Bone, from: THREE.Vector3, to: THREE.Vector3) {
+  _dq.setFromUnitVectors(from.normalize(), to.normalize());
+  b.getWorldQuaternion(_wq).premultiply(_dq);
+  b.parent!.getWorldQuaternion(_pq);
+  b.quaternion.copy(_pq.invert().multiply(_wq));
+}
+
 export class SoldierModel {
   root = new THREE.Group();
   muzzle!: THREE.Object3D;
@@ -234,9 +259,15 @@ export class SoldierModel {
   private deaths: THREE.AnimationAction[];
   private death: THREE.AnimationAction;
   private airW = 0;
+  private phase = Math.random();
+  private arm: Record<'up' | 'fore' | 'hand' | 'mid', THREE.Bone> | null = null;
+  private holdK = 1;
+  private near = {} as Record<GunId, THREE.Vector3>;
   private spine: THREE.Bone[] = [];
   private dead = false;
   private wasReloading = false;
+  private body!: THREE.Object3D;
+  private lift!: (typeof LIFT)[Team];
   private shootW = 0;
   private lastShot = 99;
 
@@ -253,10 +284,10 @@ export class SoldierModel {
         const base = m.material as THREE.MeshStandardMaterial;
         if (!done.has(base)) {
           const c = base.clone();
-          if (base === mats(team).accent) { c.color.setHex(look.band); c.emissive.setHex(look.band); }
-          else if (!SOLDIER_MATS.has(base)) { done.set(base, base); return; } // guns keep their own look
-          else c.color.multiply(new THREE.Color(...look.tint));
-          if (SOLDIER_MATS.has(base)) SOLDIER_MATS.add(c);
+          if (!SOLDIER_MATS.has(base)) { done.set(base, base); return; } // guns keep their own look
+          c.color.multiply(new THREE.Color(...look.tint));
+          soldierShader(c, look.band);
+          SOLDIER_MATS.add(c);
           done.set(base, c);
         }
         m.material = done.get(base)!;
@@ -265,6 +296,8 @@ export class SoldierModel {
     body.rotation.y = Math.PI; // model faces +Z, game forward is -Z
     body.scale.setScalar(SOLDIER_SCALE);
     this.root.add(body);
+    this.body = body;
+    this.lift = LIFT[team];
     body.traverse((o) => {
       if (o.name.startsWith('gun:')) this.guns[o.name.slice(4) as GunId] = o;
       if ((o as THREE.Bone).isBone && /^Spine[12]?$/.test(o.name)) this.spine.push(o as THREE.Bone);
@@ -279,6 +312,14 @@ export class SoldierModel {
       m.boundingSphere!.radius *= 1.4;
     });
     this.muzzle = this.guns.ak47.getObjectByName('muzzle')!;
+    const bone = (n: string) => body.getObjectByName(n) as THREE.Bone | undefined;
+    const up = bone('LeftArm'), fore = bone('LeftForeArm'), hand = bone('LeftHand'), mid = bone('LeftHandMiddle1');
+    if (up && fore && hand && mid) this.arm = { up, fore, hand, mid };
+    for (const id of GUN_IDS) {
+      const mz = models().guns[id].muzzle;
+      // under the handguard about halfway to the muzzle; on pistols, round the firing hand
+      this.near[id] = GUNS[id].id === 'rifle' ? new THREE.Vector3(-0.012, mz.y - 0.045, Math.max(-0.34, mz.z * 0.48)) : new THREE.Vector3(-0.034, -0.035, -0.002);
+    }
     this.mixer = new THREE.AnimationMixer(body);
     const act = (c: THREE.AnimationClip) => {
       const a = this.mixer.clipAction(c);
@@ -301,6 +342,7 @@ export class SoldierModel {
     this.gestures = { stab: once(t.gestures.stab, 2.2), throw: once(t.gestures.throw, 1.7) };
     this.deaths = t.deaths.map((c) => { const a = once(c, 1.35); a.clampWhenFinished = true; return a; });
     this.death = this.deaths[0];
+    for (const set8 of [WALK, RUN, SNEAK]) for (const id of set8) this.loco[id].timeScale = 0; // driven by distance, see update()
     // desync so squads don't move in lockstep
     this.mixer.update(Math.random() * 2);
   }
@@ -341,7 +383,11 @@ export class SoldierModel {
       this.guns[this.shown].visible = true;
       this.muzzle = this.guns[this.shown].getObjectByName('muzzle')!;
     }
-    if (this.dead) { this.mixer.update(dt); return; }
+    if (this.dead) {
+      this.mixer.update(dt);
+      this.body.position.y += (this.lift.dead - this.body.position.y) * Math.min(1, dt * 4);
+      return;
+    }
 
     // planted feet: standing still, the legs keep their heading and the upper body twists to aim;
     // the feet step round once the twist passes about 55 degrees, or as soon as the soldier moves
@@ -377,23 +423,26 @@ export class SoldierModel {
     let wF = Math.max(0, fwd) / n, wB = Math.max(0, -fwd) / n, wR = Math.max(0, right) / n, wL = Math.max(0, -right) / n;
     if (shuffle && speed < 0.3) { wF = 0; wB = 0; wR = twist < 0 ? 1 : 0; wL = twist < 0 ? 0 : 1; }
     const c = Math.min(1, Math.max(0, s.crouch));
+    // direction of travel as a point between two of the eight clips
+    const dir = ((Math.atan2(wR - wL, wF - wB) / (Math.PI / 4)) + 8) % 8, d0 = Math.floor(dir) % 8, d1 = (d0 + 1) % 8, dk = dir - Math.floor(dir);
+    const w8 = (i: number) => (i === d0 ? 1 - dk : i === d1 ? dk : 0);
     const run = THREE.MathUtils.clamp((speed - 3.0) / 1.8, 0, 1); // walk -> run
     this.airW += ((s.air ? 1 : 0) - this.airW) * Math.min(1, dt * 10);
     const ground = 1 - this.airW;
+    this.body.position.y = this.lift.stand + (this.lift.low - this.lift.stand) * c;
     const L = this.loco;
     const set = (a: THREE.AnimationAction, w: number) => a.setEffectiveWeight(w);
     const stand = (1 - c) * ground, low = c * ground;
     const walk = move * (1 - run) * stand, sprint = move * run * stand;
     set(L.Idle, (1 - move) * stand);
-    set(L.Walk, walk * wF); set(L.Back, walk * wB); set(L.WalkL, walk * wL); set(L.WalkR, walk * wR);
-    set(L.Run, sprint * wF); set(L.RunBack, sprint * wB); set(L.RunL, sprint * wL); set(L.RunR, sprint * wR);
     set(L.CrouchIdle, (1 - move) * low);
-    set(L.CrouchWalk, move * low * wF); set(L.CrouchBack, move * low * wB); set(L.CrouchL, move * low * wL); set(L.CrouchR, move * low * wR);
     set(L.Jump, this.airW);
-    for (const id of LOCO) {
-      const cs = CLIP_SPEED[id];
-      if (cs) L[id].timeScale = THREE.MathUtils.clamp(speed / (cs * SOLDIER_SCALE), 0.6, 1.6); // clip speeds are at Mixamo size
-    }
+    for (let i = 0; i < 8; i++) { set(L[WALK[i]], walk * w8(i)); set(L[RUN[i]], sprint * w8(i)); set(L[SNEAK[i]], move * low * w8(i)); }
+    // every moving clip shares one stride, driven by the ground covered: feet stay where they land
+    // at any speed, and walk, run and crouch blend in step
+    const cyc = SOLDIER_SCALE * (c * CYCLE.sneak + (1 - c) * (CYCLE.walk + (CYCLE.run - CYCLE.walk) * run));
+    this.phase = (this.phase + (Math.max(speed, shuffle * 1.6) * dt) / cyc) % 1;
+    for (const set8 of [WALK, RUN, SNEAK]) for (const id of set8) L[id].time = this.phase * L[id].getClip().duration;
 
     // upper body overlays: firing, reloading (weights >1 so they win over the arm swing)
     if (s.sinceShot < this.lastShot) this.shootW = 1;
@@ -417,69 +466,47 @@ export class SoldierModel {
     const bend = (-s.pitch + lean) / this.spine.length;
     const tws = twist / this.spine.length;
     for (const b of this.spine) { b.rotateX(bend); b.rotateY(tws); }
+    this.holdGun(dt, !s.reloading && !gest);
+  }
+
+  /** Bring the support hand onto the gun, whatever the clip's own arm was doing (off while it reloads or throws). */
+  private holdGun(dt: number, on: boolean) {
+    this.holdK += ((on ? 1 : 0) - this.holdK) * Math.min(1, dt * 12);
+    const a = this.arm;
+    if (!a || this.holdK < 0.02) return;
+    const gun = this.guns[this.shown];
+    this.root.updateWorldMatrix(true, true);
+    // where the palm belongs, in the gun's own space, and the wrist that puts it there
+    const tgt = gun.localToWorld(_t.copy(this.near[this.shown]));
+    const S = _s.setFromMatrixPosition(a.up.matrixWorld), E = _e.setFromMatrixPosition(a.fore.matrixWorld), H = _h.setFromMatrixPosition(a.hand.matrixWorld);
+    const palm = _p.setFromMatrixPosition(a.mid.matrixWorld).sub(H).multiplyScalar(0.62);
+    const W = tgt.sub(palm).lerp(H, 1 - this.holdK);
+    a.hand.getWorldQuaternion(_hq);
+    const l1 = S.distanceTo(E), l2 = E.distanceTo(H);
+    const u = _u.subVectors(W, S);
+    const d = Math.min(u.length(), (l1 + l2) * 0.985);
+    u.normalize();
+    const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
+    // the elbow keeps to the side the clip put it on
+    const pole = _q.subVectors(E, S).addScaledVector(u, -_q.dot(u));
+    if (pole.lengthSq() < 1e-8) pole.set(0, -1, 0).addScaledVector(u, u.y);
+    pole.normalize();
+    const E2 = _e2.copy(S).addScaledVector(u, x).addScaledVector(pole, h);
+    swing(a.up, _a.subVectors(E, S), _b.subVectors(E2, S));
+    a.up.updateMatrixWorld(true);
+    E.setFromMatrixPosition(a.fore.matrixWorld);
+    H.setFromMatrixPosition(a.hand.matrixWorld);
+    W.copy(S).addScaledVector(u, d);
+    swing(a.fore, _a.subVectors(H, E), _b.subVectors(W, E));
+    a.fore.updateMatrixWorld(true);
+    // the hand keeps the grip the clip gave it
+    a.fore.getWorldQuaternion(_pq);
+    a.hand.quaternion.copy(_pq.invert().multiply(_hq));
   }
 }
 
 export function buildSoldier(team: Team, look?: { tint: [number, number, number]; band: number }) {
   return new SoldierModel(team, look);
-}
-
-/** First-person arms + guns (gun from the model registry, neon accent kept). */
-export function buildViewmodel(team: Team) {
-  const M = mats(team);
-  const sleeveGeo = cap(0.045, 0.34);
-  const gloveGeo = cap(0.032, 0.05);
-  const arm = (gloveAt: [number, number, number], from: [number, number, number]) => {
-    const g = new THREE.Group();
-    const a = new THREE.Vector3(...from), b = new THREE.Vector3(...gloveAt);
-    const sleeve = new THREE.Mesh(sleeveGeo, M.cloth);
-    sleeve.position.copy(a).lerp(b, 0.5);
-    sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-    const band = new THREE.Mesh(cyl(0.05, 0.04), M.accent);
-    band.position.copy(a).lerp(b, 0.25);
-    band.quaternion.copy(sleeve.quaternion);
-    const glove = new THREE.Mesh(gloveGeo, shared.glove);
-    glove.position.copy(b);
-    glove.quaternion.copy(sleeve.quaternion);
-    g.add(sleeve, band, glove);
-    return g;
-  };
-  // one group per gun: the gun plus both arms, hands placed for its slot
-  const guns = {} as Record<GunId, THREE.Group>;
-  const muzzle = {} as Record<GunId, THREE.Vector3>;
-  for (const id of GUN_IDS) {
-    const g = new THREE.Group();
-    g.add(gunModel(id, true));
-    if (GUNS[id].id === 'rifle') {
-      g.add(arm([0.005, -0.02, 0.01], [0.12, -0.3, 0.42]));
-      g.add(arm([-0.005, -0.01, -0.28], [-0.2, -0.32, 0.06]));
-    } else {
-      g.add(arm([0.005, -0.03, 0.02], [0.1, -0.3, 0.42]));
-      g.add(arm([-0.022, -0.04, 0.0], [-0.18, -0.32, 0.38]));
-    }
-    g.visible = false;
-    guns[id] = g;
-    muzzle[id] = models().guns[id].muzzle.clone();
-  }
-  // knife: one hand, blade forward
-  const knife = new THREE.Group();
-  const blade = karambitModel() ?? knifeModel();
-  knife.add(blade);
-  knife.add(arm([0.0, -0.02, 0.03], [0.1, -0.3, 0.42]));
-  knife.visible = false;
-  // grenades: held up in the right hand, the left hand near the pin
-  const nades = {} as Record<NadeId, THREE.Group>;
-  for (const id of ['flash', 'smoke', 'he', 'molotov'] as NadeId[]) {
-    const g = new THREE.Group();
-    const n = nadeMesh(id);
-    n.scale.setScalar(0.75);
-    n.position.set(0, 0.035, -0.01);
-    n.rotation.x = -0.25;
-    g.add(n, arm([0.005, -0.025, 0.02], [0.12, -0.3, 0.42]));
-    g.visible = false;
-    nades[id] = g;
-  }
-  return { guns, muzzle, knife, nades, knifeMats: blade.userData.mats as THREE.MeshStandardMaterial[] | undefined };
 }
 
 /** The karambit, fitted to the hand: grip ring at the origin, blade curving forward (-Z). Null if it didn't load. */
@@ -526,7 +553,7 @@ export function knifeModel() {
   bg.rotateY(Math.PI / 2); // blade along -Z
   const blade = new THREE.Mesh(bg, new THREE.MeshStandardMaterial({ color: 0xc9ccd0, metalness: 1, roughness: 0.22 }));
   blade.position.z = -0.028;
-  const accent = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.006, 0.07), shared.accentKnife);
+  const accent = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.006, 0.07), new THREE.MeshStandardMaterial({ color: 0x2ad4ff, emissive: 0x2ad4ff, emissiveIntensity: 1.6, roughness: 0.4 }));
   accent.position.set(0, 0.016, 0.03);
   g.add(grip, guard, blade, accent);
   return g;

@@ -55,8 +55,14 @@ export class Player extends Agent {
   recoilPitch = 0;
   recoilYaw = 0;
   private bob = 0;
-  private kick = 0;
-  private kickAmp = 1;
+  private bobK = 0;
+  private idleT = Math.random() * 9;
+  /** Recoil springs for the viewmodel: back, up, yaw, roll. */
+  private kicks = Array.from({ length: 4 }, () => ({ x: 0, v: 0 }));
+  private swayVX = 0;
+  private swayVY = 0;
+  private leanR = 0;
+  private leanF = 0;
   /** Sniper scope: wanted by the player / actually zoomed right now. */
   wantScope = false;
   scoped = false;
@@ -210,8 +216,8 @@ export class Player extends Agent {
     // CS2 units: 0.022 degrees per mouse count times sensitivity; scoped, scaled by the zoom ratio
     const zoomed = this.camera.fov < this.baseFov - 0.5;
     const s = this.sensitivity * YAW_PER_COUNT * (zoomed ? this.zoomRatio * (this.camera.fov / this.baseFov) : 1);
-    this.lookDX = input.dx;
-    this.lookDY = input.dy;
+    this.lookDX = input.dx / (Math.max(dt, 0.004) * 60); // per 1/60 s, so the sway is the same at any frame rate
+    this.lookDY = input.dy / (Math.max(dt, 0.004) * 60);
     this.yaw -= input.dx * s;
     this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - input.dy * s * (this.invertY ? -1 : 1)));
 
@@ -345,8 +351,12 @@ export class Player extends Agent {
     this.recoilYaw += (Math.random() * 2 - 1) * w.recoilYaw * (this.shotIndex > 3 ? 1.5 : 0.5);
     this.shotIndex++;
     this.sinceShot = 0;
-    this.kick = 1;
-    this.kickAmp = 0.7 + w.recoil[0] * 28; // heavier guns punch harder (Deagle ~2.4, rifles ~1.1)
+    // heavier guns punch harder (Deagle ~2.4, rifles ~1.1): straight back, muzzle up, a little to one side
+    const amp = 0.7 + w.recoil[0] * 28, r = Math.random() * 2 - 1;
+    this.kicks[0].v += 1.05 * amp;
+    this.kicks[1].v += (w.id === 'rifle' ? 2.0 : 2.6) * amp;
+    this.kicks[2].v += r * 0.55 * amp;
+    this.kicks[3].v += (r * 0.6 + 0.25) * 0.9 * amp;
     this.inspectT = 0;
     this.flashT = 0.045;
     this.vm.flash.scale.setScalar((w.id === 'rifle' ? 0.24 : 0.19) * (0.8 + Math.random() * 0.45));
@@ -386,19 +396,34 @@ export class Player extends Agent {
 
     // viewmodel animation
     const spd = this.grounded ? this.speed() : 0;
-    this.bob += dt * spd * 1.6;
-    this.kick = Math.max(0, this.kick - dt * (this.weapon.def.id === 'rifle' ? 16 : 9));
+    this.bob += dt * spd * 1.45;
+    this.idleT += dt;
     this.flashT -= dt;
     const w = this.weapon;
     // rifles play the real reload on the arms; pistols just dip
     const reload = w.reloading > 0 && this.hand === 'gun' ? Math.sin((1 - w.reloading / w.def.reloadTime) * Math.PI) * (isRifleNow(this) ? 0.25 : 1) : 0;
     const sw = this.switchT / 0.35;
-    const bobK = this.vmBob ? Math.min(1, spd / 3) : 0;
-    const bx = Math.sin(this.bob) * 0.012 * bobK;
-    const by = Math.abs(Math.cos(this.bob)) * 0.01 * bobK;
-    // gentle sway against mouse movement
-    this.swayX += (-this.lookDX * 0.00035 - this.swayX) * Math.min(1, dt * 10);
-    this.swayY += (this.lookDY * 0.00035 - this.swayY) * Math.min(1, dt * 10);
+    // bob: a lazy figure eight that grows with speed, plus a slow breath when standing still
+    this.bobK += ((this.vmBob ? Math.min(1, spd / 5) : 0) - this.bobK) * Math.min(1, dt * 7);
+    const bobK = this.bobK;
+    const bx = Math.sin(this.bob) * 0.0095 * bobK + Math.sin(this.idleT * 0.9) * 0.0009;
+    const by = (Math.cos(this.bob * 2) * 0.5 + 0.5) * 0.0085 * bobK + Math.sin(this.idleT * 1.7) * 0.0012;
+    // the gun trails your movement: back and down a touch at a run, tilting into a strafe
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+    const vr = (this.vel.x * cy - this.vel.z * sy) / RUN_SPEED, vf = -(this.vel.x * sy + this.vel.z * cy) / RUN_SPEED;
+    const still = this.vmBob ? 1 : 0;
+    this.leanR += (vr * still - this.leanR) * Math.min(1, dt * 6);
+    this.leanF += (vf * still - this.leanF) * Math.min(1, dt * 6);
+    // recoil: each shot shoves a stiff spring (see onFired), so bursts stack and settle with a small overshoot
+    const sub = Math.max(1, Math.ceil(dt / 0.008)), h = dt / sub;
+    for (let i = 0; i < sub; i++) {
+      for (const k of this.kicks) { k.v += (-k.x * 520 - k.v * 30) * h; k.x += k.v * h; }
+      this.swayVX += ((-this.lookDX * 0.0006 - this.swayX) * 190 - this.swayVX * 19) * h; this.swayX += this.swayVX * h;
+      this.swayVY += ((this.lookDY * 0.0006 - this.swayY) * 190 - this.swayVY * 19) * h; this.swayY += this.swayVY * h;
+    }
+    this.swayX = THREE.MathUtils.clamp(this.swayX, -0.035, 0.035);
+    this.swayY = THREE.MathUtils.clamp(this.swayY, -0.028, 0.028);
+    const [kb, ku, ky, kr] = this.kicks.map((k) => k.x);
     // knife swing: a quick slash right to left (light) or a stab forward (heavy)
     const sv = this.swingT > 0 ? Math.sin((1 - this.swingT) * Math.PI) : 0;
     const slash = this.swingHeavy ? 0 : sv;
@@ -424,15 +449,15 @@ export class Player extends Agent {
     const draw = sw * sw;
     // the arms model already places the hands relative to the eye; these are just motion offsets
     this.vmRoot.position.set(
-      bx + this.swayX - slash * 0.16 + draw * 0.06,
-      -by - reload * 0.12 - draw * 0.22 + this.swayY + back * 0.08 + slash * 0.03 - gone * 0.5 - land + air,
-      this.kick * this.kickAmp * 0.035 + back * 0.12 - fwd * 0.2 - stab * 0.22,
+      bx + this.swayX - slash * 0.16 + draw * 0.06 - this.leanR * 0.006,
+      -by - reload * 0.12 - draw * 0.22 + this.swayY + back * 0.08 + slash * 0.03 - gone * 0.5 - land + air - Math.abs(this.leanF) * 0.007 - this.crouch * 0.004,
+      kb + back * 0.12 - fwd * 0.2 - stab * 0.22 + Math.max(0, this.leanF) * 0.012,
     ).add(this.vmOffset);
     if (this.vmLeft) this.vmRoot.position.x = -this.vmRoot.position.x;
     this.vmRoot.rotation.set(
-      this.kick * this.kickAmp * 0.07 + reload * 0.5 - back * 0.6 + fwd * 0.9 - stab * 0.3 - draw * 0.5 + land * 1.5,
-      this.swayX * 2 + slash * 1.1,
-      reload * 0.4 + slash * 0.7 + this.rollSway + bx * 1.5 - draw * 0.4,
+      ku + this.swayY * 1.6 + reload * 0.5 - back * 0.6 + fwd * 0.9 - stab * 0.3 - draw * 0.5 + land * 1.5,
+      ky + this.swayX * 2 + slash * 1.1 + bx * 0.5,
+      kr + reload * 0.4 + slash * 0.7 + this.rollSway + bx * 1.2 - draw * 0.4 - this.leanR * 0.035,
     );
     if (this.vmLeft) { this.vmRoot.rotation.y = -this.vmRoot.rotation.y; this.vmRoot.rotation.z = -this.vmRoot.rotation.z; }
     this.vm.arms.inspect(ins, insWob);

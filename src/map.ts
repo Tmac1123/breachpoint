@@ -75,6 +75,64 @@ export interface BuiltMap {
   facades: Facade[];
 }
 
+/** Window atlas, drawn once: four casements side by side (lace, half-drawn curtain, bare dark room, blind), plus their roughness. */
+const WINDOW_KINDS = 4;
+function windowTextures(): { map: THREE.Texture; rough: THREE.Texture } {
+  const W = 256, H = 512;
+  const mk = () => { const c = document.createElement('canvas'); c.width = W * WINDOW_KINDS; c.height = H; return c; };
+  const c = mk(), r = mk();
+  const g = c.getContext('2d')!, q = r.getContext('2d')!;
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < WINDOW_KINDS; k++) {
+    const x0 = k * W;
+    g.save(); g.beginPath(); g.rect(x0, 0, W, H); g.clip();
+    // the room behind: black at the top, a little daylight on the floor
+    const room = g.createLinearGradient(0, 0, 0, H);
+    room.addColorStop(0, '#0d0e10'); room.addColorStop(0.6, '#1b1a18'); room.addColorStop(1, '#2e2820');
+    g.fillStyle = room; g.fillRect(x0, 0, W, H);
+    const cloth = (a: number, b: number, y1: number, tone: [number, number, number], alpha: number) => {
+      for (let x = a; x < b; x += 2) {
+        const f = 0.72 + 0.2 * Math.sin((x - a) * 0.19 + Math.sin(x * 0.05) * 2) + 0.08 * Math.sin(x * 0.53);
+        g.fillStyle = `rgba(${tone.map((t) => Math.round(t * f)).join(',')},${alpha})`;
+        g.fillRect(x0 + x, 0, 2, y1 + Math.sin(x * 0.11) * 5);
+      }
+    };
+    if (k === 0) { cloth(0, 92, H, [150, 140, 122], 0.85); cloth(164, W, H, [150, 140, 122], 0.85); }
+    if (k === 1) cloth(0, 142, H, [112, 62, 46], 0.95);
+    if (k === 3) for (let y = 0; y < 300; y += 13) {
+      g.fillStyle = `rgb(${128 + rnd() * 14},${116 + rnd() * 12},${94 + rnd() * 10})`; g.fillRect(x0, y, W, 10);
+    }
+    // sky caught in the panes, then a film of dust that thickens toward the sill
+    const sky = g.createLinearGradient(x0, 0, x0 + W, H);
+    sky.addColorStop(0, 'rgba(150,178,205,0.34)'); sky.addColorStop(0.42, 'rgba(120,140,160,0.10)'); sky.addColorStop(0.44, 'rgba(120,140,160,0.02)'); sky.addColorStop(1, 'rgba(160,140,110,0.12)');
+    g.fillStyle = sky; g.fillRect(x0, 0, W, H);
+    const dust = g.createLinearGradient(0, H * 0.55, 0, H);
+    dust.addColorStop(0, 'rgba(172,146,108,0)'); dust.addColorStop(1, 'rgba(172,146,108,0.4)');
+    g.fillStyle = dust; g.fillRect(x0, 0, W, H);
+    q.fillStyle = 'rgb(0,46,0)'; q.fillRect(x0, 0, W, H);
+    // painted wooden casement: outer frame, centre stile, two glazing bars a side
+    const paint = ['#6f6a5c', '#5d6a63', '#6b5a48', '#77715f'][k];
+    const bar = (x: number, y: number, w: number, h: number) => {
+      g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(x0 + x + 3, y + 4, w, h);
+      g.fillStyle = paint; g.fillRect(x0 + x, y, w, h);
+      g.fillStyle = 'rgba(255,240,210,0.22)'; g.fillRect(x0 + x, y, w > h ? w : 2, w > h ? 2 : h);
+      for (let i = 0; i < (w * h) / 260; i++) { // chipped paint
+        g.fillStyle = rnd() > 0.5 ? 'rgba(60,44,30,0.55)' : 'rgba(190,176,150,0.35)';
+        g.fillRect(x0 + x + rnd() * w, y + rnd() * h, 1 + rnd() * 3, 1 + rnd() * 6);
+      }
+      q.fillStyle = 'rgb(0,205,0)'; q.fillRect(x0 + x, y, w, h);
+    };
+    for (const y of [H * 0.32, H * 0.65]) bar(0, y, W, 11);
+    bar(0, 0, 18, H); bar(W - 18, 0, 18, H); bar(0, 0, W, 18); bar(0, H - 24, W, 24); bar(W / 2 - 13, 0, 26, H);
+    g.restore();
+  }
+  const map = new THREE.CanvasTexture(c), rough = new THREE.CanvasTexture(r);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = rough.anisotropy = 8;
+  return { map, rough };
+}
+
 /** Tileable ripple normals for water, drawn once on a canvas (sums of sines, so it wraps). */
 function rippleNormals(size = 256) {
   const c = document.createElement('canvas'); c.width = c.height = size;
@@ -98,7 +156,7 @@ function rippleNormals(size = 256) {
   return t;
 }
 
-const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 7, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2, asphalt: 3, paintRed: 1, paintWhite: 1 };
+const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 7, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, window: 0, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2, asphalt: 3, paintRed: 1, paintWhite: 1 };
 
 const SIDEWALK = 1.7; // depth of the raised walkway along the north and south houses
 const CURB_H = 0.22;
@@ -118,10 +176,12 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     (used[k] ??= []).push(m);
     return m;
   };
+  const win = windowTextures();
   const mats: Record<MatKey, THREE.MeshStandardMaterial> = {
     sand: texMat('sand'), sandDark: texMat('sandDark'), cream: texMat('cream'), red: texMat('red'), floor: texMat('floor'),
     crate: texMat('crate'), shutter: texMat('shutter'), door: texMat('door'), metal: texMat('metal', { metalness: 0.6 }), awning: texMat('awning', { side: THREE.DoubleSide }),
     glass: new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.08, metalness: 0.2 }),
+    window: new THREE.MeshStandardMaterial({ map: win.map, roughnessMap: win.rough, roughness: 1, envMapIntensity: 0.9 }),
     iron: new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.5, metalness: 0.8 }),
     beam: texMat('door', { color: 0x8a7060 }),
     lamp: new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffc070, emissiveIntensity: 6 }),
@@ -204,7 +264,12 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   };
   const windowAt = (f: Facade, s: number, y: number, w = 1.1, h = 1.6, isDoor = false) => {
     const fr = 0.14;
-    slab(f, isDoor ? 'door' : 'glass', 0.02, s - w / 2, w, y, h);
+    slab(f, isDoor ? 'door' : 'window', 0.02, s - w / 2, w, y, h);
+    if (!isDoor) { // pick one of the casements in the atlas, different from its neighbours
+      const g = buckets.get('window')!.at(-1)!, uv = g.attributes.uv as THREE.BufferAttribute;
+      const kind = Math.abs(Math.round(s * 1.7) * 7 + Math.round(y * 3) * 5 + Math.round(f.face) * 3) % WINDOW_KINDS;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, (kind + 0.004 + uv.getX(i) * 0.992) / WINDOW_KINDS);
+    }
     slab(f, 'sandDark', 0.1, s - w / 2 - fr, w + 2 * fr, y + h, fr); // lintel
     slab(f, 'sandDark', 0.08, s - w / 2 - fr, fr, y, h);
     slab(f, 'sandDark', 0.08, s + w / 2, fr, y, h);
@@ -434,7 +499,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   // ---- merge static geometry per material: few draw calls keeps laptops happy
   for (const [m, geos] of buckets) {
     const mesh = new THREE.Mesh(mergeGeometries(geos), mats[m]);
-    mesh.castShadow = m !== 'glass' && m !== 'bulb' && m !== 'water';
+    mesh.castShadow = m !== 'glass' && m !== 'window' && m !== 'bulb' && m !== 'water';
     mesh.receiveShadow = true;
     root.add(mesh);
     geos.forEach((g) => g.dispose());

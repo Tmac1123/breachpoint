@@ -7,6 +7,7 @@ import sharp from 'sharp';
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 const [out, basePath, ...clips] = process.argv.slice(2);
 const RATIO = +(process.env.RATIO || 0.35);
+const COLOR = +(process.env.COLOR || 2048), NORMAL = +(process.env.NORMAL || 1024); // texture sizes
 const doc = await io.read(basePath);
 const root = doc.getRoot();
 const byName = new Map(root.listNodes().map((n) => [n.getName(), n]));
@@ -55,8 +56,8 @@ await MeshoptSimplifier.ready;
 await doc.transform(
   unpartition(), dedup(), weld(), simplify({ simplifier: MeshoptSimplifier, ratio: RATIO, error: 0.002 }),
   resample(), prune(),
-  textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [1024, 1024], slots: /^baseColor/, quality: 82 }),
-  textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [512, 512], slots: /^(normal|metallicRoughness|occlusion)/, quality: 80 }),
+  textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [COLOR, COLOR], slots: /^baseColor/, quality: 84 }),
+  textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [NORMAL, NORMAL], slots: /^(normal|metallicRoughness|occlusion)/, quality: 82 }),
   textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [256, 256], slots: /^emissive/, quality: 80 }),
   quantize(),
 );

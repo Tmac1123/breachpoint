@@ -20,7 +20,7 @@ export interface PropLayout {
 }
 
 export type MatKey = 'sand' | 'sandDark' | 'cream' | 'red' | 'floor' | 'crate' | 'shutter' | 'door' | 'metal' | 'awning'
-  | 'glass' | 'iron' | 'beam' | 'lamp' | 'pot' | 'leaf' | 'bulb' | 'awningB' | 'awningG' | 'water' | 'white' | 'blueDoor' | 'tile'
+  | 'glass' | 'window' | 'iron' | 'beam' | 'lamp' | 'pot' | 'leaf' | 'bulb' | 'awningB' | 'awningG' | 'water' | 'white' | 'blueDoor' | 'tile'
   | 'asphalt' | 'paintRed' | 'paintWhite';
 
 export interface Facade { axis: 'x' | 'z'; face: number; out: 1 | -1; a0: number; a1: number; base: number; h: number; m: MatKey; floors: number }
