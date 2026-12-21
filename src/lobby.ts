@@ -62,7 +62,7 @@ export class Lobby {
     try {
       this.code = await net.open();
     } catch (e) {
-      this.view = 'idle'; this.err = (e as Error).message; this.render();
+      this.view = 'idle'; this.note = ''; this.err = (e as Error).message; this.render();
       return;
     }
     this.hostNet = net;
@@ -204,7 +204,7 @@ export class Lobby {
     try {
       await net.join(code);
     } catch (e) {
-      this.view = 'idle'; this.err = (e as Error).message; this.render();
+      this.view = 'idle'; this.note = ''; this.err = (e as Error).message; this.render();
       return;
     }
     this.clientNet = net;

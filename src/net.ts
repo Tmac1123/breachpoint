@@ -48,14 +48,14 @@ async function options(): Promise<PeerOptions> {
     const [host, port] = q.split(':');
     return { host, port: +(port || 9000), path: '/', secure: false, config: { iceServers: [] }, debug: 0 };
   }
+  // ?ice=none|stun|relay narrows the connection paths, for testing what a network allows
+  const ice = new URLSearchParams(location.search).get('ice');
+  const stun: RTCIceServer[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, { urls: 'stun:global.stun.twilio.com:3478' }];
   return {
-    debug: 0,
+    debug: ice ? 2 : 0,
     config: {
-      iceServers: [
-        { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-        { urls: 'stun:global.stun.twilio.com:3478' },
-        ...(await relay()),
-      ],
+      iceServers: ice === 'none' ? [] : ice === 'stun' ? stun : [...stun, ...(await relay())],
+      ...(ice === 'relay' ? { iceTransportPolicy: 'relay' as RTCIceTransportPolicy } : {}),
     },
   };
 }
