@@ -7,7 +7,7 @@ import { models } from './assets';
 import type { NadeId } from './economy';
 import { nadeMesh } from './grenades';
 import { GUNS, type GunId } from './weapons';
-import { GloveArms } from './fphands';
+import { buildGloves, type GloveLook } from './gloves';
 
 /**
  * First-person arms: the soldier's own skinned arms (Mixamo), cut out of the full body.
@@ -17,8 +17,6 @@ import { GloveArms } from './fphands';
  */
 export type Stance = 'rifle' | 'pistol' | 'knife' | 'nade';
 type Side = 'Left' | 'Right';
-
-const ARM_BONE = /^(Left|Right)(Arm|ForeArm|Hand.*)$/;
 
 const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const deg = Math.PI / 180;
@@ -37,10 +35,9 @@ const KNIFE_HANDLE = v3(-0.005, 0.07, -0.07);
 type Curl = [number[], number[], number[], number[], number[]];
 const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb'] as const;
 /** Firing hand: three fingers wrapped round the grip, index on the trigger. */
-const CURL_TRIGGER: Curl = [[30, 55, 30], [75, 85, 45], [80, 85, 45], [85, 85, 45], [10, 30, 25]];
-/** Glove arms (fuller fingers, own rest curl): tighter wraps. */
-const CURL_TRIGGER_G: Curl = [[25, 55, 35], [95, 100, 65], [100, 100, 65], [100, 100, 60], [15, 35, 30]];
-const CURL_GUARD_G: Curl = [[60, 70, 40], [65, 70, 40], [70, 70, 40], [75, 70, 40], [10, 20, 15]];
+const CURL_TRIGGER: Curl = [[20, 52, 32], [75, 85, 45], [80, 85, 45], [85, 85, 45], [10, 30, 25]];
+/** Grenade held in the fingers, thumb over the lever. */
+const CURL_NADE: Curl = [[42, 48, 30], [44, 50, 30], [46, 50, 30], [50, 48, 30], [6, 22, 25]];
 /** Closed fist (knife, grenade). */
 const CURL_FIST: Curl = [[75, 85, 50], [80, 85, 50], [85, 85, 50], [88, 85, 50], [15, 35, 30]];
 /** Support hand round a handguard (thicker, so a looser wrap). */
@@ -76,90 +73,71 @@ const POLE: Record<Side, THREE.Vector3> = { Right: v3(0.9, -1, 0.3), Left: v3(-0
 interface VRef { m: THREE.SkinnedMesh; i: number }
 
 /**
- * The pack's AK furniture is a bright orange wood; old rifles read as deep red-brown walnut.
- * Pulls only orange texels toward that, so the steel parts keep their colour.
+ * Held guns up close: the pack's near-black paint gets back some body, corners wear to bare metal
+ * where hands and slings rub, and reflections lose most of the sky's blue (black steel looked navy).
+ * With `wood`, orange furniture becomes oiled walnut with a grain along the barrel.
  */
-function woodTone(mat: THREE.MeshStandardMaterial) {
-  if (mat.userData.woodTone) return;
-  mat.userData.woodTone = true;
+function gunFinish(mat: THREE.MeshStandardMaterial, wood: boolean) {
+  if (mat.userData.gunFinish) return;
+  mat.userData.gunFinish = true;
+  mat.envMapIntensity = 1.5;
+  for (const t of [mat.map, mat.normalMap, mat.roughnessMap]) if (t) t.anisotropy = 8;
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (sh, r) => {
     prev.call(mat, sh, r);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-      {
-        vec3 c = diffuseColor.rgb;
-        float wood = smoothstep(1.25, 1.7, c.r / max(c.g, 1e-3)) * smoothstep(0.02, 0.06, c.r);
-        diffuseColor.rgb = mix(c, vec3(c.r * 0.62, c.g * 0.5, c.b * 0.55), wood);
-      }`);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGunP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGunP = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vGunP; float gWear, gWood;
+        float gh(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+        float gn(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+          return mix(mix(mix(gh(i), gh(i + vec3(1,0,0)), f.x), mix(gh(i + vec3(0,1,0)), gh(i + vec3(1,1,0)), f.x), f.y),
+                     mix(mix(gh(i + vec3(0,0,1)), gh(i + vec3(1,0,1)), f.x), mix(gh(i + vec3(0,1,1)), gh(i + vec3(1,1,1)), f.x), f.y), f.z); }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          vec3 c = diffuseColor.rgb;
+          gWood = ${wood ? 'smoothstep(1.25, 1.7, c.r / max(c.g, 1e-3)) * smoothstep(0.02, 0.06, c.r)' : '0.'};
+          // how sharply the surface turns per metre: high on machined corners, zero on flats
+          vec3 gnrm = normalize(vNormal);
+          float curv = length(fwidth(gnrm)) / max(length(fwidth(vViewPosition)), 1e-5);
+          float patchy = gn(vGunP * 160.) * 0.6 + gn(vGunP * 620.) * 0.4;
+          gWear = smoothstep(130., 420., curv) * smoothstep(0.42, 0.7, patchy) * (1. - gWood);
+          float dark = 1. - smoothstep(0.02, 0.12, max(c.r, max(c.g, c.b)));
+          c += dark * (0.012 + 0.010 * patchy);
+          c = mix(c, vec3(0.30, 0.295, 0.285), gWear * 0.75 * (0.35 + 0.65 * dark));
+          if (gWood > 0.) {
+            float g1 = gn(vec3(vGunP.xy * 260., vGunP.z * 14.)), g2 = gn(vec3(vGunP.xy * 700., vGunP.z * 30.) + 9.);
+            vec3 w = mix(vec3(0.085, 0.030, 0.012), vec3(0.235, 0.098, 0.036), g1 * 0.65 + g2 * 0.35);
+            c = mix(c, w * (0.7 + 0.6 * dot(c, vec3(.5, .4, .1)) / 0.2), gWood * 0.9);
+          }
+          diffuseColor.rgb = c;
+        }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(clamp(roughnessFactor + (gn(vGunP * 90.) - 0.5) * 0.16, 0.12, 1.), 0.32, gWear); roughnessFactor = mix(roughnessFactor, 0.42, gWood);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.85, gWear) * (1. - gWood);')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, dot(reflectedLight.indirectSpecular, vec3(.3, .5, .2)) * vec3(1.02, 1., .97), 0.4);`);
   };
   const key = mat.customProgramCacheKey.bind(mat);
-  mat.customProgramCacheKey = () => key() + '|wood';
+  mat.customProgramCacheKey = () => `${key()}|gun${wood ? 'w' : ''}`;
 }
 
-/** Shading region of an arm bone: 0 upper arm, 1 forearm, 2 hand, then finger joints 2.4 .. 3.6. */
-function regionOf(name: string) {
-  const m = /Hand(Index|Middle|Ring|Pinky|Thumb)(\d)/.exec(name);
-  if (m) return [2.4, 3.15, 3.6, 3.6][Math.min(3, +m[2] - 1)];
-  if (/Hand$/.test(name)) return 2;
-  if (/ForeArm$/.test(name)) return 1;
-  return 0;
-}
-
-/**
- * First-person arm look (CS:GO style): sleeves keep the outfit texture, lifted so it reads;
- * hands get gloves (defenders: tan tactical, attackers: dark fingerless with bare fingertips).
- * Glove colour is flat, with the outfit texture's light and dark kept as wrinkle detail.
- */
-function gloveShader(mat: THREE.MeshStandardMaterial, team: 'attack' | 'defend', tint: [number, number, number]) {
-  const def = team === 'defend';
-  const lift = (k: number) => new THREE.Color(k * (0.4 + 0.6 * tint[0]), k * (0.4 + 0.6 * tint[1]), k * (0.4 + 0.6 * tint[2]));
-  const u = {
-    // defenders keep their camo print (lifted); attackers get a plain slate sleeve to match their dark kit
-    uSleeve: { value: def ? lift(1.75) : lift(1).multiply(new THREE.Color(0.14, 0.15, 0.17)) },
-    uFlat: { value: def ? 0 : 1 },
-    uGlove: { value: def ? new THREE.Color(0.46, 0.37, 0.24) : new THREE.Color(0.2, 0.15, 0.11) },
-    uSkin: { value: new THREE.Color(0.45, 0.3, 0.22) },
-    uTips: { value: 0 },
-    // with the dedicated glove arms on, the soldier's forearms and hands are cut away (only the sleeve stays)
-    uCut: { value: 99 },
-  };
-  mat.userData.cut = u.uCut;
-  mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u);
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float region;\nvarying float vRegion;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRegion = region;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uSleeve, uGlove, uSkin;\nuniform float uTips, uFlat, uCut;\nvarying float vRegion;\nfloat gMask;')
-      .replace('#include <map_fragment>', `#include <map_fragment>
-        if (vRegion > uCut) discard;
-        float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        float det = clamp(0.8 + (lum - 0.16) * 2.6, 0.5, 1.3);
-        gMask = smoothstep(1.32, 1.42, vRegion);
-        float tip = uTips * smoothstep(2.95, 3.05, vRegion);
-        // a darker cuff where the glove meets the sleeve
-        float cuff = gMask * (1.0 - smoothstep(1.42, 1.6, vRegion));
-        vec3 col = mix(mix(diffuseColor.rgb, vec3(det), uFlat) * uSleeve, uGlove * det * (1.0 - 0.35 * cuff), gMask);
-        diffuseColor.rgb = mix(col, uSkin * (0.9 + 0.2 * det), tip);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.9, gMask);');
-  };
-  mat.customProgramCacheKey = () => 'arms-' + team;
-}
 /** Bump when the fitting rules or the models change, so stale cached fits are redone. */
-const FIT_VERSION = 1;
-const fitStore = (team: string) => `bp.grips.v${FIT_VERSION}.${team}`;
-function loadFits(team: string) {
+const FIT_VERSION = 5;
+const fitStore = `bp.grips.v${FIT_VERSION}`;
+function loadFits() {
   const out = new Map<string, Fit>();
   try {
-    const raw = JSON.parse(localStorage.getItem(fitStore(team)) ?? '{}') as Record<string, { pR: number[]; cR: Curl; pL: number[] | null; cL: Curl | null }>;
+    const raw = JSON.parse(localStorage.getItem(fitStore) ?? '{}') as Record<string, { pR: number[]; cR: Curl; pL: number[] | null; cL: Curl | null }>;
     for (const [k, f] of Object.entries(raw)) out.set(k, { pR: new THREE.Vector3().fromArray(f.pR), cR: f.cR, pL: f.pL ? new THREE.Vector3().fromArray(f.pL) : null, cL: f.cL });
   } catch { /* no cache */ }
   return out;
 }
-function saveFits(team: string, fits: Map<string, Fit>) {
+function saveFits(fits: Map<string, Fit>) {
   const o: Record<string, unknown> = {};
   for (const [k, f] of fits) o[k] = { pR: f.pR.toArray(), cR: f.cR, pL: f.pL?.toArray() ?? null, cL: f.cL };
-  try { localStorage.setItem(fitStore(team), JSON.stringify(o)); } catch { /* storage full or blocked */ }
+  try { localStorage.setItem(fitStore, JSON.stringify(o)); } catch { /* storage full or blocked */ }
 }
 interface Fit { pR: THREE.Vector3; cR: Curl; pL: THREE.Vector3 | null; cL: Curl | null }
 
@@ -244,8 +222,6 @@ export class ViewArms {
   stance: Stance = 'pistol';
   private gun: GunId | null = null;
   private shown: THREE.Object3D | null = null;
-  private mats: THREE.MeshStandardMaterial[] = [];
-  private gloves: GloveArms | null = null;
   private reloadT = 0;
   private reloadDur = 1;
   /** Skin vertices per hand part, for contact fitting: palm, then [finger][joint]. */
@@ -256,40 +232,19 @@ export class ViewArms {
   private shownKey = '';
   /** World scale while fitting, so contact distances stay the same in item space. */
   private fs = 1;
-  private team: 'attack' | 'defend';
 
-  constructor(knifeModel: THREE.Object3D, team: 'attack' | 'defend' = 'attack', tint: [number, number, number] = [1, 1, 1]) {
-    this.team = team;
-    this.fits = loadFits(team);
-    this.body = SkeletonUtils.clone((team === 'attack' ? models().soldierAttack : models().soldier).scene);
+  constructor(knifeModel: THREE.Object3D, look: GloveLook) {
+    this.fits = loadFits();
+    // the soldier's skeleton does the work (IK, finger curls); its body is swapped for the gloves
+    this.body = SkeletonUtils.clone(models().soldier.scene);
     this.root.add(this.body);
+    const old: THREE.Object3D[] = [];
     this.body.traverse((o) => {
       if ((o as THREE.Bone).isBone) this.bones[o.name] = o as THREE.Bone;
+      if ((o as THREE.Mesh).isMesh) old.push(o);
     });
-    const meshes: THREE.SkinnedMesh[] = [];
-    this.body.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(o as THREE.SkinnedMesh); });
-    const sideMeshes: Record<Side, THREE.Mesh[]> = { Left: [], Right: [] };
-    for (const m of meshes) {
-      const parts = this.cut(m);
-      for (const side of ['Left', 'Right'] as Side[]) {
-        const geo = parts[side];
-        if (!geo) continue;
-        const mat = (m.material as THREE.MeshStandardMaterial).clone();
-        mat.metalness = 0;
-        mat.metalnessMap = null;
-        mat.roughnessMap = null;
-        mat.roughness = 0.75;
-        mat.color.setRGB(1, 1, 1);
-        gloveShader(mat, team, tint);
-        this.mats.push(mat);
-        const sm = new THREE.SkinnedMesh(geo, mat);
-        sm.bind(m.skeleton, m.bindMatrix);
-        sm.frustumCulled = false;
-        m.parent!.add(sm);
-        sideMeshes[side].push(sm);
-      }
-      m.removeFromParent();
-    }
+    for (const o of old) o.removeFromParent();
+    const sideMeshes = buildGloves(models().gloves, this.bones, this.body, look);
 
     // face -Z with the eyes at the origin
     this.body.rotation.y = Math.PI;
@@ -303,19 +258,7 @@ export class ViewArms {
 
     for (const side of ['Left', 'Right'] as Side[]) {
       this.rig[side] = this.measure(side, sideMeshes[side]);
-      this.parts[side] = this.handParts(side, sideMeshes[side] as THREE.SkinnedMesh[]);
-    }
-
-    // dedicated gloved forearms over the soldier rig, when the licensed pack is present
-    const fp = models().fpHands;
-    if (fp) {
-      this.gloves = new GloveArms(fp.scene, this.bones, this.root, {
-        // defenders: tan tactical gloves, navy sleeves; attackers: black leather, charcoal-olive sleeves
-        sleeve: team === 'defend' ? new THREE.Color(0.035, 0.05, 0.085) : new THREE.Color(0.055, 0.055, 0.045),
-        glove: team === 'defend' ? new THREE.Color(0.3, 0.21, 0.12) : new THREE.Color(0.045, 0.04, 0.036),
-        cuff: team === 'defend' ? new THREE.Color(0.06, 0.05, 0.04) : new THREE.Color(0.02, 0.02, 0.02),
-      });
-      for (const m of this.mats) (m.userData.cut as { value: number }).value = -1;
+      this.parts[side] = this.handParts(side, sideMeshes[side]);
     }
 
     // items
@@ -333,7 +276,7 @@ export class ViewArms {
       g.add(near);
       const mag = splitMag(near, id);
       if (mag) this.mags[id] = mag;
-      if (id === 'ak47') g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) woodTone(m.material as THREE.MeshStandardMaterial); });
+      g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { gunFinish(m.material as THREE.MeshStandardMaterial, id === 'ak47'); m.receiveShadow = true; } });
       const mz = new THREE.Object3D();
       mz.position.copy(gm.muzzle);
       g.add(mz);
@@ -356,9 +299,10 @@ export class ViewArms {
     for (const id of ['flash', 'smoke', 'he', 'molotov'] as NadeId[]) {
       const g = new THREE.Group();
       const n = nadeMesh(id);
-      n.scale.setScalar(0.8);
+      n.scale.setScalar(0.92);
+      n.rotation.y = -0.9; // lever toward the thumb
       // grenade centre in the fist, a little forward of the grip point
-      n.position.sub(new THREE.Box3().setFromObject(n).getCenter(new THREE.Vector3())).add(v3(0, -0.01, -0.02));
+      n.position.sub(new THREE.Box3().setFromObject(n).getCenter(new THREE.Vector3())).add(v3(-0.03, 0.004, -0.045));
       g.add(n);
       g.visible = false;
       this.nades[id] = g;
@@ -421,52 +365,15 @@ export class ViewArms {
         fing[f][Math.min(2, Math.max(0, +(mm[2] ?? 1) - 1))].push(ref);
       }
     }
-    return { palm, fing, all };
-  }
-
-  /** Split a skinned mesh into left/right arm geometry (triangles whose vertices all lean on arm bones). */
-  private cut(m: THREE.SkinnedMesh): Record<Side, THREE.BufferGeometry | null> {
-    const g = m.geometry;
-    const si = g.getAttribute('skinIndex'), sw = g.getAttribute('skinWeight');
-    const bones = m.skeleton.bones;
-    const n = si.count;
-    const side = new Int8Array(n); // 0 = not arm, 1 = left, 2 = right
-    for (let v = 0; v < n; v++) {
-      let best = -1, bw = 0;
-      for (let k = 0; k < 4; k++) { const w = sw.getComponent(v, k); if (w > bw) { bw = w; best = si.getComponent(v, k); } }
-      const name = bones[best]?.name ?? '';
-      side[v] = ARM_BONE.test(name) ? (name.startsWith('Left') ? 1 : 2) : 0;
-    }
-    const idx = g.getIndex()!;
-    const L: number[] = [], R: number[] = [];
-    for (let i = 0; i < idx.count; i += 3) {
-      const a = idx.getX(i), b = idx.getX(i + 1), c = idx.getX(i + 2);
-      const s = side[a];
-      if (s && side[b] === s && side[c] === s) (s === 1 ? L : R).push(a, b, c);
-    }
-    // region per vertex, blended by skin weight: 0 upper arm, 1 forearm, 2 hand, 3+ fingers (glove/sleeve shading)
-    const reg = new Float32Array(n);
-    for (let v = 0; v < n; v++) {
-      let r = 0, ws = 0;
-      for (let k = 0; k < 4; k++) { const w = sw.getComponent(v, k); if (w > 0) { r += w * regionOf(bones[si.getComponent(v, k)]?.name ?? ''); ws += w; } }
-      reg[v] = ws > 0 ? r / ws : 0;
-    }
-    const make = (list: number[]) => {
-      if (!list.length) return null;
-      const out = g.clone();
-      out.setIndex(list);
-      out.clearGroups();
-      out.setAttribute('region', new THREE.BufferAttribute(reg, 1));
-      return out;
-    };
-    return { Left: make(L), Right: make(R) };
+    // contact tests don't need every vertex of the glove
+    const thin = (l: VRef[], n: number) => (l.length <= n ? l : l.filter((_, i) => Math.floor((i * n) / l.length) !== Math.floor(((i - 1) * n) / l.length)));
+    return { palm: thin(palm, 260), fing: fing.map((f) => f.map((s) => thin(s, 70))), all };
   }
 
   setStance(s: Stance) {
     this.stance = s;
     for (const k of Object.keys(this.holder) as Stance[]) this.holder[k].visible = k === s;
     for (const m of this.rig.Left.meshes) m.visible = HOLD[s].twoHand;
-    this.gloves?.setVisible('Left', HOLD[s].twoHand);
   }
 
   /** Show what's in hand. */
@@ -516,7 +423,7 @@ export class ViewArms {
     if (!fit && this.shown && this.reloadT === 0 && k === 0 && kw === 0) {
       fit = this.solve(holder);
       this.fits.set(key, fit);
-      saveFits(this.team, this.fits);
+      saveFits(this.fits);
       for (const [b, r] of this.rest) { b.position.copy(r.p); b.quaternion.copy(r.q); }
       this.root.updateMatrixWorld(true);
     }
@@ -529,15 +436,11 @@ export class ViewArms {
       const lg = this.baseLeft();
       this.place(this.rig.Left, holder, fit?.pL ? at(lg, fit.pL) : lg, toward, null);
     }
-    // the glove hands are fuller than the soldier's, so they keep the authored wraps instead of the
-    // contact-fitted curls (which were measured on the soldier's thinner fingers)
-    const g = this.gloves ? null : fit;
-    this.curl(this.rig.Right, g?.cR ?? (melee ? CURL_FIST : this.gloves ? CURL_TRIGGER_G : CURL_TRIGGER));
+    this.curl(this.rig.Right, fit?.cR ?? (melee ? CURL_FIST : CURL_TRIGGER));
     // the support hand opens while it fetches the magazine
-    if (hold.twoHand) this.curl(this.rig.Left, this.reloadMix > 0 ? CURL_GUARD : g?.cL ?? (this.stance === 'rifle' ? (this.gloves ? CURL_GUARD_G : CURL_GUARD) : CURL_CUP));
+    if (hold.twoHand) this.curl(this.rig.Left, this.reloadMix > 0 ? CURL_GUARD : fit?.cL ?? (this.stance === 'rifle' ? CURL_GUARD : CURL_CUP));
     this.rig.Right.hand.updateMatrixWorld(true);
     this.rig.Left.hand.updateMatrixWorld(true);
-    this.gloves?.drive();
   }
 
   private baseLeft() { return this.gun ? this.leftGrip[this.gun] : PISTOL_CUP; }
@@ -581,7 +484,9 @@ export class ViewArms {
       pR = re(this.slidePalm(this.rig.Right, holder, at(RIGHT_GRIP, pR), cloud));
       pR = re(this.knucklesToFront(holder, at(RIGHT_GRIP, pR)));
     }
-    const cR = this.grasp(this.rig.Right, melee ? MAX_FIST : MAX_TRIGGER, cloud);
+    const cR = this.grasp(this.rig.Right, melee ? MAX_FIST : MAX_TRIGGER, cloud, this.stance === 'nade' ? CURL_NADE : melee ? CURL_FIST : CURL_TRIGGER);
+    // the trigger finger goes inside the guard, whatever it brushes on the way
+    if (!melee) cR[0] = CURL_TRIGGER[0].slice();
     let pL: THREE.Vector3 | null = null, cL: Curl | null = null;
     if (HOLD[this.stance].twoHand) {
       // the support hand can also rest on the firing hand
@@ -590,7 +495,7 @@ export class ViewArms {
       this.place(this.rig.Left, holder, lg, null, null);
       pL = this.slidePalm(this.rig.Left, holder, lg, cloud);
       this.place(this.rig.Left, holder, at(lg, pL), null, null);
-      cL = this.grasp(this.rig.Left, MAX_GRASP, cloud);
+      cL = this.grasp(this.rig.Left, MAX_GRASP, cloud, this.stance === 'rifle' ? CURL_GUARD : CURL_CUP);
     }
     return { pR, cR, pL, cL };
   }
@@ -696,7 +601,7 @@ export class ViewArms {
    * Close each finger joint by joint, knuckle first: each joint turns until its own segment
    * touches the item, so the finger boxes round a grip (across the front, then along the far side).
    */
-  private grasp(r: ArmRig, max: Curl, cloud: Cloud): Curl {
+  private grasp(r: ArmRig, max: Curl, cloud: Cloud, miss: Curl): Curl {
     const out = [] as unknown as Curl;
     FINGERS.forEach((_, i) => {
       const segs = this.parts[r.side].fing[i];
@@ -710,6 +615,8 @@ export class ViewArms {
           if (this.touches(segs[j], cloud, null)) { ang[j] -= 2.5; break; }
         }
       }
+      // a finger that closed on nothing at some joint takes the natural wrap there instead
+      for (let j = 0; j < 3; j++) if (i < 4 && (ang[j] >= max[i][j] || (j === 1 && ang[0] + ang[1] < 25))) ang[j] = miss[i][j];
       this.finger(r, i, ang);
       out[i] = ang;
     });
@@ -849,7 +756,4 @@ export class ViewArms {
     return this.muzzles[gun].getWorldPosition(out);
   }
 
-  setEnv(map: THREE.Texture | null) {
-    for (const m of this.mats) m.envMapIntensity = map ? 0.6 : 0;
-  }
 }

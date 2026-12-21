@@ -9,7 +9,9 @@ import { NADES, type NadeId } from './economy';
 import { knifeTex, type KnifeSkin } from './skins';
 import { karambitModel, knifeModel } from './models';
 import { ViewArms } from './viewarms';
+import type { GloveLook } from './gloves';
 import { spriteTex } from './textures';
+import { SUN_DIR } from './graphics';
 import { ACCEL as ACCEL_G, accelerate, airAccelerate, CROUCH_K, friction, GRAVITY, JUMP_VEL, MAX_SPEED, WALK_K } from './movement';
 
 /** Knife-out speed, CS2's 250 units/s. Guns slow you down by their own factor. */
@@ -22,10 +24,10 @@ export const YAW_PER_COUNT = (0.022 * Math.PI) / 180;
 /** Viewmodel camera: CS2 draws the gun with a 60° (4:3 horizontal) view, about 47° vertical, so guns look big and close. */
 const VM_FOV = 49;
 
-function buildViewmodels(team: Team, tint?: [number, number, number]) {
+function buildViewmodels(look: GloveLook) {
   const blade = karambitModel() ?? knifeModel();
   const knifeMats = blade.userData.mats as THREE.MeshStandardMaterial[] | undefined;
-  const arms = new ViewArms(blade, team, tint);
+  const arms = new ViewArms(blade, look);
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex('flash'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   flash.scale.setScalar(0.22);
   flash.visible = false;
@@ -33,6 +35,8 @@ function buildViewmodels(team: Team, tint?: [number, number, number]) {
   const light = new THREE.PointLight(0xffb060, 0, 1.2, 2);
   return { arms, flash, light, knifeMats };
 }
+
+const _vq = new THREE.Quaternion(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
 const isRifleNow = (p: Player) => p.current === 'rifle' && p.hand === 'gun';
 
@@ -42,7 +46,12 @@ export class Player extends Agent {
   vmCamera: THREE.PerspectiveCamera;
   private vm: ReturnType<typeof buildViewmodels>;
   private vmRoot = new THREE.Group();
-  vmSun = new THREE.DirectionalLight(0xffe4bd, 2.6);
+  vmSun = new THREE.DirectionalLight(0xfff0dd, 3.4);
+  private vmHemi = new THREE.HemisphereLight(0xe6ebf2, 0xa08a70, 0.75);
+  /** 1 in the open, 0 when a wall is between you and the sun: hands and gun darken in the shade. */
+  private sunK = 1;
+  private sunT = 0;
+  private sunSeen = true;
   recoilPitch = 0;
   recoilYaw = 0;
   private bob = 0;
@@ -95,16 +104,22 @@ export class Player extends Agent {
   private rollSway = 0;
   private lookDY = 0;
 
-  constructor(aspect: number, team: Team = 'attack', tint?: [number, number, number]) {
+  constructor(aspect: number, team: Team, look: GloveLook) {
     super('You', team, true);
-    this.vm = buildViewmodels(team, tint);
+    this.vm = buildViewmodels(look);
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.05, 500);
     this.vmCamera = new THREE.PerspectiveCamera(VM_FOV, aspect, 0.01, 10);
-    this.vmScene.add(new THREE.HemisphereLight(0xdbe8ff, 0x6b5d4c, 0.6));
-    this.vmSun.position.set(0.6, 1, 0.4);
-    this.vmScene.add(this.vmSun);
+    this.vmScene.add(this.vmHemi);
+    // hands, gun and magazine shade each other: a small shadow box round the held item
+    const sh = this.vmSun.shadow, sc = sh.camera;
+    this.vmSun.castShadow = true;
+    sh.mapSize.set(1024, 1024);
+    sc.left = sc.bottom = -0.5; sc.right = sc.top = 0.5; sc.near = 0.2; sc.far = 2.2;
+    sh.bias = -0.0008; sh.normalBias = 0.0025; sh.radius = 2.5;
+    this.vmSun.target.position.set(0.02, -0.16, -0.42);
+    this.vmScene.add(this.vmSun, this.vmSun.target);
     // soft fill from behind the camera so hands and guns read even in shade
-    const fill = new THREE.DirectionalLight(0xfff2e0, 0.9);
+    const fill = new THREE.DirectionalLight(0xfff2e0, 0.45);
     fill.position.set(-0.4, 0.5, 1);
     this.vmScene.add(fill);
     this.vmRoot.add(this.vm.arms.root);
@@ -314,6 +329,11 @@ export class Player extends Agent {
     this.grounded = res.grounded;
     if (res.grounded || res.hitCeil) this.vel.y = 0;
 
+    if ((this.sunT -= dt) <= 0) {
+      this.sunT = 0.12;
+      this.eye(_v1);
+      this.sunSeen = world.clear(_v1, _v2.copy(_v1).addScaledVector(SUN_DIR, 40));
+    }
     this.updateCamera(dt);
   }
 
@@ -353,6 +373,16 @@ export class Player extends Agent {
     this.vmRoot.visible = !this.scoped;
     // the view shows part of the recoil, like most tactical shooters
     this.camera.rotation.set(this.pitch + this.recoilPitch * 0.6, this.yaw + this.recoilYaw * 0.6, 0, 'YXZ');
+
+    // light the hands and gun the way the world is lit from here: the real sun and sky, turned into view space
+    _vq.copy(this.camera.quaternion).invert();
+    this.vmSun.position.copy(SUN_DIR).applyQuaternion(_vq).add(this.vmSun.target.position);
+    this.vmHemi.position.set(0, 1, 0).applyQuaternion(_vq);
+    const er = this.vmScene.environmentRotation.setFromQuaternion(this.camera.quaternion);
+    er.set(-er.x, -er.y, -er.z);
+    this.sunK += ((this.sunSeen ? 1 : 0) - this.sunK) * Math.min(1, dt * 7);
+    this.vmSun.intensity = 3.4 * (0.06 + 0.94 * this.sunK);
+    this.vmHemi.intensity = 0.85;
 
     // viewmodel animation
     const spd = this.grounded ? this.speed() : 0;

@@ -17,7 +17,7 @@ import { GUNS, type GunId } from './weapons';
  */
 
 /** Bumped when the messages change, so mismatched builds refuse to play together. */
-export const MP_VERSION = 2;
+export const MP_VERSION = 3;
 export const MP_MODES: ModeId[] = ['classic', 'wingman', 'deathmatch'];
 
 export interface RosterEntry { nid: number; name: string; team: Team; bot: boolean; peer?: string; agent?: string }
@@ -36,8 +36,6 @@ const GUN_IDS = Object.keys(GUNS) as GunId[];
 const STATES = ['freeze', 'live', 'end', 'over'] as const;
 const CSTATES = ['carried', 'dropped', 'planted', 'defused', 'exploded'] as const;
 const HANDS = ['gun', 'knife', 'nade'] as const;
-/** Other people are drawn this far in the past, so there are always two updates to blend between. */
-const DELAY = 0.1;
 const SNAP_HZ = 20;
 const SEND_HZ = 30;
 const now = () => performance.now() / 1000;
@@ -46,10 +44,45 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 interface Sample { t: number; x: number; y: number; z: number; yaw: number; pitch: number; crouch: number; vx: number; vy: number; vz: number; g: boolean }
 
+/**
+ * Turns the sender's clock into ours. Updates leave at an even pace but arrive bunched up (wifi,
+ * a relay server), so stamping them on arrival made friends stutter. The quickest recent trip
+ * tells the clock difference; how much the others lag behind it is the jitter, and people are
+ * drawn just far enough in the past to hide it: about 70 ms on a good link, up to 250 on a bad one.
+ */
+export class Playout {
+  private trips: number[] = [];
+  private gaps: number[] = [];
+  private lastSent = 0;
+  private offset = 0;
+  delay = 0.1;
+
+  /** An update stamped `sent` (sender's clock, seconds) just arrived. */
+  got(sent: number, at = now()) {
+    const trip = at - sent;
+    // a jump in either clock (sleep, the sender reloaded): start over
+    if (this.trips.length && Math.abs(trip - this.offset) > 5) { this.trips.length = 0; this.gaps.length = 0; this.lastSent = 0; }
+    const fresh = !this.trips.length;
+    this.trips.push(trip);
+    if (this.trips.length > 80) this.trips.shift();
+    if (this.lastSent && sent > this.lastSent) { this.gaps.push(sent - this.lastSent); if (this.gaps.length > 40) this.gaps.shift(); }
+    this.lastSent = Math.max(this.lastSent, sent);
+    const best = Math.min(...this.trips);
+    this.offset = fresh ? best : this.offset + (best - this.offset) * 0.1;
+    const pick = (a: number[], q: number) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor((a.length - 1) * q)] : 0;
+    const want = Math.min(0.25, Math.max(0.06, pick(this.gaps, 0.8) * 1.3 + (pick(this.trips, 0.92) - best)));
+    // grow quickly when the link gets worse, shrink slowly: the change itself must not show
+    this.delay += (want - this.delay) * (want > this.delay ? 0.12 : 0.015);
+  }
+  /** The moment to draw, on the sender's clock. */
+  time() { return now() - this.offset - this.delay; }
+}
+
 /** Moves a body along the positions the network reports, a little in the past, blending between them. */
 export class Puppet {
   private buf: Sample[] = [];
   reloading = false;
+  constructor(readonly clock = new Playout()) {}
 
   push(s: Sample) {
     const last = this.buf[this.buf.length - 1];
@@ -64,7 +97,7 @@ export class Puppet {
     const B = this.buf;
     b.weapon.reloading = this.reloading ? 1 : 0;
     if (!B.length) return;
-    const t = now() - DELAY;
+    const t = this.clock.time();
     while (B.length > 2 && B[1].t <= t) B.shift();
     const s0 = B[0], s1 = B[1] ?? B[0];
     let x: number, y: number, z: number, yaw: number, pitch: number, crouch: number;
@@ -74,15 +107,26 @@ export class Puppet {
       x = s1.x + s1.vx * e; y = s1.y; z = s1.z + s1.vz * e;
       yaw = s1.yaw; pitch = s1.pitch; crouch = s1.crouch;
     } else {
-      const u = Math.max(0, (t - s0.t) / (s1.t - s0.t));
-      x = s0.x + (s1.x - s0.x) * u; y = s0.y + (s1.y - s0.y) * u; z = s0.z + (s1.z - s0.z) * u;
+      const h = s1.t - s0.t, u = Math.max(0, (t - s0.t) / h);
+      // follow the reported speeds too (a curve, not straight hops), so strafes and stops look round;
+      // straight lines after a gap or a teleport, where the curve could swing wide
+      const curve = h < 0.2 && Math.hypot(s1.x - s0.x, s1.z - s0.z) < 2.5;
+      const u2 = u * u, u3 = u2 * u;
+      const mix = (a: number, b: number, va: number, vb: number) => curve
+        ? (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * h * va + (3 * u2 - 2 * u3) * b + (u3 - u2) * h * vb
+        : a + (b - a) * u;
+      x = mix(s0.x, s1.x, s0.vx, s1.vx); y = s0.y + (s1.y - s0.y) * u; z = mix(s0.z, s1.z, s0.vz, s1.vz);
+      b.vel.set(s0.vx + (s1.vx - s0.vx) * u, s1.vy, s0.vz + (s1.vz - s0.vz) * u);
       yaw = s0.yaw + angleDiff(s1.yaw, s0.yaw) * u;
       pitch = s0.pitch + (s1.pitch - s0.pitch) * u;
       crouch = s0.crouch + (s1.crouch - s0.crouch) * u;
     }
     b.pos.set(x, y, z);
     b.yaw = yaw; b.pitch = pitch; b.crouch = crouch;
-    b.vel.set(s1.vx, s1.vy, s1.vz);
+    if (t >= s1.t || s1 === s0) {
+      const live = t - s1.t < 0.25; // no news for a while: stand still rather than run on the spot
+      b.vel.set(live ? s1.vx : 0, live ? s1.vy : 0, live ? s1.vz : 0);
+    }
     b.grounded = s1.g;
   }
 }
@@ -95,6 +139,8 @@ export class NetSync {
   private byNid = new Map<number, Agent>();
   private sendAcc = 0;
   private statAcc = 0;
+  /** Friend: everyone else's positions come from the host, on the host's clock. */
+  readonly hostClock = new Playout();
   private snapK = 0;
   private lastK = -1;
   /** Friend: seconds to keep our own guesses about money and gear after buying or throwing. */
@@ -113,6 +159,7 @@ export class NetSync {
     this.host = setup.host ?? null;
     this.client = setup.client ?? null;
     for (const a of m.agents) this.byNid.set(a.nid, a);
+    if (this.isClient) for (const b of m.bots) b.puppet = new Puppet(this.hostClock);
   }
 
   private agent(nid: number) { return this.byNid.get(nid) ?? null; }
@@ -230,7 +277,7 @@ export class NetSync {
       this.sendAcc = 0;
       const p = this.m.player;
       this.client.send({
-        t: 'st', q: this.mySeq, p: [r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)], v: [r2(p.vel.x), r2(p.vel.y), r2(p.vel.z)],
+        t: 'st', ts: r3(now()), q: this.mySeq, p: [r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)], v: [r2(p.vel.x), r2(p.vel.y), r2(p.vel.z)],
         y: r3(p.yaw), pi: r3(p.pitch), c: r2(p.crouch), g: p.grounded ? 1 : 0, h: HANDS.indexOf(p.hand), w: p.current === 'rifle' ? 1 : 0,
         r: p.weapon.reloading > 0 ? 1 : 0, u: input.down('KeyE') ? 1 : 0, n: NADES.indexOf(p.nadeSel),
       }, true);
@@ -245,7 +292,7 @@ export class NetSync {
       a.push([x.nid, r2(x.pos.x), r2(x.pos.y), r2(x.pos.z), r3(x.yaw), r3(x.pitch), r2(x.crouch), r2(x.vel.x), r2(x.vel.y), r2(x.vel.z), fl, Math.ceil(Math.max(0, x.health)), GUN_IDS.indexOf(x.weapon.def.gun)]);
     }
     const base = {
-      t: 'sn', k: ++this.snapK, s: STATES.indexOf(m.state), sT: r2(m.stateT), rc: r2(m.roundClock), tl: r2(Math.min(m.timeLeft, 1e6)), sc: [m.score.attack, m.score.defend], rn: m.round,
+      t: 'sn', ts: r3(now()), k: ++this.snapK, s: STATES.indexOf(m.state), sT: r2(m.stateT), rc: r2(m.roundClock), tl: r2(Math.min(m.timeLeft, 1e6)), sc: [m.score.attack, m.score.defend], rn: m.round,
       ch: [CSTATES.indexOf(c.state), c.carrier?.nid ?? -1, r2(c.pos.x), r2(c.pos.z), r2(c.timer), r2(c.progress), c.worker?.nid ?? -1, SITES.indexOf(c.site)],
       a,
     };
@@ -345,7 +392,8 @@ export class NetSync {
       if (c.state === 'carried' && c.carrier === p && prevCarrier !== p && prevC === 'dropped') m.hud.notice('You picked up the charge');
     }
     // everyone else
-    const t = now();
+    const t = Number(s.ts) || 0;
+    this.hostClock.got(t);
     for (const e of s.a as number[][]) {
       const ag = this.agent(e[0]);
       if (!ag || ag === p || !(ag instanceof Bot)) continue;
@@ -513,7 +561,9 @@ export class NetSync {
         this.ready.add(from);
         if (msg.q !== b.spawnSeq || !b.alive) break; // from before a respawn: ignore
         const pp = msg.p as number[], v = msg.v as number[];
-        (b.puppet as Puppet).push({ t: now(), x: pp[0], y: pp[1], z: pp[2], yaw: msg.y as number, pitch: msg.pi as number, crouch: msg.c as number, vx: v[0], vy: v[1], vz: v[2], g: !!msg.g });
+        const ts = Number(msg.ts) || 0;
+        (b.puppet as Puppet).clock.got(ts);
+        (b.puppet as Puppet).push({ t: ts, x: pp[0], y: pp[1], z: pp[2], yaw: msg.y as number, pitch: msg.pi as number, crouch: msg.c as number, vx: v[0], vy: v[1], vz: v[2], g: !!msg.g });
         (b.puppet as Puppet).reloading = !!msg.r;
         b.hand = HANDS[msg.h as number] ?? 'gun';
         b.current = msg.w && b.hasRifle ? 'rifle' : 'pistol';

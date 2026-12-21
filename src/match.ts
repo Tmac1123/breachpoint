@@ -169,7 +169,7 @@ export class Match {
     const me = mp?.roster.find((r) => r.nid === mp.you);
     const side = me ? me.team : this.mode.id === 'practice' ? 'attack' : settings.side;
     const look = agentDef(side === 'attack' ? settings.agentA : settings.agentD, side);
-    this.player = new Player(aspect, side, look.tint);
+    this.player = new Player(aspect, side, look.gloves);
     this.player.setKnifeSkin(settings.knifeSkin);
     this.applySettings(settings);
     this.nades = new Grenades(scene, fx.particles);

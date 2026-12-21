@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Agent } from './agent';
 import type { NadeId } from './economy';
 import type { World } from './physics';
@@ -28,41 +29,86 @@ const FCELL = 0.75; // fire cell size
 const FIRE_CELLS = 26;
 const key = (ix: number, iy: number, iz: number) => ((ix + 64) * 128 + (iy + 64)) * 128 + (iz + 64);
 
-// shared look for grenades in the world and in hand
-let parts: Record<string, THREE.Mesh> | null = null;
-function nadeParts() {
-  if (parts) return parts;
-  const std = (color: number, roughness = 0.55, metalness = 0.3) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
-  const spoon = std(0x9aa0a6, 0.35, 0.8);
-  const m = (g: THREE.BufferGeometry, mat: THREE.Material, y = 0) => { const x = new THREE.Mesh(g, mat); x.position.y = y; return x; };
-  parts = {
-    heBody: m(new THREE.SphereGeometry(0.06, 14, 10), std(0x4b5536, 0.7, 0.1)),
-    heTop: m(new THREE.CylinderGeometry(0.02, 0.024, 0.04, 10), spoon, 0.065),
-    flashBody: m(new THREE.CylinderGeometry(0.038, 0.038, 0.13, 14), std(0x7f8790, 0.4, 0.6)),
-    flashBand: m(new THREE.CylinderGeometry(0.039, 0.039, 0.025, 14), std(0x2a6cd6, 0.5, 0.2), 0.03),
-    smokeBody: m(new THREE.CylinderGeometry(0.044, 0.044, 0.14, 14), std(0x55624a, 0.75, 0.1)),
-    smokeBand: m(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 14), std(0xe3dccb, 0.8, 0), 0.02),
-    top: m(new THREE.CylinderGeometry(0.018, 0.022, 0.035, 10), spoon, 0.085),
-    bottle: m(new THREE.CylinderGeometry(0.042, 0.046, 0.13, 14), new THREE.MeshStandardMaterial({ color: 0x7a4718, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 })),
-    neck: m(new THREE.CylinderGeometry(0.014, 0.03, 0.07, 10), new THREE.MeshStandardMaterial({ color: 0x7a4718, roughness: 0.15, transparent: true, opacity: 0.85 }), 0.095),
-    rag: m(new THREE.CylinderGeometry(0.018, 0.012, 0.05, 6), std(0xd8ccb0, 0.95, 0), 0.15),
+// shared look for grenades in the world and in hand: each type is two or three merged meshes
+// (paint, metal, glass) with the colours baked into the vertices
+type NadeLook = { geo: THREE.BufferGeometry; mat: THREE.Material }[];
+let looks: Record<NadeId, NadeLook> | null = null;
+
+function nadeLooks(): Record<NadeId, NadeLook> {
+  if (looks) return looks;
+  const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.1 });
+  const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.75 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x6b3b12, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.72 });
+  const liquid = new THREE.MeshStandardMaterial({ color: 0xb8701c, roughness: 0.3, emissive: 0x3a1c04, emissiveIntensity: 0.6 });
+  const tint = (g: THREE.BufferGeometry, hex: number) => {
+    const c = new THREE.Color(hex), n = g.getAttribute('position').count, a = new Float32Array(n * 3);
+    for (let k = 0; k < n; k++) { a[k * 3] = c.r; a[k * 3 + 1] = c.g; a[k * 3 + 2] = c.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    const out = g.index ? g.toNonIndexed() : g;
+    out.deleteAttribute('uv');
+    return out;
   };
-  return parts;
+  /** Turned part: [radius, height] pairs from bottom to top. */
+  const lathe = (pts: [number, number][], hex: number, seg = 28) => tint(new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg), hex);
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, hex: number, rx = 0) => tint(new THREE.BoxGeometry(w, h, d).rotateX(rx).translate(x, y, z), hex);
+  const STEEL = 0x8d9298, DARK = 0x33363a;
+  /** Fuse head, safety lever running down the body, pin and pull ring. `y` is the top of the body, `r` its radius. */
+  const fuse = (y: number, r: number, drop: number) => [
+    lathe([[0, y - 0.004], [0.017, y - 0.004], [0.017, y + 0.008], [0.0125, y + 0.011], [0.0125, y + 0.022], [0.0105, y + 0.027], [0, y + 0.027]], DARK, 18),
+    box(0.012, 0.0022, 0.030, 0, y + 0.0275, 0.010, STEEL),
+    box(0.012, 0.0022, Math.max(0.012, r - 0.006), 0, y + 0.018, 0.018 + r * 0.32, STEEL, 0.75),
+    box(0.012, drop, 0.0022, 0, y + 0.008 - drop / 2, r + 0.0065, STEEL),
+    tint(new THREE.CylinderGeometry(0.0014, 0.0014, 0.034, 6).rotateZ(Math.PI / 2).translate(-0.004, y + 0.016, 0.004), STEEL),
+    tint(new THREE.TorusGeometry(0.0115, 0.0012, 6, 22).rotateY(0.5).translate(-0.024, y + 0.008, 0.004), STEEL),
+  ];
+  const merge = (l: THREE.BufferGeometry[], mat: THREE.Material) => ({ geo: mergeGeometries(l)!, mat });
+  const can = (r: number, h: number, body: number, band: number, bandY: number, bandH: number, holes: boolean): NadeLook => {
+    const y = h / 2, b = 0.0035;
+    const p = [
+      lathe([[0, -y], [r - b, -y], [r, -y + b], [r, -y + 0.009], [r - 0.0018, -y + 0.011], [r - 0.0018, y - 0.011], [r, y - 0.009], [r, y - b], [r - b, y], [0, y]], body),
+      lathe([[r - 0.0012, bandY - bandH / 2], [r - 0.0008, bandY - bandH / 2], [r - 0.0008, bandY + bandH / 2], [r - 0.0012, bandY + bandH / 2]], band),
+    ];
+    // vent holes: two rows round the can
+    if (holes) for (let row = 0; row < 2; row++) for (let k = 0; k < 8; k++) {
+      const a = ((k + row * 0.5) / 8) * Math.PI * 2;
+      p.push(tint(new THREE.CylinderGeometry(0.0046, 0.0046, 0.002, 10).rotateX(Math.PI / 2).translate(0, (row ? -1 : 1) * h * 0.27, r - 0.0014).rotateY(a), 0x0d0e10));
+    }
+    return [merge(p, paint), merge(fuse(y, r, h * 0.72), metal)];
+  };
+  // frag: an egg with a rolled seam and a lettered band
+  const egg: [number, number][] = [];
+  for (let k = 0; k <= 22; k++) {
+    const a = -Math.PI / 2 + (k / 22) * (Math.PI * 0.90), seam = Math.abs(k - 11) === 0 ? 0.0016 : 0;
+    egg.push([Math.max(0, Math.cos(a) * 0.043 + seam), Math.sin(a) * 0.052]);
+  }
+  looks = {
+    he: [merge([lathe(egg, 0x4a5233, 32), lathe([[0.0385, 0.022], [0.0392, 0.022], [0.0372, 0.027], [0.0365, 0.027]], 0xc8a53a, 32)], paint), merge(fuse(0.049, 0.043, 0.066), metal)],
+    flash: can(0.031, 0.112, 0x767d84, 0x2f6fc4, 0.006, 0.016, true),
+    smoke: can(0.036, 0.122, 0x4f5a45, 0xd9d2bf, 0.014, 0.022, false),
+    molotov: [
+      { geo: new THREE.LatheGeometry([[0, -0.075], [0.032, -0.075], [0.036, -0.071], [0.036, 0.012], [0.033, 0.026], [0.018, 0.046], [0.0125, 0.056], [0.0125, 0.082], [0.0148, 0.084], [0.0148, 0.092], [0.012, 0.094]].map(([r, y]) => new THREE.Vector2(r, y)), 28), mat: glass },
+      { geo: new THREE.LatheGeometry([[0, -0.070], [0.0325, -0.070], [0.0325, 0.004], [0, 0.004]].map(([r, y]) => new THREE.Vector2(r, y)), 24), mat: liquid },
+      merge([
+        lathe([[0.0368, -0.048], [0.0372, -0.046], [0.0372, -0.008], [0.0368, -0.006]], 0xcabf9f, 28),
+        lathe([[0.004, 0.060], [0.0115, 0.075], [0.0120, 0.094], [0.0175, 0.101], [0.0140, 0.112], [0.0185, 0.122], [0.0090, 0.135], [0, 0.137]], 0xb9ab8c, 9),
+        box(0.017, 0.040, 0.0025, 0.0125, 0.084, 0.012, 0xa99b7c, 0.22),
+        box(0.014, 0.030, 0.0025, -0.010, 0.088, 0.013, 0xb9ab8c, 0.3),
+      ], paint),
+    ],
+  };
+  return looks;
 }
 
 /** A grenade model (about 0.15 m tall, origin at its middle). */
 export function nadeMesh(type: NadeId) {
-  const P = nadeParts();
   const g = new THREE.Group();
-  const add = (...k: string[]) => k.forEach((n) => g.add(P[n].clone()));
-  if (type === 'he') add('heBody', 'heTop');
-  else if (type === 'flash') add('flashBody', 'flashBand', 'top');
-  else if (type === 'smoke') add('smokeBody', 'smokeBand', 'top');
-  else add('bottle', 'neck', 'rag');
-  g.traverse((o) => (o.castShadow = true));
+  for (const { geo, mat } of nadeLooks()[type]) {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = m.receiveShadow = true;
+    g.add(m);
+  }
   return g;
 }
-
 
 /** Thrown grenades, smoke clouds and fire patches. Rules (damage, blinding) live in the match. */
 export class Grenades {

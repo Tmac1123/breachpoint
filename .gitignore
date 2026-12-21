@@ -2,5 +2,3 @@ node_modules
 dist
 dist-artifact
 
-# Unity Asset Store arms (licence: no raw redistribution); rebuild with tools/fphands-asset.mjs
-public/models/fphands.glb

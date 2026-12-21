@@ -435,6 +435,14 @@ export class ShadowCache {
     r.setRenderTarget(prev);
   }
 
+  /** The graphics context was lost and is back: redraw the cached town. */
+  reset() {
+    this.cache?.dispose();
+    this.cache = null;
+    this.primed = false;
+    this.dirty = true;
+  }
+
   dispose() {
     this.cache?.dispose();
     this.copyMat.dispose();

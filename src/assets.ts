@@ -9,11 +9,9 @@ import type { GunId } from './weapons';
 export const MODEL_FILES = {
   soldier: 'models/soldier.glb', // defenders' character + every soldier animation
   soldierAttack: 'models/soldier_attack.glb', // attackers' character (mesh only, same Mixamo rig)
+  gloves: 'models/gloves.glb', // first-person gloves and sleeves, our own model (tools/gloves-asset.py)
   knife: 'models/knife_karambit.glb', // karambit (Tyler's model); finishes are models/knife/<skin>_{blade,handle}.webp
 } as const;
-
-/** First-person gloved arms (Unity Asset Store pack Tyler owns). Optional: the game falls back to the soldier's own arms. */
-export const FPHANDS_FILE = 'models/fphands.glb';
 
 /**
  * Guns: RETROFLESHED Arsenal 128 (see CREDITS.md), cut down by the asset
@@ -58,7 +56,7 @@ export interface LoadedModels {
   knife: GLTF;
   guns: Record<GunId, LoadedGun>;
   props: Record<PropId, THREE.Object3D>;
-  fpHands: GLTF | null;
+  gloves: GLTF;
 }
 
 let loaded: LoadedModels | null = null;
@@ -133,7 +131,7 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
     return { name: 'img_textures' };
   });
   const gunUrls = GUN_IDS.flatMap((id) => [GUN_FILES[id].near, GUN_FILES[id].far]);
-  const urls = [...Object.values(MODEL_FILES), ...gunUrls, ...Object.values(PROP_FILES), FPHANDS_FILE];
+  const urls = [...Object.values(MODEL_FILES), ...gunUrls, ...Object.values(PROP_FILES)];
   let done = 0;
   const get = (u: string) =>
     (__MODEL_EXT__ === '.json' ? loadJsonModel(loader, u) : loader.loadAsync(new URL(u, document.baseURI).href)).then((g) => {
@@ -147,15 +145,14 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
     get(MODEL_FILES.knife),
     Promise.all(gunUrls.map(get)),
     Promise.all(propIds.map((id) => get(PROP_FILES[id]))),
-    // optional: licensed first-person arms, not in the public repo (tools/fphands-asset.mjs)
-    get(FPHANDS_FILE).catch(() => { onProgress?.(++done, urls.length); return null; }),
-  ]).then(([soldier, soldierAttack, knife, gunG, propG, fpHands]) => {
+    get(MODEL_FILES.gloves),
+  ]).then(([soldier, soldierAttack, knife, gunG, propG, gloves]) => {
     const guns = Object.fromEntries(GUN_IDS.map((id, i) => {
       const near = fitGun(gunG[i * 2]), far = fitGun(gunG[i * 2 + 1]);
       return [id, { near: near.g, far: far.g, muzzle: near.muzzle }];
     })) as Record<GunId, LoadedGun>;
     const props = Object.fromEntries(propIds.map((id, i) => [id, propG[i].scene])) as unknown as Record<PropId, THREE.Object3D>;
-    loaded = { soldier, soldierAttack, knife, guns, props, fpHands };
+    loaded = { soldier, soldierAttack, knife, guns, props, gloves };
     return loaded;
   });
   pending.catch(() => (pending = null));

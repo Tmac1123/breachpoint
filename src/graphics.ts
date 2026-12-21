@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { FastGTAOPass, FoldedBloomPass, GradedOutputPass, ShadowCache } from './post';
@@ -131,11 +132,6 @@ function skyDome(desat = 0): THREE.Mesh {
   return s;
 }
 
-/**
- * Owns the renderer, lighting, sky, post effects and dynamic resolution.
- * Dynamic resolution lowers the render scale when frames get slow (busy firefights)
- * and raises it again when there is headroom.
- */
 const SanitizeShader = {
   uniforms: { tDiffuse: { value: null } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -147,6 +143,60 @@ const SanitizeShader = {
     }`,
 };
 
+/**
+ * The first-person hands and gun, drawn into the world's HDR buffer after the AO: they get the
+ * same bloom, colour grade, anti-aliasing and sharpening as the world, instead of being pasted
+ * over the finished frame with raw edges.
+ */
+class OverlayPass extends Pass {
+  view: { scene: THREE.Scene; camera: THREE.Camera } | null = null;
+  constructor() { super(); this.needsSwap = false; }
+  override render(r: THREE.WebGLRenderer, _w: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+    if (!this.view) return;
+    r.setRenderTarget(readBuffer);
+    r.clearDepth();
+    r.shadowMap.needsUpdate = this.shadows;
+    r.render(this.view.scene, this.view.camera);
+  }
+  shadows = true;
+}
+
+/**
+ * What auto quality gives up, in order, when the graphics card can't keep up. Each step is instant
+ * (nothing is recompiled or reloaded). `res` multiplies the screen's own resolution.
+ */
+interface Step { res: number; ao: boolean; bloom: boolean; aa: boolean; sharpen: boolean; vmShadow: boolean }
+const STEPS: Step[] = [
+  { res: 1, ao: true, bloom: true, aa: true, sharpen: true, vmShadow: true },
+  { res: 1, ao: false, bloom: true, aa: true, sharpen: true, vmShadow: true },
+  { res: 0.85, ao: false, bloom: true, aa: true, sharpen: true, vmShadow: false },
+  { res: 0.72, ao: false, bloom: false, aa: true, sharpen: true, vmShadow: false },
+  { res: 0.6, ao: false, bloom: false, aa: true, sharpen: false, vmShadow: false },
+  { res: 0.48, ao: false, bloom: false, aa: false, sharpen: false, vmShadow: false },
+];
+
+/** The graphics card's name as the browser reports it ('' when hidden). */
+export function gpuName(gl: WebGL2RenderingContext) {
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+  } catch { return ''; }
+}
+/** Chrome draws without the graphics card at all: every game crawls until that's switched back on. */
+export const isSoftwareGpu = (name: string) => /swiftshader|llvmpipe|software|basic render/i.test(name);
+/** First guess before anything is measured: integrated graphics start a step or two down. */
+function guessStep(name: string) {
+  if (isSoftwareGpu(name)) return 5;
+  if (/intel.*(hd graphics|uhd)|mali|adreno|powervr|videocore/i.test(name)) return 3;
+  if (/intel.*iris|vega|radeon\(tm\) graphics|radeon graphics|geforce (mx|gt|9\d\dm|8\d\dm)/i.test(name)) return 1;
+  return 0;
+}
+const STEP_KEY = 'bp.autostep.v1';
+
+/**
+ * Owns the renderer, lighting, sky, post effects and auto quality, which gives up detail when the
+ * graphics card can't keep up and brings it back when there is headroom.
+ */
 export class Graphics {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
@@ -154,8 +204,18 @@ export class Graphics {
   hemi: THREE.HemisphereLight;
   preset: Preset = PRESETS.high;
   quality: Quality | null = null;
-  autoRes = true;
+  private autoOn = true;
   scale = 1; // dynamic resolution factor 0.55..1
+  /** Auto quality: how far down STEPS we are (0 = everything the settings ask for). */
+  step = 0;
+  readonly gpu: string;
+  readonly software: boolean;
+  private overlayPass: OverlayPass | null = null;
+  private guardPass: ShaderPass | null = null;
+  private smaaPass: SMAAPass | null = null;
+  private bloomPass: FoldedBloomPass | null = null;
+  /** The browser lost the graphics card (driver reset, sleep) and got it back. */
+  onContext: ((lost: boolean) => void) | null = null;
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
   private aoPass: FastGTAOPass | null = null;
@@ -163,6 +223,9 @@ export class Graphics {
   private outPass: GradedOutputPass | null = null;
   look: Look = { ...LOOK };
   private envScene = new THREE.Scene();
+  private envDome = skyDome(0.6);
+  /** Sky lighting for the first-person hands and gun. */
+  vmEnv: THREE.Texture | null = null;
   private frameTimes: number[] = [];
   private resT = 0;
   private camera: THREE.Camera = new THREE.PerspectiveCamera();
@@ -176,6 +239,18 @@ export class Graphics {
     const ctxAttrs = { alpha: false, antialias: false, depth: true, stencil: false, powerPreference: 'high-performance', desynchronized: lowLatency, premultipliedAlpha: true, preserveDrawingBuffer: false } as WebGLContextAttributes;
     const context = canvas.getContext('webgl2', ctxAttrs) ?? undefined;
     this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: false, powerPreference: 'high-performance', stencil: false });
+    this.gpu = gpuName(this.renderer.getContext() as WebGL2RenderingContext);
+    this.software = isSoftwareGpu(this.gpu);
+    this.step = this.savedStep();
+    // three.js re-uploads its own textures and buffers after a lost context; the shadow cache, sky
+    // lighting and post buffers are ours to rebuild
+    canvas.addEventListener('webglcontextlost', () => this.onContext?.(true));
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.shadows.reset();
+      this.applyLook({ zen: this.look.zen });
+      if (this.quality) this.setQuality(this.quality);
+      this.onContext?.(false);
+    });
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.autoClear = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -185,7 +260,7 @@ export class Graphics {
 
     const s = this.scene;
     s.add(skyDome());
-    this.envScene.add(skyDome(0.6));
+    this.envScene.add(this.envDome);
     s.fog = new THREE.Fog(0xcfcfc8, 140, 520);
 
     this.hemi = new THREE.HemisphereLight(0xdde6ef, 0xc8a274, 0.9); // warm bounce off the sandy ground
@@ -216,8 +291,15 @@ export class Graphics {
       const old = this.scene.environment;
       this.scene.environment = pm.fromScene(this.envScene, 0.02).texture;
       old?.dispose();
+      // the hands and gun get a nearly neutral copy: dark steel right by the eye mirrored so much
+      // blue sky that every gun looked navy
+      const dome = this.envDome.material as THREE.ShaderMaterial, keep = dome.uniforms.uDesat.value as number;
+      dome.uniforms.uDesat.value = 0.88;
+      this.vmEnv?.dispose();
+      this.vmEnv = pm.fromScene(this.envScene, 0.01).texture;
+      dome.uniforms.uDesat.value = keep;
       pm.dispose();
-      this.onEnv?.(this.scene.environment);
+      this.onEnv?.(this.vmEnv);
     }
     this.scene.environmentIntensity = L.envI;
     this.outPass?.setLook(L);
@@ -272,13 +354,50 @@ export class Graphics {
     });
     this.scale = 1;
     this.buildComposer();
+    this.applyStep();
     this.resize(true);
+  }
+
+  private savedStep() {
+    try {
+      const j = JSON.parse(localStorage.getItem(STEP_KEY) ?? 'null') as { gpu: string; step: number } | null;
+      if (j && j.gpu === this.gpu && j.step >= 0 && j.step < STEPS.length) return j.step;
+    } catch { /* blocked or broken storage */ }
+    return guessStep(this.gpu);
+  }
+  private get auto() { return this.autoRes && this.opts.renderScale >= 1; }
+  private get cur() { return STEPS[this.auto ? this.step : 0]; }
+  /** Switch auto quality on or off (off: exactly what the settings say, whatever the frame rate). */
+  get autoRes() { return this.autoOn; }
+  set autoRes(on: boolean) {
+    this.autoOn = on;
+    this.applyStep();
+    this.resize();
+  }
+  /** Turn passes on or off for the current step; costs nothing but the switch. */
+  private applyStep() {
+    const s = this.cur;
+    if (this.aoPass) this.aoPass.enabled = s.ao;
+    if (this.guardPass) this.guardPass.enabled = !this.aoPass?.enabled;
+    if (this.bloomPass) this.bloomPass.enabled = s.bloom;
+    if (this.smaaPass) this.smaaPass.enabled = s.aa;
+    if (this.sharpenPass) this.sharpenPass.enabled = s.sharpen;
+    if (this.overlayPass) this.overlayPass.shadows = s.vmShadow;
+  }
+  private setStep(n: number) {
+    n = Math.max(0, Math.min(STEPS.length - 1, n));
+    if (n === this.step) return;
+    this.step = n;
+    try { localStorage.setItem(STEP_KEY, JSON.stringify({ gpu: this.gpu, step: n })); } catch { /* blocked storage */ }
+    this.applyStep();
+    this.resize();
   }
 
   private buildComposer() {
     this.composer?.dispose();
     this.composer = null;
     this.aoPass = null;
+    this.overlayPass = null; this.guardPass = null; this.smaaPass = null; this.bloomPass = null; this.sharpenPass = null;
     if (!this.preset.post) return;
     // the scene targets carry a depth texture: the AO reads the depth the main pass drew
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(1, 1) });
@@ -296,11 +415,13 @@ export class Graphics {
       // also clamps NaN/Inf (see below), so no separate guard pass
       c.addPass(ao);
       this.aoPass = ao;
-    } else {
-      // NaN/Inf guard: one bad pixel (a very bright light right next to a wall overflows half floats)
-      // would otherwise be smeared by bloom into a black box
-      c.addPass(new ShaderPass(SanitizeShader));
     }
+    // NaN/Inf guard: one bad pixel (a very bright light right next to a wall overflows half floats)
+    // would otherwise be smeared by bloom into a black box. The AO pass does this itself when it runs.
+    this.guardPass = new ShaderPass(SanitizeShader);
+    c.addPass(this.guardPass);
+    this.overlayPass = new OverlayPass();
+    c.addPass(this.overlayPass);
     // bloom only on what is brighter than sunlit plaster (lamps, muzzle flashes, fire, flashbangs):
     // a low threshold made every sunny wall glow, which read as blur at a distance
     const out = new GradedOutputPass();
@@ -309,11 +430,11 @@ export class Graphics {
     if (this.preset.bloom) {
       out.bloom = new FoldedBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.45, 2.2);
       c.addPass(out.bloom);
+      this.bloomPass = out.bloom;
     }
     // bloom add, tone mapping, sRGB and the colour grade in one pass
     c.addPass(out);
-    if (this.opts.aa) c.addPass(new SMAAPass(innerWidth, innerHeight));
-    this.sharpenPass = null;
+    if (this.opts.aa) c.addPass((this.smaaPass = new SMAAPass(innerWidth, innerHeight)));
     if (this.opts.sharpen > 0) {
       const sp = new ShaderPass(SharpenShader);
       sp.uniforms.uAmount.value = this.opts.sharpen;
@@ -324,15 +445,19 @@ export class Graphics {
   }
 
   /**
-   * Render resolution in device pixels per CSS pixel. High presets supersample (up to 1.5x);
-   * auto resolution only trims that and never drops below native, because going lower
-   * is what made far-away detail smear on laptops. A fixed render scale below 100% overrides it.
+   * Render resolution in device pixels per CSS pixel. High presets supersample (up to 1.5x). Auto
+   * quality first trims that, then (only on graphics cards that still can't keep up) goes below the
+   * screen's resolution, because a slightly soft picture beats a slideshow. A fixed render scale
+   * below 100% overrides it.
    */
   private ratio() {
     const dpr = devicePixelRatio || 1;
     if (this.opts.renderScale < 1) return dpr * this.opts.renderScale;
     const top = Math.max(dpr, Math.min(dpr * 1.5, this.preset.maxRatio));
-    return Math.max(dpr, top * this.scale);
+    if (!this.auto || this.step === 0) return Math.max(dpr, top * this.scale);
+    // on high-density screens the picture stays sharp at one pixel per CSS pixel, so go there quicker
+    const s = this.cur.res;
+    return s === 1 ? dpr : Math.max(0.45, dpr > 1 ? Math.min(dpr * s, 1.5 * s) : s);
   }
 
   private sizeKey = '';
@@ -359,21 +484,27 @@ export class Graphics {
   private vsync: number[] = [];
   private probeT = 0;
   private probeWait = 20;
+  private cpuTimes: number[] = [];
+  private stuck = 0;
+  private before = 0;
   /**
-   * Measure frame time and adjust the supersampling. Call once per frame with real dt.
-   * Lowers it when frames run slow (p75 under 50 fps) or when frames keep missing the display's
-   * refresh (with vsync a frame that takes 18 ms shows for 33 ms: a stutter that the p75 alone
-   * didn't see). Never drops below native. After a calm spell it tries one step back up; if that
-   * stutters again it waits twice as long before the next try.
+   * Measure frame time and adjust the picture to it. Call once per frame with the real frame time
+   * and how much of it the game's own code took (seconds).
+   * First it trims the supersampling, then walks down STEPS. After a calm spell it tries one step
+   * back up; if that stutters it goes back and waits twice as long before the next try. When the
+   * game code itself is the slow part, or two steps down didn't help, fewer pixels can't fix it,
+   * so the picture is left alone.
    */
-  adapt(dt: number) {
-    if (!this.autoRes || this.opts.renderScale < 1) return;
+  adapt(dt: number, cpu = 0) {
+    if (!this.auto || dt > 0.6) return; // over half a second: the tab was away or something loaded
     this.frameTimes.push(dt);
+    this.cpuTimes.push(cpu);
     this.resT += dt;
-    if (this.resT < 1.2) return;
+    if (this.resT < 1.2 || this.frameTimes.length < 6) return;
     const sorted = this.frameTimes.slice().sort((a, b) => a - b);
     const n = sorted.length;
-    const p75 = sorted[Math.floor(n * 0.75)];
+    const p50 = sorted[Math.floor(n * 0.5)], p75 = sorted[Math.floor(n * 0.75)];
+    const cpu50 = this.cpuTimes.sort((a, b) => a - b)[Math.floor(n * 0.5)];
     // refresh interval: the quickest typical frame over the last ~10 s
     this.vsync.push(sorted[Math.floor(n * 0.1)]);
     if (this.vsync.length > 8) this.vsync.shift();
@@ -382,25 +513,35 @@ export class Graphics {
     for (const t of sorted) if (t > refresh * 1.5 + 0.002) miss++;
     const missing = miss / n > 0.06;
     this.frameTimes.length = 0;
+    this.cpuTimes.length = 0;
     const span = this.resT;
     this.resT = 0;
     const dpr = devicePixelRatio || 1, top = Math.max(dpr, Math.min(dpr * 1.5, this.preset.maxRatio));
-    const floor = Math.max(0.5, dpr / top); // below this the ratio is clamped to native anyway
-    let next = this.scale;
-    if (p75 > 1 / 50 || missing) {
-      next = Math.max(floor, this.scale - (p75 > 1 / 30 ? 0.15 : 0.08));
-      if (this.probeT < 0) this.probeWait = Math.min(320, this.probeWait * 2); // the last step up didn't hold
+    const floor = dpr / top; // below this the ratio is clamped to native anyway
+    const slow = p75 > 1 / 50;
+    if (slow && cpu50 > p50 * 0.75) return; // the processor is the limit, not the graphics card
+    if (this.probeT < 0 && (slow || missing)) this.probeWait = Math.min(600, this.probeWait * 2); // the last step up didn't hold
+    if ((slow || missing) && this.step === 0 && this.scale > floor + 0.001) {
+      this.scale = Math.max(floor, this.scale - (p75 > 1 / 30 ? 0.34 : 0.1));
       this.probeT = 0;
-    } else if (this.scale < 1) {
-      if (p75 < 1 / 75) next = Math.min(1, this.scale + 0.05);
-      else if ((this.probeT += span) > this.probeWait) {
-        next = Math.min(1, this.scale + 0.05);
-        this.probeT = -10; // on trial for 10 s
-      }
-    }
-    if (next !== this.scale) {
-      this.scale = next;
       this.resize();
+    } else if (slow || miss / n > 0.3) {
+      // did the last step down buy anything? twice without a gain: stop giving things up
+      if (this.before) this.stuck = p50 > this.before * 0.93 ? this.stuck + 1 : 0;
+      this.before = p50;
+      this.probeT = 0;
+      if (this.stuck < 2) this.setStep(this.step + (p75 > 1 / 22 ? 2 : 1));
+    } else {
+      this.before = 0;
+      this.stuck = 0;
+      if (this.step > 0 || this.scale < 1) {
+        const easy = p75 < 1 / 100;
+        if ((this.probeT += span) > (easy ? 5 : this.probeWait * (this.step > 0 ? 2 : 1))) {
+          this.probeT = -10; // on trial for 10 s
+          if (this.step > 0) { this.scale = this.step === 1 ? floor : 1; this.setStep(this.step - 1); }
+          else { this.scale = Math.min(1, this.scale + 0.08); this.resize(); }
+        }
+      }
     }
   }
 
@@ -416,6 +557,7 @@ export class Graphics {
         this.renderPass.camera = camera;
         if (this.aoPass) this.aoPass.camera = camera;
       }
+      if (this.overlayPass) { this.overlayPass.view = overlay ?? null; overlay = undefined; }
       this.composer.render();
     } else {
       r.render(this.scene, camera);
@@ -426,9 +568,27 @@ export class Graphics {
     }
   }
 
-  /** Compile shaders up front so the first shot or first bot on screen doesn't stutter. */
-  warmup(camera: THREE.Camera, extra?: THREE.Scene) {
-    this.renderer.compile(this.scene, camera);
-    if (extra) this.renderer.compile(extra, camera);
+  /**
+   * Compile every shader and upload every texture up front, so the first shot, smoke or weapon
+   * switch in a match doesn't stall. Shaders depend on what they draw into, so this has to run
+   * with the post chain's buffer bound (compiling for the screen would build the wrong ones).
+   */
+  warmup(camera: THREE.Camera, extra?: THREE.Scene, extraCamera?: THREE.Camera) {
+    const r = this.renderer, prev = r.getRenderTarget();
+    r.setRenderTarget(this.composer ? this.composer.renderTarget1 : null);
+    r.compile(this.scene, camera);
+    if (extra) r.compile(extra, extraCamera ?? camera);
+    r.setRenderTarget(prev);
+    const seen = new Set<THREE.Texture>();
+    for (const root of extra ? [this.scene, extra] : [this.scene]) root.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (!m) return;
+      for (const mm of [m].flat()) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'alphaMap', 'emissiveMap'] as const) {
+        const t = (mm as THREE.MeshStandardMaterial)[k];
+        if (!t || seen.has(t) || !t.image || (t.image as { complete?: boolean }).complete === false) continue;
+        seen.add(t);
+        r.initTexture(t);
+      }
+    });
   }
 }

@@ -5,7 +5,7 @@ import { KNIFE_SKINS, type KnifeSkin } from './skins';
 import { Sfx } from './audio';
 import { Ambient } from './ambient';
 import { Effects } from './effects';
-import { Graphics, Quality, SUN_DIR } from './graphics';
+import { Graphics, Quality } from './graphics';
 import { Hud } from './hud';
 import { Input } from './input';
 import { applySurfaces, buildMap, BuiltMap, MAPS } from './map';
@@ -117,6 +117,9 @@ gfx.opts = videoOpts();
 gfx.configure(gfx.opts);
 gfx.setQuality(settings.quality);
 gfx.autoRes = settings.autoRes;
+// playing without the graphics card is the one slowdown no setting can fix: say so, and how to turn it on
+$('gpuwarn').hidden = !gfx.software;
+gfx.onContext = (lost) => { $('gpulost').classList.toggle('on', lost); };
 setPlayerContrast(settings.playerContrast);
 const sfx = new Sfx();
 sfx.preload();
@@ -395,11 +398,10 @@ async function startMatch(mp?: MpSetup) {
   const eqd = equippedItems();
   p.setSkins(eqd, settings.knifeSkin);
   for (const [g, it] of Object.entries(eqd)) match.skinLabels[g] = inspectLabel(it!);
-  p.vmScene.environment = scene.environment;
+  p.vmScene.environment = gfx.vmEnv;
   p.vmScene.environmentIntensity = scene.environmentIntensity;
   gfx.onEnv = (t) => { if (match) match.player.vmScene.environment = t; };
-  p.vmSun.position.copy(SUN_DIR);
-  gfx.warmup(p.camera, p.vmScene);
+  gfx.warmup(p.camera, p.vmScene, p.vmCamera);
   match.onOver = (won) => {
     input.unlock();
     $('again').textContent = mpNow ? 'Back to the room' : 'Play again';
@@ -571,24 +573,29 @@ const clock = new THREE.Clock();
 let capAcc = 0, sinceFrame = 0;
 // input lag: browsers let the GPU run two or three frames behind the page, and when the GPU is the
 // bottleneck (laptops) each queued frame is another 20-40 ms between moving the mouse and seeing it.
-// A fence after each frame lets us wait (skip an animation frame) until the GPU has caught up, so the
-// view is always drawn from the newest mouse input.
+// Fences tell us how far behind it is. One unfinished frame is normal (waiting for that one too would
+// halve the frame rate on a GPU that needs 14 of every 16.7 ms); with two, skip this animation frame
+// so the view is drawn from the newest mouse input instead of joining a queue.
 const gl2 = gfx.renderer.getContext() as WebGL2RenderingContext;
-let gpuFence: WebGLSync | null = null, fenceWait = 0;
+const fences: WebGLSync[] = [];
+let fenceWait = 0;
 function gpuBusy() {
-  if (!gpuFence || !settings.reduceLag || typeof gl2.fenceSync !== 'function') return false;
-  if (gl2.getSyncParameter(gpuFence, gl2.SYNC_STATUS) !== gl2.SIGNALED && ++fenceWait < 4) return true;
-  gl2.deleteSync(gpuFence);
-  gpuFence = null;
+  if (!settings.reduceLag || typeof gl2.fenceSync !== 'function') return false;
+  while (fences.length && gl2.getSyncParameter(fences[0], gl2.SYNC_STATUS) !== gl2.UNSIGNALED) gl2.deleteSync(fences.shift()!);
+  if (fences.length < 2) { fenceWait = 0; return false; }
+  if (++fenceWait < 6) return true;
+  while (fences.length) gl2.deleteSync(fences.pop()!);
   fenceWait = 0;
   return false;
 }
 function fenceFrame() {
   if (!settings.reduceLag || typeof gl2.fenceSync !== 'function') return;
-  if (gpuFence) gl2.deleteSync(gpuFence);
-  gpuFence = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  const f = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (f) fences.push(f);
   gl2.flush();
 }
+/** Longest game step (s). A slower frame runs several, so a slow computer still plays at full speed. */
+const MAX_STEP = 0.04;
 function frame() {
   requestAnimationFrame(frame);
   // frame rate limit (fps_max): skip animation frames until enough time has passed
@@ -601,20 +608,25 @@ function frame() {
     // keep the remainder: resetting to 0 made a 60 cap on a 144 Hz screen run at 48
     capAcc = Math.min(capAcc - step, step);
   } else capAcc = 0;
-  if (match && gpuBusy()) return;
+  if (gpuBusy()) return;
   const raw = sinceFrame;
   sinceFrame = 0;
-  const dt = Math.min(0.05, raw);
+  const dt = Math.min(0.2, raw);
+  const started = performance.now();
   tickLoading(dt);
   map?.tick(dt);
   if (match) {
     if (host.style.opacity !== '1') host.style.opacity = '1';
     lastFrameAt = performance.now();
     if (!paused || match.net) {
-      match.update(dt, input);
+      const steps = Math.ceil(dt / MAX_STEP - 1e-6) || 1;
+      for (let i = 0; i < steps && match; i++) {
+        match.update(dt / steps, input);
+        if (i < steps - 1) input.endFrame(); // a key press or mouse move counts once
+      }
+      if (!match) { input.endFrame(); return; }
       ambient?.update(dt, match.player.camera, match.agents, true);
       fx?.update(dt, match.player.camera.position);
-      gfx.adapt(raw);
     }
     hud?.frame(dt);
     const p = match.player;
@@ -622,6 +634,7 @@ function frame() {
     gfx.render(view.camera, view.vm ? { scene: p.vmScene, camera: p.vmCamera } : undefined);
     fenceFrame();
     match.afterRender();
+    if (!paused || match.net) gfx.adapt(raw, (performance.now() - started) / 1000);
   } else {
     // slow street-level dollies along the attack lanes into each site, like a match intro
     menuT += dt;
@@ -641,6 +654,8 @@ function frame() {
     ambient?.update(dt, menuCam, [], false);
     fx?.update(dt, menuCam.position);
     gfx.render(menuCam);
+    fenceFrame();
+    if (!load.on && !document.hidden) gfx.adapt(raw, (performance.now() - started) / 1000); // settle the quality before the first match
   }
   input.endFrame();
 }

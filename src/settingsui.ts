@@ -348,7 +348,7 @@ export class SettingsUI {
             { label: 'Zoom sensitivity ratio', note: 'Scoped sensitivity, as in CS2. 1 keeps the same feel per screen distance.', cs: 'zoom_sensitivity_ratio', ctl: { k: 'zoomRatio', t: 'range', min: 0.1, max: 3, step: 0.01, dec: 2 } },
             { label: 'Raw input', note: 'Ignores the operating system\u2019s pointer speed and acceleration. Applies the next time the mouse is captured.', cs: 'm_rawinput', ctl: { k: 'rawInput', t: 'seg', opts: offOn } },
             { label: 'Invert mouse', cs: 'm_pitch', ctl: { k: 'invertY', t: 'seg', opts: yesNo } },
-            { label: 'Reduce input lag', note: 'Never lets the graphics card fall more than one frame behind your mouse. On a laptop this removes most of the delay between moving and seeing the view turn; the frame rate can drop a little.', ctl: { k: 'reduceLag', t: 'seg', opts: offOn } },
+            { label: 'Reduce input lag', note: 'Stops the graphics card from falling behind your mouse. On a laptop this removes most of the delay between moving and seeing the view turn.', ctl: { k: 'reduceLag', t: 'seg', opts: offOn } },
             { label: 'Low-latency display', note: 'Shows each frame without waiting for the browser\u2019s compositor: roughly one frame less input lag in Chrome, but the picture can tear. Applies after you reload the page.', ctl: { k: 'lowLatency', t: 'seg', opts: offOn } },
           ] },
           { title: 'Hud', rows: [
@@ -421,7 +421,7 @@ export class SettingsUI {
             { label: 'Overall preset', note: 'Sets everything below. Texture detail changes after the next map load.', ctl: { t: 'html', build: () => this.qualityPresets() } },
             { label: 'Boost player contrast', note: 'Players skip the distance haze, so far enemies stay sharp against the walls.', ctl: { k: 'playerContrast', t: 'seg', opts: offOn } },
             { label: 'Render scale', note: '100% renders at your screen\u2019s full resolution. Lower is faster but softer.', ctl: { k: 'renderScale', t: 'seg', opts: [[1, '100%'], [0.85, '85%'], [0.77, '77%'], [0.67, '67%'], [0.5, '50%']] } },
-            { label: 'Auto resolution', note: 'At 100%, trims the extra detail rendered above your screen\u2019s resolution when frames slow down. It never goes below your screen\u2019s resolution.', ctl: { k: 'autoRes', t: 'seg', opts: offOn } },
+            { label: 'Auto quality', note: 'Lowers corner shading, glow and resolution step by step when your graphics card can\u2019t keep up, and brings them back when it can. Off keeps the picture exactly as set.', ctl: { k: 'autoRes', t: 'seg', opts: offOn } },
             { label: 'Sharpening', note: 'Restores edges on far-away walls and players.', ctl: { k: 'sharpen', t: 'range', min: 0, max: 1, step: 0.05, dec: 2 } },
             { label: 'Anti-aliasing', ctl: { k: 'aa', t: 'seg', opts: [[false, 'Off'], [true, 'SMAA']] } },
             { label: 'Shadow quality', ctl: { k: 'shadows', t: 'seg', opts: [[0, 'Off'], [1, 'Low'], [2, 'Medium'], [3, 'High']] } },
