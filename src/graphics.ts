@@ -80,9 +80,12 @@ const SKY_FRAG = /* glsl */ `
     float sd = max(dot(d, sunDir), 0.);
     col += vec3(1., .92, .75) * pow(sd, 900.) * 40. + vec3(1., .85, .6) * pow(sd, 6.) * 0.25;
     vec2 p = d.xz / (d.y + 0.12) * 1.3;
-    float c = uCloud * smoothstep(0.58, 0.85, fbm(p)) * smoothstep(0.0, 0.18, d.y);
-    float lit = smoothstep(0.3, 0.8, fbm(p * 1.7 + 4.));
-    vec3 cc = mix(vec3(0.62, 0.66, 0.74), vec3(1.15, 1.12, 1.05), lit);
+    // fair-weather cumulus: ragged by a slow warp, lit on the side that faces the sun
+    p += 0.35 * vec2(n2(p * 1.1 + 7.), n2(p * 1.1 + 19.));
+    float dens = fbm(p);
+    float c = uCloud * smoothstep(0.52, 0.72, dens) * smoothstep(0.02, 0.22, d.y);
+    float lit = clamp(0.55 + (dens - fbm(p + normalize(sunDir.xz) * 0.16)) * 3.2, 0., 1.);
+    vec3 cc = mix(vec3(0.60, 0.67, 0.80), vec3(1.12, 1.09, 1.03), lit);
     col = mix(col, cc, c);
     // the copy used for image-based lighting is less blue and warmer below the horizon:
     // shade on pale stone otherwise went saturated blue (it lit soles and contact shadows blue)
@@ -110,7 +113,7 @@ export interface Look {
 }
 export const LOOK: Look = {
   // tuned against CS2 daylight reference shots: deep blue sky, hard warm sun, bright bounce light, warm ochre stone
-  zen: [0.03, 0.13, 0.52], hor: [0.36, 0.54, 0.82], cloud: 0.12,
+  zen: [0.03, 0.13, 0.52], hor: [0.36, 0.54, 0.82], cloud: 0.62,
   sun: [1, 0.95, 0.87], sunI: 4.2,
   hemiSky: [0.72, 0.8, 0.98], hemiGround: [0.55, 0.5, 0.44], hemiI: 0.85,
   envI: 0.5, fog: [0.62, 0.72, 0.86],

@@ -4,7 +4,7 @@ All third-party art in Breachpoint is CC0 (public domain). Credit isn't required
 
 | File | What | Source | License |
 |---|---|---|---|
-| `public/models/soldier.glb` | Soldier character and 10 rifle animations (idle, walk, run, strafe, crouch, fire, reload, death), simplified and packed by `tools/mixamo-asset.mjs` | Mixamo (Adobe), [mixamo.com](https://www.mixamo.com) | Mixamo terms: royalty-free use in games; not for redistribution as standalone assets |
+| `public/models/soldier.glb` | Soldier character and rifle animations (idle, eight-way walk, run and crouch, jump, fire, reload, death), simplified and packed by `tools/mixamo-asset.mjs` | Mixamo (Adobe), [mixamo.com](https://www.mixamo.com) | Mixamo terms: royalty-free use in games; not for redistribution as standalone assets |
 | `public/models/gun_*.glb` (AK-47, SCAR-L, Glock 17, Beretta M92, Desert Eagle) | From the "Arsenal 128" gun pack; LOD0 (first person) and LOD2 (bots) with textures resized to 1024px / 256px WebP | RETROFLESHED, "Arsenal: 128 FREE 3D Guns" on itch.io | Free for commercial and personal games (royalty free, per the pack page and its LICENSE.txt) |
 | `public/models/acunit.glb`, `planter.glb`, `railplanter.glb` | AC unit and stone planters, "Downtown City MegaKit" | Quaternius | CC0 |
 | `public/models/lamp.glb` | Street lamp, "Low Poly Modular Street" | Quaternius | CC0 |
@@ -19,7 +19,7 @@ All third-party art in Breachpoint is CC0 (public domain). Credit isn't required
 
 Models were trimmed and compressed with gltf-transform; textures were resized to 1K and colour-levelled.
 
-Soldier gear (helmet, goggles, vest, belt, boots), the town, textures, sky and sounds are generated in code.
+The first-person gloves and sleeves (`public/models/gloves.glb`, modelled by `tools/gloves-asset.py`), the grenades, windows, the town, textures, sky and sounds are generated in code.
 
 ## Karambit knife
 - Model and its five finish textures: supplied by Tyler (karambit.zip, author "Ilias" per the file metadata). No license file was included; finish names in game are our own (Standard, Woodland, Jade, Fang, Dusk).

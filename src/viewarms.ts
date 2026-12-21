@@ -117,7 +117,7 @@ function gunFinish(mat: THREE.MeshStandardMaterial, wood: boolean) {
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(clamp(roughnessFactor + (gn(vGunP * 90.) - 0.5) * 0.16, 0.12, 1.), 0.32, gWear); roughnessFactor = mix(roughnessFactor, 0.42, gWood);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.85, gWear) * (1. - gWood);')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, dot(reflectedLight.indirectSpecular, vec3(.3, .5, .2)) * vec3(1.02, 1., .97), 0.4);`);
+        reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, dot(reflectedLight.indirectSpecular, vec3(.3, .5, .2)) * vec3(1.02, 1., .97), 0.75);`);
   };
   const key = mat.customProgramCacheKey.bind(mat);
   mat.customProgramCacheKey = () => `${key()}|gun${wood ? 'w' : ''}`;
