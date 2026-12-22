@@ -293,7 +293,7 @@ export class NetSync {
     }
     const base = {
       t: 'sn', ts: r3(now()), k: ++this.snapK, s: STATES.indexOf(m.state), sT: r2(m.stateT), rc: r2(m.roundClock), tl: r2(Math.min(m.timeLeft, 1e6)), sc: [m.score.attack, m.score.defend], rn: m.round,
-      ch: [CSTATES.indexOf(c.state), c.carrier?.nid ?? -1, r2(c.pos.x), r2(c.pos.z), r2(c.timer), r2(c.progress), c.worker?.nid ?? -1, SITES.indexOf(c.site)],
+      ch: [CSTATES.indexOf(c.state), c.carrier?.nid ?? -1, r2(c.pos.x), r2(c.pos.z), r2(c.timer), r2(c.progress), c.worker?.nid ?? -1, SITES.indexOf(c.site), r2(c.pos.y)],
       a,
     };
     for (const b of this.puppets()) {
@@ -373,7 +373,7 @@ export class NetSync {
     const prevC = c.state, prevCarrier = c.carrier;
     c.state = CSTATES[ch[0]] ?? 'exploded';
     c.carrier = this.agent(ch[1]);
-    c.pos.set(ch[2], 0, ch[3]);
+    c.pos.set(ch[2], ch[8] ?? 0, ch[3]);
     c.timer = ch[4];
     c.progress = ch[5];
     c.worker = this.agent(ch[6]);

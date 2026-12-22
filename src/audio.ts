@@ -351,6 +351,8 @@ export class Sfx {
 
   chargeBeep() { this.beep(2200, 0.05, 0.1, 'square'); }
   planted() { this.beep(1400, 0.1, 0.15, 'square'); setTimeout(() => this.beep(1400, 0.1, 0.15, 'square'), 160); }
+  /** Someone starts on the wires. */
+  defusing() { this.beep(900, 0.06, 0.12, 'square'); setTimeout(() => this.beep(1250, 0.06, 0.12, 'square'), 110); setTimeout(() => this.beep(900, 0.06, 0.12, 'square'), 220); }
   buy() { this.beep(1200, 0.05, 0.1, 'triangle'); }
   /** Low boom from filtered noise. */
   explosion() {

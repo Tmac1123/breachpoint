@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Agent, CROUCH_DROP, EYE_DROP, HEAD_R, STAND_H, Team } from './agent';
 import { U } from './movement';
-import { angleDiff, Bot, BotCtx, DIFFICULTY } from './bot';
+import { angleDiff, Bot, BotCtx, DIFFICULTY, type Objective } from './bot';
 import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
@@ -37,6 +37,8 @@ const BUY_RADIUS = 11;
 const PLANT_TIME = 3.2;
 const DEFUSE_TIME = 10; // CS2: 10 s, 5 s with a kit
 const KIT_DEFUSE_TIME = 5;
+const DEFUSE_REACH = 1.7;
+const BLAST_RADIUS = 14;
 const CHARGE_TIME = 40;
 const END_TIME = 4.5;
 
@@ -304,7 +306,7 @@ export class Match {
     return ok;
   }
 
-  private objectiveFor(b: Bot): { x: number; z: number; r: number } | null {
+  private objectiveFor(b: Bot): Objective | null {
     if (this.mode.respawn) {
       // respawn modes: go find the nearest enemy
       let best: Agent | null = null, bd = Infinity;
@@ -328,11 +330,56 @@ export class Match {
       return null;
     }
     if (c.state === 'planted') {
-      let best: Agent | null = null, bd = Infinity;
-      for (const a of this.agents) if (a.team === 'defend' && a.alive && !a.isPlayer && !(a as Bot).puppet) { const d = a.pos.distanceToSquared(c.pos); if (d < bd) { bd = d; best = a; } }
-      return best === b ? { x: c.pos.x, z: c.pos.z, r: 0.8 } : { x: c.pos.x, z: c.pos.z, r: 6 };
+      return this.retakeFor(b);
     }
     return null;
+  }
+
+  /** Close enough to work on the planted charge (also when it sits on a crate). */
+  private canReachCharge(a: Agent) {
+    const c = this.charge;
+    return Math.hypot(a.pos.x - c.pos.x, a.pos.z - c.pos.z) < DEFUSE_REACH && Math.abs(a.pos.y - c.pos.y) < 1.8;
+  }
+
+  /** The bot picked to defuse; kept until it dies or someone is clearly better placed. */
+  private defuseBot: Bot | null = null;
+
+  /** The charge is ticking: one defender defuses, the rest cover, and everyone clears out when it can't be done in time. */
+  private retakeFor(b: Bot): Objective {
+    const c = this.charge;
+    const RUN = 5.5; // m/s on the way there, corners included
+    const time = (a: Agent) => (a.kit ? KIT_DEFUSE_TIME : DEFUSE_TIME);
+    const travel = (a: Agent) => Math.max(0, Math.hypot(a.pos.x - c.pos.x, a.pos.z - c.pos.z) - DEFUSE_REACH) / RUN;
+    const w = c.worker?.team === 'defend' && c.worker.alive ? c.worker : null;
+    const contested = this.aliveCount('attack') > 0;
+    let hopeless = false;
+    if (w && time(w) - c.progress < c.timer) {
+      // someone is on it (a bot, you or a friend) and will make it
+      this.defuseBot = w instanceof Bot && !w.puppet ? w : null;
+    } else {
+      const cost = (a: Bot) => (a.alive && !a.puppet ? travel(a) + time(a) + (a.target ? 2 : 0) : Infinity);
+      let best: Bot | null = null, bc = Infinity;
+      for (const a of this.bots) if (a.team === 'defend') { const k = cost(a); if (k < bc) { bc = k; best = a; } }
+      const cur = this.defuseBot;
+      if (!cur || cost(cur) > bc + 1.5) this.defuseBot = best;
+      hopeless = !best || travel(best) + time(best) > c.timer;
+    }
+    if (hopeless) {
+      // not enough time left for anyone: save, get out of the blast and stay out
+      const [x, z] = SPAWNS.defend[0];
+      return Math.hypot(b.pos.x - c.pos.x, b.pos.z - c.pos.z) > BLAST_RADIUS + 3
+        ? { x: b.pos.x, z: b.pos.z, r: 1, retake: true }
+        : { x, z, r: 1.5, retake: true, commit: true };
+    }
+    if (this.defuseBot !== b) return { x: c.pos.x, z: c.pos.z, r: 5, retake: true, contested, hurry: c.timer < 18 };
+    const working = w === b;
+    const left = time(b) - (working ? c.progress : 0);
+    // spare = how long a fight could last and still leave time to start the defuse over
+    const spare = c.timer - time(b) - travel(b);
+    const near = b.target ? b.target.pos.distanceTo(b.pos) : 99;
+    const covered = this.agents.some((a) => a !== b && a.team === 'defend' && a.alive && a.pos.distanceToSquared(c.pos) < 15 * 15);
+    const commit = working ? left < 1.5 || spare < 2 || (covered && near > 9 && b.health > 40) : spare < 1.5;
+    return { x: c.pos.x, z: c.pos.z, r: 0.8, reach: DEFUSE_REACH, retake: true, working, commit, contested, hurry: spare < 10 };
   }
 
   private inSite(a: Agent): Site | null {
@@ -370,7 +417,7 @@ export class Match {
         c.progress += dt;
         if (c.progress >= PLANT_TIME) {
           c.state = 'planted'; c.carrier = null; a.carrying = false;
-          c.pos.set(a.pos.x, 0, a.pos.z);
+          c.pos.set(a.pos.x, a.pos.y < 0.2 ? 0 : a.pos.y, a.pos.z); // on top of a crate, not inside it
           c.timer = CHARGE_TIME; c.progress = 0; c.worker = null; c.beepT = 0;
           earn(a, REWARD.plant);
           this.planter = a;
@@ -387,9 +434,10 @@ export class Match {
       c.timer -= dt;
       let defuser: Agent | null = null;
       for (const a of this.agents) {
-        if (a.team !== 'defend' || !a.alive || a.pos.distanceTo(c.pos) > 1.4) continue;
+        if (a.team !== 'defend' || !a.alive || !this.canReachCharge(a)) continue;
         const still = Math.hypot(a.vel.x, a.vel.z) < 1;
-        if (still && (a.isPlayer ? holdE : (a as Bot).onObjective)) { defuser = a; break; }
+        const on = still && (a.isPlayer ? holdE : (a as Bot).onObjective && ((a as Bot).puppet !== null || a === this.defuseBot));
+        if (on && (!defuser || a === c.worker)) defuser = a; // whoever started keeps going
       }
       if (defuser) {
         if (c.worker !== defuser) { c.worker = defuser; c.progress = 0; }
@@ -407,6 +455,8 @@ export class Match {
     this.chargeView(dt);
   }
 
+  private heardDefuse: Agent | null = null;
+
   /** The charge as everyone sees it: the blinking light and beeps, the model, your progress bar and hints. */
   chargeView(dt: number) {
     const c = this.charge;
@@ -418,6 +468,15 @@ export class Match {
       if (c.beepT <= 0) { c.beepT = rate; this.sfx.chargeBeep(); }
       (led.material as THREE.MeshStandardMaterial).emissiveIntensity = c.beepT > rate - 0.08 ? 6 : 0.3;
     }
+    // the defuse starting: everyone hears it, the defenders are told who's on it
+    const on = c.state === 'planted' && c.progress > 0 ? c.worker : null;
+    if (on !== this.heardDefuse) {
+      this.heardDefuse = on;
+      if (on) {
+        if (on.pos.distanceToSquared(p.camera.position) < 40 * 40) this.sfx.defusing();
+        if (p.team === 'defend' && on !== p) this.hud.notice(`${on.name} is defusing${on.kit ? ' (kit)' : ''}`);
+      }
+    }
     this.chargeObj.visible = c.state === 'dropped' || c.state === 'planted' || c.state === 'defused';
     this.chargeObj.position.copy(c.pos);
     // HUD: progress bar and hints for the player
@@ -427,7 +486,7 @@ export class Match {
     let hint = '';
     if (p.alive && this.state === 'live') {
       if (p.carrying) hint = this.inSite(p) ? 'Hold E to plant the charge' : SITES.length > 1 ? 'You carry the charge: plant it at site A or B' : 'You carry the charge: plant it at the site';
-      else if (c.state === 'planted' && p.team === 'defend' && p.pos.distanceTo(c.pos) < 1.4) hint = p.kit ? 'Hold E to defuse (kit: 5 s)' : 'Hold E to defuse';
+      else if (c.state === 'planted' && p.team === 'defend' && this.canReachCharge(p)) hint = p.kit ? 'Hold E to defuse (kit: 5 s)' : 'Hold E to defuse';
     }
     this.hud.hint(hint);
   }
@@ -448,8 +507,8 @@ export class Match {
     for (const a of this.agents) {
       if (!a.alive) continue;
       const d = a.pos.distanceTo(c.pos);
-      if (d < 14) {
-        a.health -= 220 * (1 - d / 14);
+      if (d < BLAST_RADIUS) {
+        a.health -= 220 * (1 - d / BLAST_RADIUS);
         if (a.health <= 0) { a.health = 0; a.alive = false; a.deaths++; a.loseLoadout(); if (a.isPlayer) { this.specIdx = 0; this.showDamageReport(null, 'The charge'); } }
       }
     }
@@ -459,7 +518,7 @@ export class Match {
   startRound() {
     this.round++;
     this.plantedThisRound = false;
-    this.planter = this.defuser = null;
+    this.planter = this.defuser = this.defuseBot = null;
     this.endKillcam();
     this.hud.damageReport(null);
     for (const a of this.agents) { a.roundDmg.clear(); a.roundKills = 0; }

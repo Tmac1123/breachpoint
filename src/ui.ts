@@ -120,7 +120,7 @@ const TIPS = [
   'Crouch with <b>C</b> in a long fight: crouching tightens your spread.',
   'A smoke puts out fire, and fire can\'t burn inside a smoke.',
   'Turn away from a flashbang before it pops and it barely blinds you.',
-  'A defuse kit cuts the defuse from 5 seconds to 2.5.',
+  'A defuse kit cuts the defuse from 10 seconds to 5.',
   'The knife hits far harder from behind. Right click for a heavy stab.',
   'Rounds you lose still pay. Save money on a bad round and buy rifles on the next.',
   'A rifle headshot usually wins the fight in one hit.',

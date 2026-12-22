@@ -25,6 +25,23 @@ export const DIFFICULTY: Record<DifficultyId, Difficulty> = {
   expert: { reaction: 0.17, aimError: 0.022, settle: 4.5, turnSpeed: 14, spreadMul: 0.95, fov: 2.4, headChance: 0.6 },
 };
 
+/** Where the objective wants a bot. r = close enough; the rest only matters around the planted charge. */
+export interface Objective {
+  x: number; z: number; r: number;
+  /** Defenders with the charge ticking: drop the hold and play the retake. */
+  retake?: boolean;
+  /** This bot is the one to defuse; it can work from this far when cover blocks the way closer. */
+  reach?: number;
+  /** Defusing right now. */
+  working?: boolean;
+  /** No time (or need) to fight: finish the defuse, or get there, even with an enemy in view. */
+  commit?: boolean;
+  /** Time is getting short: push in while fighting. */
+  hurry?: boolean;
+  /** Enemies may still be around: worth a grenade on the way in. */
+  contested?: boolean;
+}
+
 /** What a bot needs from the match. */
 export interface BotCtx {
   world: World;
@@ -43,8 +60,8 @@ export interface BotCtx {
   attackSite(): { x: number; z: number };
   /** Knife swing in the direction the bot faces. */
   knife(b: Bot): void;
-  /** Where the objective wants this bot (charge, site, defuse), if anywhere. r = close enough. */
-  objective(b: Bot): { x: number; z: number; r: number } | null;
+  /** Where the objective wants this bot (charge, site, defuse), if anywhere. */
+  objective(b: Bot): Objective | null;
 }
 
 
@@ -86,7 +103,8 @@ export class Bot extends Agent {
   private alertAge = 99; // seconds since this bot last heard or saw a fight
   private nadeCD = 3;
   private knifeCD = 0;
-  private utility = 0; // site grenades thrown this round (attackers)
+  private utility = 0; // site grenades thrown this round
+  private reachT = 0; // seconds spent within reach of the charge without getting right up to it
 
   /** Practice dummy: never moves or shoots. */
   passive = false;
@@ -255,8 +273,10 @@ export class Bot extends Agent {
     const WALK = RUN * WALK_K;
     let speed = RUN;
 
-    if (this.target) this.onObjective = false;
-    if (this.target && ctx.live) {
+    const og = ctx.live ? ctx.objective(this) : null;
+    if (og?.retake) this.pushed = true;
+    if (this.target && !og?.commit) this.onObjective = false;
+    if (this.target && ctx.live && !og?.commit) {
       // aim
       const t = this.target;
       (this.aimHead ? t.head(_b) : t.chest(_b));
@@ -281,8 +301,8 @@ export class Bot extends Agent {
       const sniper = this.weapon.def.cls === 'sniper';
       this.strafeT -= dt;
       if (this.strafeT <= 0) {
-        // defenders still holding their spot mostly stay planted behind their cover, as CT holders do
-        const holding = this.team === 'defend' && this.hold && !this.pushed;
+        // defenders holding a spot mostly stay planted, as CT holders do; so do retakers with time to spare
+        const holding = this.team === 'defend' && (og?.retake ? !og.hurry : this.hold && !this.pushed);
         if (this.cPhase === 'stop' && holding && Math.random() < 0.7) {
           this.strafeT = 0.8 + Math.random() * 1.2;
         } else if (this.cPhase === 'stop') {
@@ -309,6 +329,11 @@ export class Bot extends Agent {
           if (hd > 1.5) move.set(hx / hd, 0, hz / hd);
         }
         speed = tdist < 10 ? RUN : WALK;
+        // running out of time: use the step to gain ground on the site instead of trading from afar
+        if (og?.hurry) {
+          const ox = og.x - this.pos.x, oz = og.z - this.pos.z, od = Math.hypot(ox, oz);
+          if (od > 5) { move.multiplyScalar(0.5); move.x += ox / od; move.z += oz / od; move.normalize(); speed = RUN; }
+        }
       } else if (vs > accurate * 0.6) {
         // counter-strafe: push against the slide to stop in a few frames
         move.set(-this.vel.x / vs, 0, -this.vel.z / vs);
@@ -346,13 +371,30 @@ export class Bot extends Agent {
     } else {
       this.pitch *= 0.9;
       // pick where to go
-      const og = ctx.live ? ctx.objective(this) : null;
       this.onObjective = false;
       if (!ctx.live) {
         // freeze time: stand still
+      } else if (og?.contested && !og.commit && this.useNade(dt, ctx, og)) {
+        // threw a grenade at the site on the way in
       } else if (og) {
-        if (Math.hypot(this.pos.x - og.x, this.pos.z - og.z) > og.r) this.setGoal(og.x, og.z, ctx);
-        else { this.goal = null; this.path = []; this.onObjective = true; }
+        const d = Math.hypot(this.pos.x - og.x, this.pos.z - og.z);
+        const inReach = og.reach !== undefined && d < og.reach;
+        this.reachT = inReach ? this.reachT + dt : 0;
+        if (d > og.r && !(inReach && (og.working || this.reachT > 0.6))) this.setGoal(og.x, og.z, ctx);
+        else {
+          this.goal = null; this.path = []; this.onObjective = true;
+          const out = Math.atan2(this.pos.x - og.x, this.pos.z - og.z); // yaw that faces the charge
+          if (og.working) {
+            // kneel over it and look down at the wires
+            wantCrouch = 1;
+            this.yaw += angleDiff(out, this.yaw) * Math.min(1, dt * 8);
+            this.pitch += (-1 - this.pitch) * Math.min(1, dt * 8);
+          } else if (og.retake) {
+            // cover the defuser: back to the charge, sweeping the ways in
+            this.lookSweep += dt * 0.9;
+            this.yaw += angleDiff(out + Math.PI + Math.sin(this.lookSweep) * 1.1, this.yaw) * Math.min(1, dt * 4);
+          }
+        }
       } else if (this.useNade(dt, ctx)) {
         // threw a grenade this frame
       } else if (this.lastSeen && this.lastSeenAge < 7) {
@@ -402,7 +444,7 @@ export class Bot extends Agent {
       // face movement, or watch the hold direction
       const vs = Math.hypot(this.vel.x, this.vel.z);
       const hunting = this.lastSeen && this.lastSeenAge < 7;
-      if (hunting && move.lengthSq() > 0) {
+      if (hunting && !og && move.lengthSq() > 0) {
         // closing in on where an enemy was: pre-aim that spot and shift-walk the last stretch, quietly
         const want = Math.atan2(-(this.lastSeen!.x - this.pos.x), -(this.lastSeen!.z - this.pos.z));
         this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 7);
@@ -430,7 +472,7 @@ export class Bot extends Agent {
 
     // separation so bots don't stack
     for (const o of ctx.agents) {
-      if (o === this || !o.alive) continue;
+      if (o === this || !o.alive || (og?.reach && this.pos.distanceToSquared(_b.set(og.x, this.pos.y, og.z)) < og.reach * og.reach)) continue;
       const dx = this.pos.x - o.pos.x, dz = this.pos.z - o.pos.z;
       const d2 = dx * dx + dz * dz;
       if (d2 < 0.64 && d2 > 1e-6) {
@@ -480,8 +522,8 @@ export class Bot extends Agent {
 
   private aimHead = false;
 
-  /** Grenades: punish a spot an enemy just ducked behind, or (attackers) smoke and flash the site on the way in. */
-  private useNade(dt: number, ctx: BotCtx) {
+  /** Grenades: punish a spot an enemy just ducked behind, or smoke and flash the site on the way in (attackers, and defenders retaking). */
+  private useNade(dt: number, ctx: BotCtx, retake?: Objective) {
     this.nadeCD -= dt;
     if (this.nadeCD > 0 || this.blind > 0) return false;
     this.nadeCD = 0.8;
@@ -491,13 +533,13 @@ export class Bot extends Agent {
       const t: NadeId | null = has('molotov') ? 'molotov' : has('he') ? 'he' : has('flash') ? 'flash' : null;
       if (t && d > 6 && d < 26 && Math.random() < 0.45 && ctx.throwNade(this, t, this.lastSeen)) { this.nadeCD = 4; return true; }
     }
-    if (this.team === 'attack' && this.utility < 2 && ctx.roundClock < 70) {
-      const s = ctx.attackSite();
+    if (this.utility < 2 && (retake || (this.team === 'attack' && ctx.roundClock < 70))) {
+      const s = retake ?? ctx.attackSite();
       const d = Math.hypot(this.pos.x - s.x, this.pos.z - s.z);
       const t: NadeId | null = has('smoke') && this.utility === 0 ? 'smoke' : has('flash') ? 'flash' : null;
       if (t && d > 8 && d < 30) {
-        // smoke the far side of the site; flash just over it
-        const k = t === 'smoke' ? 0.35 : 0;
+        // smoke the far side of the site (or the charge itself, to defuse inside it); flash just over it
+        const k = t === 'smoke' && !retake ? 0.35 : 0;
         _b.set(s.x + (s.x - this.pos.x) / d * k * 6, 0, s.z + (s.z - this.pos.z) / d * k * 6);
         if (t === 'flash') _b.y = 2.5;
         if (ctx.throwNade(this, t, _b)) { this.utility++; this.nadeCD = 1.2; return true; }
