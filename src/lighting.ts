@@ -108,7 +108,7 @@ export function bakedLight(mat: THREE.Material) {
 /** A matt copy of a town material: same colours and textures, none of the reflection maths. */
 export function matt(m: THREE.MeshStandardMaterial): THREE.MeshLambertMaterial {
   const l = new THREE.MeshLambertMaterial({
-    map: m.map ?? undefined, normalMap: m.normalMap ?? undefined, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest,
+    side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest,
     depthWrite: m.depthWrite, vertexColors: m.vertexColors, emissiveIntensity: m.emissiveIntensity, 
     polygonOffset: m.polygonOffset, polygonOffsetFactor: m.polygonOffsetFactor, polygonOffsetUnits: m.polygonOffsetUnits, fog: m.fog, flatShading: m.flatShading,
   });
@@ -116,7 +116,7 @@ export function matt(m: THREE.MeshStandardMaterial): THREE.MeshLambertMaterial {
   // bare metal has no diffuse colour of its own; matt, it needs some to not turn black
   if (m.metalness > 0.4 && !m.map) l.color.lerp(new THREE.Color(0.35, 0.34, 0.32), 0.25);
   l.emissive.copy(m.emissive);
-  l.emissiveMap = m.emissiveMap;
+  l.map = m.map; l.normalMap = m.normalMap; l.emissiveMap = m.emissiveMap;
   l.normalScale.copy(m.normalScale);
   l.name = m.name;
   l.onBeforeCompile = m.onBeforeCompile;
