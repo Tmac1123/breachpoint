@@ -90,6 +90,8 @@ export interface Settings {
   aniso: number;
   ao: boolean;
   bloom: boolean;
+  /** Bumped when the video options change meaning, so saved ones start over from the new defaults. */
+  videoRev: number;
   haze: 0 | 1 | 2;
   brightness: number;
   playerContrast: boolean;
@@ -123,11 +125,11 @@ export const VM_PRESETS = {
 } as const;
 
 /** What each video preset sets. Texture size and extras still come from the graphics preset. */
-export const VIDEO_PRESETS: Record<Quality, Pick<Settings, 'shadows' | 'aniso' | 'ao' | 'bloom' | 'aa' | 'renderScale'>> = {
-  low: { shadows: 0, aniso: 4, ao: false, bloom: false, aa: true, renderScale: 1 },
-  medium: { shadows: 2, aniso: 8, ao: false, bloom: false, aa: true, renderScale: 1 },
-  high: { shadows: 3, aniso: 16, ao: true, bloom: true, aa: true, renderScale: 1 },
-  ultra: { shadows: 3, aniso: 16, ao: true, bloom: true, aa: true, renderScale: 1 },
+export const VIDEO_PRESETS: Record<Quality, Pick<Settings, 'shadows' | 'aniso' | 'ao' | 'bloom' | 'aa' | 'renderScale' | 'sharpen'>> = {
+  low: { shadows: 1, aniso: 2, ao: false, bloom: false, aa: true, renderScale: 1, sharpen: 0 },
+  medium: { shadows: 2, aniso: 4, ao: false, bloom: false, aa: true, renderScale: 1, sharpen: 0 },
+  high: { shadows: 3, aniso: 8, ao: false, bloom: false, aa: true, renderScale: 1, sharpen: 0 },
+  ultra: { shadows: 3, aniso: 16, ao: true, bloom: true, aa: true, renderScale: 1, sharpen: 0.35 },
 };
 
 export const defaultBinds = () => Object.fromEntries(ACTIONS.map((a) => [a.id, [...a.def]])) as Record<ActionId, string[]>;
@@ -139,7 +141,7 @@ export const DEFAULTS: Settings = {
   xStyle: 'dynamic', xLength: 8, xThickness: 2, xGap: 4, xOutline: 1, xDot: false, xT: false,
   xR: 50, xG: 250, xB: 50, xA: 255, xRecoil: false, xSniperWidth: 1,
   fov: 90, vmFov: 60, vmX: 1, vmY: 1, vmZ: -1, vmLeft: false, vmBob: true,
-  quality: 'high', autoRes: true, renderScale: 1, sharpen: 0.35, aa: true, shadows: 3, aniso: 16, ao: true, bloom: true,
+  quality: 'high', autoRes: true, renderScale: 1, sharpen: 0, aa: true, shadows: 3, aniso: 8, ao: false, bloom: false, videoRev: 2,
   haze: 1, brightness: 1, playerContrast: true, fpsMax: 0, showFps: true,
   volume: 0.6, ambience: 0.8, eq: 'natural',
   hudScale: 1, hudColor: '#ffffff', radarRotate: true, radarZoom: 1,
@@ -156,7 +158,14 @@ export function loadSettings(): Settings {
   const s: Settings = { ...DEFAULTS, binds: defaultBinds() };
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) Object.assign(s, JSON.parse(raw));
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<Settings>;
+      Object.assign(s, saved);
+      if (saved.videoRev !== DEFAULTS.videoRev) { // saved before the fast renderer: its heavy effects would switch it off
+        if (s.quality === 'ultra') s.quality = 'high';
+        Object.assign(s, VIDEO_PRESETS[s.quality] ?? {}, { autoRes: true, videoRev: DEFAULTS.videoRev });
+      }
+    }
     else {
       const old = JSON.parse(localStorage.getItem(OLD_KEY) || 'null');
       if (old) {

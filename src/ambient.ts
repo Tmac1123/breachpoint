@@ -361,7 +361,7 @@ if (aWing != 0.0) {
     depth.customProgramCacheKey = () => 'cloth-depth';
     const mesh = new THREE.Mesh(g, mat);
     mesh.customDepthMaterial = depth;
-    mesh.castShadow = true;
+    mesh.castShadow = false; // it spans the whole town, so a moving shadow meant redrawing all of the shadow map
     mesh.receiveShadow = true;
     mesh.frustumCulled = false; // it moves in the shader
     this.root.add(mesh);
@@ -403,7 +403,7 @@ if (aWing != 0.0) {
     for (let k = 0; k < 3; k++) {
       const m = new THREE.InstancedMesh(geos[k], mats[k], Math.max(1, counts[k]));
       m.count = counts[k];
-      m.castShadow = true;
+      m.castShadow = false;
       m.receiveShadow = true;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.itemMesh.push(m);

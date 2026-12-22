@@ -144,7 +144,7 @@ export function placeProps(c: PropCtx) {
 
   // satellite dishes and TV antennas on the rooftops, a few dishes on walls
   const dishGeo = mergeParts([
-    [new THREE.SphereGeometry(0.42, 18, 6, 0, Math.PI * 2, 0, 0.55), 0, 0, 0, Math.PI / 2],
+    [new THREE.SphereGeometry(0.42, 12, 3, 0, Math.PI * 2, 0, 0.55), 0, 0, 0, Math.PI / 2],
     [new THREE.CylinderGeometry(0.012, 0.012, 0.42, 5), 0, 0, 0.2, Math.PI / 2],
     [new THREE.BoxGeometry(0.06, 0.06, 0.1), 0, 0, 0.42],
     [new THREE.CylinderGeometry(0.025, 0.025, 0.8, 6), 0, -0.4, -0.12],

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { skyAt } from './lighting';
 import { Agent, RADIUS, STAND_H, type Team } from './agent';
 import { Input } from './input';
 import { World } from './physics';
@@ -51,6 +52,7 @@ export class Player extends Agent {
   /** 1 in the open, 0 when a wall is between you and the sun: hands and gun darken in the shade. */
   private sunK = 1;
   private sunT = 0;
+  private skyK = 1;
   private sunSeen = true;
   recoilPitch = 0;
   recoilYaw = 0;
@@ -392,7 +394,11 @@ export class Player extends Agent {
     er.set(-er.x, -er.y, -er.z);
     this.sunK += ((this.sunSeen ? 1 : 0) - this.sunK) * Math.min(1, dt * 7);
     this.vmSun.intensity = 3.4 * (0.06 + 0.94 * this.sunK);
-    this.vmHemi.intensity = 0.85;
+    // the same baked shade the soldiers get: dim under an arch, bright in the open
+    this.skyK += (skyAt(this.camera.position.x, this.camera.position.y, this.camera.position.z) - this.skyK) * Math.min(1, dt * 6);
+    const shade = 0.4 + 0.6 * Math.min(1, this.skyK * 1.25);
+    this.vmHemi.intensity = 0.95 * shade;
+    this.vmScene.environmentIntensity = 0.5 * shade;
 
     // viewmodel animation
     const spd = this.grounded ? this.speed() : 0;

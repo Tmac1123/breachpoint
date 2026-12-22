@@ -400,11 +400,15 @@ export class ShadowCache {
       this.copyMat.uniforms.tMap.value = shadow.map!.texture;
       this.blit(this.cache, this.copyMat);
       this.dirty = false;
+      this.full = true;
     }
 
-    // copy the town back (colour + depth), then draw only what moves, without clearing
+    // put the town back (colour + depth) where last frame's moving shadows were, then draw what
+    // moves now, without clearing. Copying the whole 4096 map every frame was 16 million pixels,
+    // more than the picture itself.
     this.restoreMat.uniforms.tMap.value = this.cache!.texture;
-    this.blit(shadow.map!, this.restoreMat);
+    if (this.full) { this.blit(shadow.map!, this.restoreMat); this.full = false; }
+    else for (let i = 0; i < this.rectN; i++) this.blit(shadow.map!, this.restoreMat, this.rects[i]);
     for (const o of scene.children) if (o.userData.staticShadow) hide(o);
     // skip soldiers whose shadow can't land on screen
     this.m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -420,18 +424,53 @@ export class ShadowCache {
       if (!this.frustum.intersectsSphere(this.sphere)) { hide(o); culled++; }
     }
     this.culled = culled;
+    this.collect(scene, size.x, size.y);
     const clear = r.clear;
     r.clear = this.noClear;
     sm.needsUpdate = true;
     try { orig(lights, scene, camera); } finally { r.clear = clear; unhide(); }
   }
 
-  private blit(target: THREE.WebGLRenderTarget, mat: THREE.ShaderMaterial) {
+  private full = true;
+  private rects: THREE.Vector4[] = [];
+  private rectN = 0;
+  private ball = new THREE.Sphere();
+  /** Note which parts of the shadow map this frame's moving casters can touch. */
+  private collect(scene: THREE.Scene, w: number, h: number) {
+    this.rectN = 0;
+    const cam = this.sun.shadow.camera, sx = w / (cam.right - cam.left), sy = h / (cam.top - cam.bottom);
+    const add = (b: THREE.Sphere) => {
+      const p = this.vc.copy(b.center).applyMatrix4(cam.matrixWorldInverse), r = b.radius + 0.15;
+      const x0 = Math.max(0, Math.floor((p.x - r - cam.left) * sx)), x1 = Math.min(w, Math.ceil((p.x + r - cam.left) * sx));
+      const y0 = Math.max(0, Math.floor((p.y - r - cam.bottom) * sy)), y1 = Math.min(h, Math.ceil((p.y + r - cam.bottom) * sy));
+      if (x1 <= x0 || y1 <= y0) return;
+      (this.rects[this.rectN++] ??= new THREE.Vector4()).set(x0, y0, x1 - x0, y1 - y0);
+    };
+    for (const o of scene.children) {
+      if (!o.visible) continue;
+      if (o.userData.shadowCull) { // a soldier, standing, dying or lying down
+        this.ball.center.setFromMatrixPosition(o.matrixWorld); this.ball.center.y += 1; this.ball.radius = 2.9;
+        add(this.ball);
+        continue;
+      }
+      o.traverseVisible((c) => {
+        const m = c as THREE.Mesh;
+        if (!m.isMesh || !m.castShadow) return;
+        if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+        add(this.ball.copy(m.geometry.boundingSphere!).applyMatrix4(m.matrixWorld));
+      });
+    }
+  }
+  private vc = new THREE.Vector3();
+
+  private blit(target: THREE.WebGLRenderTarget, mat: THREE.ShaderMaterial, rect?: THREE.Vector4) {
     const r = this.renderer;
     const prev = r.getRenderTarget();
     r.setRenderTarget(target);
     r.state.viewport(this.vp.set(0, 0, target.width, target.height));
+    if (rect) { r.state.scissor(rect); r.state.setScissorTest(true); }
     r.renderBufferDirect(this.sun.shadow.camera, null as unknown as THREE.Scene, this.quad.geometry, mat, this.quad, null);
+    if (rect) r.state.setScissorTest(false);
     r.setRenderTarget(prev);
   }
 

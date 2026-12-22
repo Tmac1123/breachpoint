@@ -5,29 +5,32 @@ import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { FastGTAOPass, FoldedBloomPass, GradedOutputPass, ShadowCache } from './post';
+import { patchShaders } from './lighting';
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface Preset {
   tex: number; // texture resolution
-  maxRatio: number; // render resolution (device pixel ratio cap)
+  maxPixels: number; // most pixels drawn per frame, in millions (never more than the screen has)
   shadowSize: number; // 0 = no shadows
-  post: boolean; // tone mapping in a composer, colour grade, SMAA
   ao: number; // GTAO samples, 0 = off
   bloom: boolean;
   extra: boolean; // stones, wall grime, rounded crates
   aniso: number;
 }
 
-/** "high" is level 5 from the graphics comparison, the default look. */
+/**
+ * Low to high draw straight to the screen: baked soft light, one sun shadow, hardware
+ * anti-aliasing. Only "ultra" (or switching the effects on by hand) pays for full-screen passes.
+ */
 export const PRESETS: Record<Quality, Preset> = {
-  low: { tex: 512, maxRatio: 0.85, shadowSize: 0, post: false, ao: 0, bloom: false, extra: false, aniso: 2 },
-  medium: { tex: 1024, maxRatio: 1, shadowSize: 2048, post: true, ao: 0, bloom: false, extra: false, aniso: 4 },
-  high: { tex: 2048, maxRatio: 1.5, shadowSize: 4096, post: true, ao: 16, bloom: true, extra: true, aniso: 8 },
-  ultra: { tex: 2048, maxRatio: 2, shadowSize: 8192, post: true, ao: 32, bloom: true, extra: true, aniso: 16 },
+  low: { tex: 512, maxPixels: 1.0, shadowSize: 2048, ao: 0, bloom: false, extra: false, aniso: 2 },
+  medium: { tex: 1024, maxPixels: 1.6, shadowSize: 2048, ao: 0, bloom: false, extra: true, aniso: 4 },
+  high: { tex: 1024, maxPixels: 4.2, shadowSize: 4096, ao: 0, bloom: false, extra: true, aniso: 8 },
+  ultra: { tex: 2048, maxPixels: 8.3, shadowSize: 4096, ao: 16, bloom: true, extra: true, aniso: 16 },
 };
 
-export const SUN_DIR = new THREE.Vector3(0.42, 0.85, 0.32).normalize();
+export const SUN_DIR = new THREE.Vector3(0.5, 0.76, 0.36).normalize();
 
 /**
  * Contrast-adaptive sharpening (after AMD's FidelityFX CAS idea): sharpens more where local
@@ -112,12 +115,12 @@ export interface Look {
   sat: number; curve: number; lift: number; shadowTint: number[]; lightTint: number[]; vig: number;
 }
 export const LOOK: Look = {
-  // tuned against CS2 daylight reference shots: deep blue sky, hard warm sun, bright bounce light, warm ochre stone
-  zen: [0.03, 0.13, 0.52], hor: [0.36, 0.54, 0.82], cloud: 0.62,
-  sun: [1, 0.95, 0.87], sunI: 4.2,
-  hemiSky: [0.72, 0.8, 0.98], hemiGround: [0.55, 0.5, 0.44], hemiI: 0.85,
-  envI: 0.5, fog: [0.62, 0.72, 0.86],
-  sat: 1.1, curve: 0.25, lift: 0.015, shadowTint: [-0.006, 0, 0.01], lightTint: [0.008, 0.004, -0.008], vig: 0.9,
+  // a dusty, sun-bleached noon: pale hazy sky, soft bright shade, muted plaster, nothing glossy
+  zen: [0.13, 0.27, 0.5], hor: [0.62, 0.72, 0.8], cloud: 0.5,
+  sun: [1, 0.93, 0.82], sunI: 3.8,
+  hemiSky: [0.8, 0.86, 0.96], hemiGround: [0.62, 0.55, 0.46], hemiI: 1.7,
+  envI: 0.6, fog: [0.68, 0.73, 0.76],
+  sat: 0.92, curve: 0.2, lift: 0.015, shadowTint: [0, 0.002, 0.006], lightTint: [0.006, 0.003, -0.006], vig: 0.95,
 };
 
 function skyDome(desat = 0): THREE.Mesh {
@@ -129,8 +132,20 @@ function skyDome(desat = 0): THREE.Mesh {
   });
   const s = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24), m);
   s.frustumCulled = false;
-  // drawn after all solid geometry: the cloud noise then only runs on pixels where sky is
-  // actually visible, instead of under every wall that later covers it
+  return s;
+}
+
+/** The sky on screen: a painted cube, so a pixel of sky costs one lookup instead of two layers of cloud noise. */
+function skyBox(cube: THREE.WebGLCubeRenderTarget): THREE.Mesh {
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uCube: { value: cube.texture } },
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = vec3(-position.x, position.yz); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w * 0.99999; }',
+    fragmentShader: 'uniform samplerCube uCube; varying vec3 vDir; void main(){ gl_FragColor = vec4(textureCube(uCube, vDir).rgb, 1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
+    side: THREE.BackSide, depthWrite: false, fog: false,
+  });
+  const s = new THREE.Mesh(new THREE.BoxGeometry(400, 400, 400), m);
+  s.frustumCulled = false;
+  // drawn after all solid geometry, so only where sky is actually visible
   s.renderOrder = 1e6;
   return s;
 }
@@ -166,16 +181,16 @@ class OverlayPass extends Pass {
 
 /**
  * What auto quality gives up, in order, when the graphics card can't keep up. Each step is instant
- * (nothing is recompiled or reloaded). `res` multiplies the screen's own resolution.
+ * (nothing is recompiled or reloaded). `px` caps the pixels drawn, in millions (a 1080p screen is 2.1).
  */
-interface Step { res: number; ao: boolean; bloom: boolean; aa: boolean; sharpen: boolean; vmShadow: boolean }
+interface Step { ao: boolean; bloom: boolean; aa: boolean; sharpen: boolean; vmShadow: boolean; px: number }
 const STEPS: Step[] = [
-  { res: 1, ao: true, bloom: true, aa: true, sharpen: true, vmShadow: true },
-  { res: 1, ao: false, bloom: true, aa: true, sharpen: true, vmShadow: true },
-  { res: 0.85, ao: false, bloom: true, aa: true, sharpen: true, vmShadow: false },
-  { res: 0.72, ao: false, bloom: false, aa: true, sharpen: true, vmShadow: false },
-  { res: 0.6, ao: false, bloom: false, aa: true, sharpen: false, vmShadow: false },
-  { res: 0.48, ao: false, bloom: false, aa: false, sharpen: false, vmShadow: false },
+  { ao: true, bloom: true, aa: true, sharpen: true, vmShadow: true, px: 99 },
+  { ao: false, bloom: true, aa: true, sharpen: true, vmShadow: true, px: 2.1 },
+  { ao: false, bloom: false, aa: true, sharpen: false, vmShadow: false, px: 1.5 },
+  { ao: false, bloom: false, aa: true, sharpen: false, vmShadow: false, px: 1.1 },
+  { ao: false, bloom: false, aa: true, sharpen: false, vmShadow: false, px: 0.75 },
+  { ao: false, bloom: false, aa: false, sharpen: false, vmShadow: false, px: 0.5 },
 ];
 
 /** The graphics card's name as the browser reports it ('' when hidden). */
@@ -191,10 +206,10 @@ export const isSoftwareGpu = (name: string) => /swiftshader|llvmpipe|software|ba
 function guessStep(name: string) {
   if (isSoftwareGpu(name)) return 5;
   if (/intel.*(hd graphics|uhd)|mali|adreno|powervr|videocore/i.test(name)) return 3;
-  if (/intel.*iris|vega|radeon\(tm\) graphics|radeon graphics|geforce (mx|gt|9\d\dm|8\d\dm)/i.test(name)) return 1;
-  return 0;
+  if (/intel.*iris|vega|radeon\(tm\) graphics|radeon graphics|geforce (mx|gt|9\d\dm|8\d\dm)/i.test(name)) return 2;
+  return 1; // one step below full: it climbs by itself within seconds on anything quick
 }
-const STEP_KEY = 'bp.autostep.v1';
+const STEP_KEY = 'bp.autostep.v2';
 
 /**
  * Owns the renderer, lighting, sky, post effects and auto quality, which gives up detail when the
@@ -208,7 +223,7 @@ export class Graphics {
   preset: Preset = PRESETS.high;
   quality: Quality | null = null;
   private autoOn = true;
-  scale = 1; // dynamic resolution factor 0.55..1
+  scale = 1; // extra resolution factor, for tests
   /** Auto quality: how far down STEPS we are (0 = everything the settings ask for). */
   step = 0;
   readonly gpu: string;
@@ -226,6 +241,7 @@ export class Graphics {
   private outPass: GradedOutputPass | null = null;
   look: Look = { ...LOOK };
   private envScene = new THREE.Scene();
+  private skyCube = new THREE.WebGLCubeRenderTarget(1024, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter });
   private envDome = skyDome(0.6);
   /** Sky lighting for the first-person hands and gun. */
   vmEnv: THREE.Texture | null = null;
@@ -233,15 +249,16 @@ export class Graphics {
   private resT = 0;
   private camera: THREE.Camera = new THREE.PerspectiveCamera();
   private sharpenPass: ShaderPass | null = null;
-  opts: VideoOpts = { renderScale: 1, sharpen: 0.5, aa: true, shadows: 3, aniso: 16, ao: true, bloom: true, haze: 1, brightness: 1 };
+  opts: VideoOpts = { renderScale: 1, sharpen: 0, aa: true, shadows: 3, aniso: 8, ao: false, bloom: false, haze: 1, brightness: 1 };
 
-  constructor(host: HTMLElement, lowLatency = false) {
+  constructor(host: HTMLElement, lowLatency = false, msaa = true) {
+    patchShaders(this.look);
     // low-latency canvas: 'desynchronized' lets Chrome hand frames to the display without waiting
     // on the page compositor (about a frame less input lag where supported; ignored elsewhere)
     const canvas = document.createElement('canvas');
-    const ctxAttrs = { alpha: false, antialias: false, depth: true, stencil: false, powerPreference: 'high-performance', desynchronized: lowLatency, premultipliedAlpha: true, preserveDrawingBuffer: false } as WebGLContextAttributes;
+    const ctxAttrs = { alpha: false, antialias: msaa, depth: true, stencil: false, powerPreference: 'high-performance', desynchronized: lowLatency, premultipliedAlpha: true, preserveDrawingBuffer: false } as WebGLContextAttributes;
     const context = canvas.getContext('webgl2', ctxAttrs) ?? undefined;
-    this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: false, powerPreference: 'high-performance', stencil: false });
+    this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: msaa, powerPreference: 'high-performance', stencil: false });
     this.gpu = gpuName(this.renderer.getContext() as WebGL2RenderingContext);
     this.software = isSoftwareGpu(this.gpu);
     this.step = this.savedStep();
@@ -262,7 +279,7 @@ export class Graphics {
     host.appendChild(this.renderer.domElement);
 
     const s = this.scene;
-    s.add(skyDome());
+    s.add(skyBox(this.skyCube));
     this.envScene.add(this.envDome);
     s.fog = new THREE.Fog(0xcfcfc8, 140, 520);
 
@@ -280,6 +297,22 @@ export class Graphics {
     this.applyLook(LOOK);
   }
 
+  /** Aim the sun's shadow map at the whole map, no more and no less, so every texel counts. */
+  fitSun(b: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+    const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+    this.sun.target.position.set(cx, 0, cz);
+    this.sun.position.copy(SUN_DIR).multiplyScalar(110).add(this.sun.target.position);
+    const m = new THREE.Matrix4().lookAt(this.sun.position, this.sun.target.position, new THREE.Vector3(0, 1, 0)).setPosition(this.sun.position).invert();
+    const box = new THREE.Box3(), p = new THREE.Vector3();
+    for (const x of [b.minX - 1, b.maxX + 1]) for (const z of [b.minZ - 1, b.maxZ + 1]) for (const y of [-0.5, 7]) box.expandByPoint(p.set(x, y, z).applyMatrix4(m));
+    const c = this.sun.shadow.camera;
+    c.left = box.min.x; c.right = box.max.x; c.bottom = box.min.y; c.top = box.max.y;
+    c.near = Math.max(1, -box.max.z - 30); c.far = -box.min.z + 5;
+    c.updateProjectionMatrix();
+    this.sun.updateMatrixWorld(); this.sun.target.updateMatrixWorld();
+    this.shadows.dirty = true;
+  }
+
   /** Set any part of the look; the sky lighting (environment map) is rebuilt when the sky changes. */
   applyLook(l: Partial<Look>) {
     const L = Object.assign(this.look, l);
@@ -290,6 +323,13 @@ export class Graphics {
     this.hemi.intensity = this.sun.castShadow || !this.quality ? L.hemiI : L.hemiI * 1.33;
     (this.scene.fog as THREE.Fog).color.copy(c(L.fog));
     if (!l || 'zen' in l || 'hor' in l || 'cloud' in l || !this.scene.environment) {
+      const mat = this.envDome.material as THREE.ShaderMaterial, des = mat.uniforms.uDesat.value as number;
+      mat.uniforms.uDesat.value = 0;
+      const cc = new THREE.CubeCamera(0.1, 1000, this.skyCube), ac = this.renderer.autoClear;
+      this.renderer.autoClear = true;
+      cc.update(this.renderer, this.envScene);
+      this.renderer.autoClear = ac;
+      mat.uniforms.uDesat.value = des;
       const pm = new THREE.PMREMGenerator(this.renderer);
       const old = this.scene.environment;
       this.scene.environment = pm.fromScene(this.envScene, 0.02).texture;
@@ -317,7 +357,7 @@ export class Graphics {
     this.renderer.toneMappingExposure = o.brightness;
     const fog = this.scene.fog as THREE.Fog;
     // haze: off, clear (CS2-like: only the far end of long sightlines softens), or the old atmospheric look
-    [fog.near, fog.far] = o.haze === 0 ? [900, 2000] : o.haze === 1 ? [140, 520] : [70, 300];
+    [fog.near, fog.far] = o.haze === 0 ? [900, 2000] : o.haze === 1 ? [60, 420] : [70, 300];
     if (this.quality) this.setQuality(this.quality);
   }
 
@@ -325,8 +365,7 @@ export class Graphics {
     this.quality = q;
     this.preset = PRESETS[q];
     const o = this.opts;
-    const p = { ...this.preset, aniso: o.aniso, ao: o.ao ? this.preset.ao || 16 : 0, bloom: o.bloom, shadowSize: [0, 1024, 2048, Math.max(4096, this.preset.shadowSize)][o.shadows] };
-    p.post = this.preset.post || o.aa || p.ao > 0 || p.bloom || o.sharpen > 0;
+    const p = { ...this.preset, aniso: o.aniso, ao: o.ao ? this.preset.ao || 16 : 0, bloom: o.bloom, shadowSize: [0, 1024, 2048, 4096][o.shadows] };
     this.preset = p;
     const r = this.renderer;
     const shadows = p.shadowSize > 0;
@@ -368,7 +407,7 @@ export class Graphics {
     } catch { /* blocked or broken storage */ }
     return guessStep(this.gpu);
   }
-  private get auto() { return this.autoRes && this.opts.renderScale >= 1; }
+  private get auto() { return this.autoRes; }
   private get cur() { return STEPS[this.auto ? this.step : 0]; }
   /** Switch auto quality on or off (off: exactly what the settings say, whatever the frame rate). */
   get autoRes() { return this.autoOn; }
@@ -401,7 +440,8 @@ export class Graphics {
     this.composer = null;
     this.aoPass = null;
     this.overlayPass = null; this.guardPass = null; this.smaaPass = null; this.bloomPass = null; this.sharpenPass = null;
-    if (!this.preset.post) return;
+    // the fast path: no full-screen passes, straight to the anti-aliased screen buffer
+    if (!this.preset.ao && !this.preset.bloom && !(this.opts.sharpen > 0)) return;
     // the scene targets carry a depth texture: the AO reads the depth the main pass drew
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(1, 1) });
     const c = new EffectComposer(this.renderer, rt);
@@ -448,19 +488,15 @@ export class Graphics {
   }
 
   /**
-   * Render resolution in device pixels per CSS pixel. High presets supersample (up to 1.5x). Auto
-   * quality first trims that, then (only on graphics cards that still can't keep up) goes below the
-   * screen's resolution, because a slightly soft picture beats a slideshow. A fixed render scale
-   * below 100% overrides it.
+   * Render resolution in device pixels per CSS pixel: the screen's own, cut down to the pixel
+   * budget of the preset and of the current auto-quality step. A fixed render scale below 100%
+   * is applied on top.
    */
   private ratio() {
     const dpr = devicePixelRatio || 1;
-    if (this.opts.renderScale < 1) return dpr * this.opts.renderScale;
-    const top = Math.max(dpr, Math.min(dpr * 1.5, this.preset.maxRatio));
-    if (!this.auto || this.step === 0) return Math.max(dpr, top * this.scale);
-    // on high-density screens the picture stays sharp at one pixel per CSS pixel, so go there quicker
-    const s = this.cur.res;
-    return s === 1 ? dpr : Math.max(0.45, dpr > 1 ? Math.min(dpr * s, 1.5 * s) : s);
+    const css = Math.max(1, innerWidth * innerHeight) / 1e6;
+    const budget = Math.min(this.preset.maxPixels, this.auto ? this.cur.px : 99);
+    return Math.max(0.4, Math.min(dpr, Math.sqrt(budget / css)) * this.opts.renderScale * this.scale);
   }
 
   private sizeKey = '';
@@ -493,7 +529,7 @@ export class Graphics {
   /**
    * Measure frame time and adjust the picture to it. Call once per frame with the real frame time
    * and how much of it the game's own code took (seconds).
-   * First it trims the supersampling, then walks down STEPS. After a calm spell it tries one step
+   * It walks down STEPS. After a calm spell it tries one step
    * back up; if that stutters it goes back and waits twice as long before the next try. When the
    * game code itself is the slow part, or two steps down didn't help, fewer pixels can't fix it,
    * so the picture is left alone.
@@ -519,16 +555,10 @@ export class Graphics {
     this.cpuTimes.length = 0;
     const span = this.resT;
     this.resT = 0;
-    const dpr = devicePixelRatio || 1, top = Math.max(dpr, Math.min(dpr * 1.5, this.preset.maxRatio));
-    const floor = dpr / top; // below this the ratio is clamped to native anyway
     const slow = p75 > 1 / 50;
     if (slow && cpu50 > p50 * 0.75) return; // the processor is the limit, not the graphics card
     if (this.probeT < 0 && (slow || missing)) this.probeWait = Math.min(600, this.probeWait * 2); // the last step up didn't hold
-    if ((slow || missing) && this.step === 0 && this.scale > floor + 0.001) {
-      this.scale = Math.max(floor, this.scale - (p75 > 1 / 30 ? 0.34 : 0.1));
-      this.probeT = 0;
-      this.resize();
-    } else if (slow || miss / n > 0.3) {
+    if (slow || miss / n > 0.3) {
       // did the last step down buy anything? twice without a gain: stop giving things up
       if (this.before) this.stuck = p50 > this.before * 0.93 ? this.stuck + 1 : 0;
       this.before = p50;
@@ -537,12 +567,11 @@ export class Graphics {
     } else {
       this.before = 0;
       this.stuck = 0;
-      if (this.step > 0 || this.scale < 1) {
+      if (this.step > 0) {
         const easy = p75 < 1 / 100;
-        if ((this.probeT += span) > (easy ? 5 : this.probeWait * (this.step > 0 ? 2 : 1))) {
+        if ((this.probeT += span) > (easy ? 4 : this.probeWait)) {
           this.probeT = -10; // on trial for 10 s
-          if (this.step > 0) { this.scale = this.step === 1 ? floor : 1; this.setStep(this.step - 1); }
-          else { this.scale = Math.min(1, this.scale + 0.08); this.resize(); }
+          this.setStep(this.step - 1);
         }
       }
     }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakedLight } from './lighting';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { STAND_H, type Team } from './agent';
 import { GUN_FILES, models } from './assets';
@@ -79,6 +80,8 @@ function soldierShader(mat: THREE.MeshStandardMaterial, band: number) {
         #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => 'soldier';
+  mat.userData.baked = false;
+  bakedLight(mat);
 }
 
 /** Where each vertex sits along its upper arm (0 shoulder, 1 elbow; far away: -9), for the dyed armband. */

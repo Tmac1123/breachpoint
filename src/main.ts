@@ -111,7 +111,7 @@ for (const t of tabs) t.addEventListener('click', () => openTab(t.dataset.tab!))
 
 // ---- world ----
 const host = $('game');
-const gfx = new Graphics(host, settings.lowLatency);
+const gfx = new Graphics(host, settings.lowLatency, settings.aa);
 const scene = gfx.scene;
 gfx.opts = videoOpts();
 gfx.configure(gfx.opts);
@@ -232,6 +232,7 @@ function prepareWorld(): Promise<void> {
       map = buildMap(mapDef(), surfaces, gfx.preset.extra);
       builtId = mapDef().id;
       scene.add(map.group);
+      gfx.fitSun(mapDef().bounds);
       fx ??= new Effects(scene);
       ambient = new Ambient(scene, mapDef(), map.world, map.facades, fx.particles, sfx);
       hud = new Hud(map.world.boxes);

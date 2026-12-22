@@ -17,19 +17,49 @@ export interface WeatherOpts {
   brick?: boolean;
   /** Ground: scuffed patches and ruts instead of wall weathering. */
   ground?: boolean;
+  /** Ground: how much blown sand lies over the paving (0..1). */
+  dust?: number;
+  /** Fade the colour toward grey, like paint left in the sun (0..1). */
+  mute?: number;
+}
+
+/** Noise drawn once into a texture (r: smooth noise, g: the same with finer octaves on top): one fetch instead of dozens of sums. */
+const N_CELLS = 32, N_SIZE = 512;
+let noiseTex: THREE.DataTexture | null = null;
+function noiseTexture() {
+  if (noiseTex) return noiseTex;
+  const hash = (x: number, y: number, s: number) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const vn = (u: number, v: number, cells: number, s: number) => {
+    const x = Math.floor(u), y = Math.floor(v), fx = u - x, fy = v - y, a = fx * fx * (3 - 2 * fx), b = fy * fy * (3 - 2 * fy);
+    const h = (i: number, j: number) => hash((x + i) % cells, (y + j) % cells, s);
+    return (h(0, 0) * (1 - a) + h(1, 0) * a) * (1 - b) + (h(0, 1) * (1 - a) + h(1, 1) * a) * b;
+  };
+  const d = new Uint8Array(N_SIZE * N_SIZE * 4), k = N_CELLS / N_SIZE;
+  for (let j = 0; j < N_SIZE; j++) for (let i = 0; i < N_SIZE; i++) {
+    const u = (i + 0.5) * k, v = (j + 0.5) * k, o = (j * N_SIZE + i) * 4;
+    const n = vn(u, v, N_CELLS, 1);
+    d[o] = n * 255;
+    d[o + 1] = (0.5 * n + 0.25 * vn(u * 2, v * 2, N_CELLS * 2, 2) + 0.125 * vn(u * 4, v * 4, N_CELLS * 4, 3) + 0.0625 * vn(u * 8, v * 8, N_CELLS * 8, 4)) * 255;
+    d[o + 3] = 255;
+  }
+  const t = new THREE.DataTexture(d, N_SIZE, N_SIZE, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return (noiseTex = t);
 }
 
 const NOISE = /* glsl */ `
+  uniform sampler2D uNoise;
   float wHash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
-  float wNoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-    return mix(mix(wHash(i), wHash(i + vec2(1, 0)), f.x), mix(wHash(i + vec2(0, 1)), wHash(i + vec2(1, 1)), f.x), f.y);
-  }
-  float wFbm(vec2 p) { return .5 * wNoise(p) + .25 * wNoise(p * 2.07 + 5.1) + .125 * wNoise(p * 4.13 + 9.7) + .0625 * wNoise(p * 8.3 + 1.3); }
+  float wNoise(vec2 p) { return texture2D(uNoise, p / ${N_CELLS}.).r; }
+  float wFbm(vec2 p) { return texture2D(uNoise, p / ${N_CELLS}.).g; }
 `;
 
 const WALL = /* glsl */ `
   {
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .5, .2))), W_MUTE);
     vec3 wn = normalize(vWNorm);
     vec3 wp = vWPos;
     if (abs(wn.y) < 0.6) {
@@ -84,16 +114,29 @@ const GROUND = /* glsl */ `
     float t2 = abs(sin(wp.z * 0.35 + wFbm(wp.zx * 0.05 + 3.) * 6.));
     float ruts = (1. - smoothstep(0.0, 0.06, t1)) + (1. - smoothstep(0.0, 0.06, t2));
     g -= ruts * 0.08 * smoothstep(0.45, 0.7, wFbm(wp.xz * 0.04 + 9.));
+    #if W_DUST > 0
+      // blown sand: thick in drifts, thin where feet and wheels keep the paving clear
+      float drift = wFbm(wp.xz * 0.11 + 21.) + 0.22 * (wNoise(wp.xz * 1.3) - 0.5);
+      float edge = 1. - float(W_DUST) * 0.01;
+      float sand = smoothstep(edge * 0.55 + 0.10, edge * 0.55 + 0.24, drift);
+      float lum = dot(diffuseColor.rgb, vec3(.33));
+      // packed earth with grit in it
+      float grit = wFbm(wp.xz * 7.3), peb = wNoise(wp.zx * 19.);
+      vec3 dirt = vec3(0.335, 0.262, 0.178) * (0.62 + 0.55 * grit + 0.45 * wFbm(wp.zx * 0.8) + 0.30 * smoothstep(0.72, 0.9, peb) - 0.16 * smoothstep(0.3, 0.12, peb));
+      // the stones still show faintly through a thin layer
+      diffuseColor.rgb = mix(diffuseColor.rgb, dirt * (0.78 + 0.5 * lum), sand * 0.94);
+    #endif
     diffuseColor.rgb *= clamp(g, 0.55, 1.25);
   }
 `;
 
 export function weather(mat: THREE.MeshStandardMaterial, o: WeatherOpts) {
-  const key = `weather:${o.ground ? 'g' : 'w'}${o.base ?? 0}:${o.streaks ?? 0}:${o.blotch ?? 0}:${o.brick ? 1 : 0}`;
+  const key = `weather:${o.ground ? 'g' : 'w'}${o.base ?? 0}:${o.streaks ?? 0}:${o.blotch ?? 0}:${o.brick ? 1 : 0}:${o.dust ?? 0}:${o.mute ?? 0}`;
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (sh, r) => {
     prev?.call(mat, sh, r);
-    sh.defines = { ...(sh.defines ?? {}), W_BASE: (o.base ?? 0.3).toFixed(3), W_STREAKS: (o.streaks ?? 0.15).toFixed(3), W_BLOTCH: (o.blotch ?? 0.5).toFixed(3) };
+    sh.uniforms.uNoise = { value: noiseTexture() };
+    sh.defines = { ...(sh.defines ?? {}), W_BASE: (o.base ?? 0.3).toFixed(3), W_STREAKS: (o.streaks ?? 0.15).toFixed(3), W_BLOTCH: (o.blotch ?? 0.5).toFixed(3), W_MUTE: (o.mute ?? 0).toFixed(3), W_DUST: Math.round((o.dust ?? 0) * 100) };
     if (o.brick) sh.defines.W_BRICK = '';
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNorm;')

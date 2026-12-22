@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { placeProps } from './props';
 import { weather } from './weather';
+import { bakeLight, bakedLight, matt } from './lighting';
+import { SUN_DIR } from './graphics';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { World } from './physics';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -184,8 +186,8 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     window: new THREE.MeshStandardMaterial({ map: win.map, roughnessMap: win.rough, roughness: 1, envMapIntensity: 0.9 }),
     iron: new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.5, metalness: 0.8 }),
     beam: texMat('door', { color: 0x8a7060 }),
-    lamp: new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffc070, emissiveIntensity: 6 }),
-    bulb: new THREE.MeshStandardMaterial({ color: 0xfff0c8, emissive: 0xffd890, emissiveIntensity: 5 }),
+    lamp: new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffb45c, emissiveIntensity: 1.5 }),
+    bulb: new THREE.MeshStandardMaterial({ color: 0xfff0c8, emissive: 0xffcf80, emissiveIntensity: 1.6 }),
     pot: new THREE.MeshStandardMaterial({ color: 0xb4583a, roughness: 0.85 }),
     leaf: new THREE.MeshStandardMaterial({ color: 0x5a7f34, roughness: 0.9 }),
     awningB: texMat('awning', { side: THREE.DoubleSide, color: 0x9fc4ff }),
@@ -201,18 +203,25 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   // dusty, sun-faded palette: plaster and stone a little darker and greyer than the photo
   // textures, so sunlit walls keep their detail instead of glaring white
   const fade: Partial<Record<MatKey, [number, number, number]>> = {
-    cream: [0.9, 0.76, 0.56], white: [0.84, 0.8, 0.74], sand: [0.98, 0.84, 0.66], sandDark: [0.9, 0.84, 0.76],
-    red: [0.9, 0.78, 0.66], floor: [0.66, 0.63, 0.58], shutter: [0.82, 0.8, 0.76], door: [0.86, 0.82, 0.78],
+    cream: [0.8, 0.73, 0.63], white: [0.8, 0.765, 0.71], sand: [0.84, 0.82, 0.76], sandDark: [0.86, 0.8, 0.74],
+    red: [0.88, 0.8, 0.72], floor: [0.6, 0.565, 0.51], shutter: [0.72, 0.7, 0.68], door: [0.8, 0.77, 0.74],
+    crate: [0.86, 0.84, 0.8], awning: [0.86, 0.82, 0.78],
   };
   for (const [k, c] of Object.entries(fade) as [MatKey, [number, number, number]][]) mats[k].color.multiply(new THREE.Color(...c));
   for (const [k, hex] of Object.entries(def.tint ?? {}) as [MatKey, number][]) mats[k].color.multiply(new THREE.Color(hex));
-  weather(mats.cream, { base: 0.32, streaks: 0.2, blotch: 0.6, brick: true });
-  weather(mats.white, { base: 0.3, streaks: 0.18, blotch: 0.55, brick: true });
-  weather(mats.red, { base: 0.3, streaks: 0.16, blotch: 0.5, brick: true });
-  weather(mats.sand, { base: 0.26, streaks: 0.13, blotch: 0.45 });
+  weather(mats.cream, { base: 0.42, streaks: 0.34, blotch: 1.0, brick: true });
+  weather(mats.white, { base: 0.4, streaks: 0.32, blotch: 0.95, brick: true });
+  weather(mats.red, { base: 0.4, streaks: 0.3, blotch: 0.9, brick: true });
+  weather(mats.sand, { mute: 0.2, base: 0.36, streaks: 0.26, blotch: 0.85 });
   weather(mats.sandDark, { base: 0.22, streaks: 0.1, blotch: 0.35 });
+  // paint and planks: sun-faded, dirty toward the ground
+  weather(mats.shutter, { base: 0, streaks: 0.25, blotch: 0.8, mute: 0.42 });
+  weather(mats.door, { base: 0.25, streaks: 0.2, blotch: 0.7, mute: 0.4 });
+  weather(mats.blueDoor, { base: 0.25, streaks: 0.2, blotch: 0.7, mute: 0.4 });
+  weather(mats.crate, { base: 0.3, streaks: 0.15, blotch: 0.9, mute: 0.45 });
+  weather(mats.awning, { base: 0, streaks: 0.2, blotch: 0.9, mute: 0.25 });
   mats.floor.normalScale.set(0.35, 0.35);
-  weather(mats.floor, { ground: true, blotch: 0.7 });
+  weather(mats.floor, { ground: true, blotch: 0.7, dust: def.dust ?? 0.6 });
   weather(mats.asphalt, { ground: true, blotch: 0.9 });
   weather(mats.paintRed, { base: 0.5, blotch: 0.8 });
   weather(mats.paintWhite, { base: 0.5, blotch: 0.8 });
@@ -497,11 +506,27 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   }
 
   // ---- merge static geometry per material: few draw calls keeps laptops happy
+  // (the big ones in blocks of streets, so the half of the town behind you isn't drawn at all)
   for (const [m, geos] of buckets) {
-    const mesh = new THREE.Mesh(mergeGeometries(geos), mats[m]);
-    mesh.castShadow = m !== 'glass' && m !== 'window' && m !== 'bulb' && m !== 'water';
-    mesh.receiveShadow = true;
-    root.add(mesh);
+    let verts = 0;
+    for (const g of geos) verts += g.attributes.position.count;
+    const parts = new Map<number, THREE.BufferGeometry[]>();
+    for (const g of geos) {
+      let id = 0;
+      if (verts > 9000) {
+        g.computeBoundingBox();
+        const b = g.boundingBox!;
+        id = Math.floor(((b.min.x + b.max.x) / 2 - MAP.minX) / 30) * 100 + Math.floor(((b.min.z + b.max.z) / 2 - MAP.minZ) / 40);
+      }
+      if (!parts.has(id)) parts.set(id, []);
+      parts.get(id)!.push(g);
+    }
+    for (const part of parts.values()) {
+      const mesh = new THREE.Mesh(mergeGeometries(part), mats[m]);
+      mesh.castShadow = m !== 'glass' && m !== 'window' && m !== 'bulb' && m !== 'water';
+      mesh.receiveShadow = true;
+      root.add(mesh);
+    }
     geos.forEach((g) => g.dispose());
   }
 
@@ -513,11 +538,9 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     gr.addColorStop(0, 'rgba(60,40,20,0)'); gr.addColorStop(1, 'rgba(60,40,20,0.55)');
     g2.fillStyle = gr; g2.fillRect(0, 0, 4, 64);
     const gm = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    const grimes: THREE.BufferGeometry[] = [];
     const grime = (x: number, z: number, len: number, rotY: number, y: number) => {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(len, 1.2), gm);
-      p.rotation.y = rotY;
-      p.position.set(x, y + 0.6, z);
-      root.add(p);
+      grimes.push(new THREE.PlaneGeometry(len, 1.2).rotateY(rotY).translate(x, y + 0.6, z));
     };
     for (const f of facades) {
       const mid = (f.a0 + f.a1) / 2, len = f.a1 - f.a0, off = f.face + f.out * 0.13;
@@ -528,11 +551,12 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
       if (b.m !== 'brick') continue;
       for (const side of [-1, 1]) grime(b.x, b.z + side * (b.d / 2 + 0.06), b.w, side > 0 ? 0 : Math.PI, 0);
     }
+    if (grimes.length) root.add(new THREE.Mesh(mergeGeometries(grimes), gm));
     // stones and grit along curbs and wall bases
     // its own material copy: one shared by instanced and plain meshes rebuilds shader state every frame
     const rockMat = mats.sandDark.clone();
     (used.sandDark ??= []).push(rockMat);
-    const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), rockMat, 1800); // tiny: low-poly, no shadow casting
+    const rock = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1, 0), rockMat, 900); // tiny: low-poly, no shadow casting
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
     let seed = 7;
     const bases = def.defs.filter((b) => b.m === 'brick' || b.m === 'house');
@@ -583,7 +607,28 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
 
   placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP, layout: def.props });
   root.add(buildSkyline(def, mats));
+  mattTown(root, used);
+  bakeLight(phys, MAP, SUN_DIR, new THREE.Color(0.62, 0.47, 0.31));
   return { group: root, world: phys, nav: new NavGrid(phys), materials: used, tick, facades };
+}
+
+/** Everything but glass and water becomes matt, and everything reads the baked light. */
+function mattTown(root: THREE.Group, used: Partial<Record<SurfaceKey, THREE.MeshStandardMaterial[]>>) {
+  const swap = new Map<THREE.Material, THREE.Material>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const one = (m: THREE.Material) => {
+      if (swap.has(m)) return swap.get(m)!;
+      const s = m as THREE.MeshStandardMaterial;
+      const out = s.isMeshStandardMaterial && s.roughness > 0.2 && !(s.roughnessMap && !s.normalMap && s.map) ? matt(s) : m;
+      if (s.isMeshStandardMaterial) bakedLight(out);
+      swap.set(m, out);
+      return out;
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(one) : one(mesh.material);
+  });
+  for (const list of Object.values(used)) list.forEach((m, i) => { list[i] = (swap.get(m) ?? m) as THREE.MeshStandardMaterial; });
 }
 
 /** Swap in a new texture set (after a quality change) without rebuilding geometry. */
@@ -591,7 +636,7 @@ export function applySurfaces(map: BuiltMap, S: SurfaceSet) {
   for (const [k, list] of Object.entries(map.materials) as [SurfaceKey, THREE.MeshStandardMaterial[]][]) {
     for (const m of list) {
       for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t && !Object.values(S).some((s) => s.map === t || s.normalMap === t || s.roughnessMap === t)) t.dispose();
-      m.map = S[k].map; m.normalMap = S[k].normalMap; m.roughnessMap = S[k].roughnessMap;
+      m.map = S[k].map; m.normalMap = S[k].normalMap; if (m.isMeshStandardMaterial) m.roughnessMap = S[k].roughnessMap;
       m.needsUpdate = true;
     }
   }

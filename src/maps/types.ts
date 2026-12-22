@@ -64,6 +64,8 @@ export interface MapDef {
   /** Asphalt streets: x0, z0, x1, z1, and which long sides get a painted curb (1 low side, 2 high side, 3 both). */
   roads?: [number, number, number, number, number][];
   tint?: Partial<Record<MatKey, number>>;
+  /** Blown sand over the paving, 0..1 (default 0.6). */
+  dust?: number;
   props: PropLayout;
   decor?: (k: Kit) => void;
   skyline: { tower?: XZ; dome?: XZ };
