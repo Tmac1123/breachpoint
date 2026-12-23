@@ -16,13 +16,14 @@ export interface Difficulty {
   spreadMul: number; // extra inaccuracy multiplier
   fov: number; // radians
   headChance: number;
+  lag: number; // seconds the crosshair trails a moving target: strafing beats slow hands, as it does against people
 }
 
 export const DIFFICULTY: Record<DifficultyId, Difficulty> = {
-  easy: { reaction: 0.7, aimError: 0.12, settle: 1.2, turnSpeed: 3.5, spreadMul: 3, fov: 1.6, headChance: 0.1 },
-  normal: { reaction: 0.42, aimError: 0.07, settle: 2, turnSpeed: 6, spreadMul: 1.8, fov: 2.0, headChance: 0.25 },
-  hard: { reaction: 0.24, aimError: 0.035, settle: 3.2, turnSpeed: 10, spreadMul: 1.1, fov: 2.2, headChance: 0.45 },
-  expert: { reaction: 0.17, aimError: 0.022, settle: 4.5, turnSpeed: 14, spreadMul: 0.95, fov: 2.4, headChance: 0.6 },
+  easy: { reaction: 0.7, aimError: 0.12, settle: 1.2, turnSpeed: 3.5, spreadMul: 3, fov: 1.6, headChance: 0.1, lag: 0.16 },
+  normal: { reaction: 0.42, aimError: 0.07, settle: 2, turnSpeed: 6, spreadMul: 1.8, fov: 2.0, headChance: 0.25, lag: 0.09 },
+  hard: { reaction: 0.24, aimError: 0.035, settle: 3.2, turnSpeed: 10, spreadMul: 1.1, fov: 2.2, headChance: 0.45, lag: 0.07 },
+  expert: { reaction: 0.17, aimError: 0.022, settle: 4.5, turnSpeed: 14, spreadMul: 0.95, fov: 2.4, headChance: 0.6, lag: 0.045 },
 };
 
 /** Where the objective wants a bot. r = close enough; the rest only matters around the planted charge. */
@@ -40,6 +41,12 @@ export interface Objective {
   hurry?: boolean;
   /** Enemies may still be around: worth a grenade on the way in. */
   contested?: boolean;
+  /** Stand here and watch: nothing to plant or defuse. */
+  guard?: boolean;
+  /** What to watch from there. */
+  look?: [number, number];
+  /** Watch it from a crouch. */
+  crouch?: boolean;
 }
 
 /** What a bot needs from the match. */
@@ -60,6 +67,12 @@ export interface BotCtx {
   attackSite(): { x: number; z: number };
   /** Knife swing in the direction the bot faces. */
   knife(b: Bot): void;
+  /** Where the freshest enemy this bot could know about was, if anyone has seen one lately. */
+  lead(b: Bot, maxAge: number): { x: number; z: number } | null;
+  /** Somewhere worth checking when nobody knows anything. */
+  patrol(b: Bot): { x: number; z: number };
+  /** A spot a few steps away that a threat (its eyes) can't see. */
+  cover(b: Bot, threat: THREE.Vector3): { x: number; z: number } | null;
   /** Where the objective wants this bot (charge, site, defuse), if anywhere. */
   objective(b: Bot): Objective | null;
 }
@@ -94,7 +107,7 @@ export class Bot extends Agent {
   private crouchy = false;
   private route: [number, number][] = [];
   private routeIdx = 0;
-  private hold: (typeof HOLDS)[number] | null = null;
+  hold: (typeof HOLDS)[number] | null = null;
   private pushed = false;
   private deadT = 0;
   private stuckT = 0;
@@ -104,6 +117,15 @@ export class Bot extends Agent {
   private nadeCD = 3;
   private knifeCD = 0;
   private utility = 0; // site grenades thrown this round
+  /** Lost sight of someone: keep the crosshair where they went for this long before moving on. */
+  private waitT = 0;
+  /** Hurt or reloading: the nearest spot out of their sight, and how long to stay there. */
+  private shelter: { x: number; z: number } | null = null;
+  private shelterT = 0;
+  private shelterTry = 0;
+  private boredT = 14 + Math.random() * 14; // until a holder shifts to another spot
+  private slide: [number, number] = [0, 0];
+  private slideT = 0;
   private reachT = 0; // seconds spent within reach of the charge without getting right up to it
 
   /** Practice dummy: never moves or shoots. */
@@ -142,6 +164,9 @@ export class Bot extends Agent {
     this.target = null;
     this.lastSeen = null;
     this.pushed = false;
+    this.waitT = this.shelterT = 0;
+    this.shelter = null;
+    this.boredT = 14 + Math.random() * 14;
     this.deadT = 0;
     this.nadeCD = 2 + Math.random() * 4;
     this.utility = 0;
@@ -238,6 +263,9 @@ export class Bot extends Agent {
         this.lastSeen = this.target.pos.clone();
         this.lastSeenAge = 0;
         this.target = null;
+        // lost them behind a corner: hold the angle for a re-peek more often than chasing, and if weak get out of sight first
+        const weak = this.health < 40 || this.weapon.reloading > 0 || this.weapon.ammo < this.weapon.def.mag * 0.25;
+        if (this.shelterT <= 0) this.waitT = Math.random() < (weak ? 0.95 : this.team === 'defend' ? 0.75 : 0.5) ? 1 + Math.random() * (weak ? 3 : 2) : 0;
       }
       if (!this.target) {
         let best: Agent | null = null;
@@ -250,12 +278,13 @@ export class Bot extends Agent {
         if (best) {
           this.target = best;
           this.react = this.diff.reaction * (0.75 + Math.random() * 0.5);
-          // holders watching an angle for a long time react slower to the first peek
-          if (this.team === 'defend' && this.alertAge > 4) this.react += 0.1;
-          // attackers move in expecting a fight, so they are a touch quicker on the trigger
-          if (this.team === 'attack') this.react *= 0.7;
+          // crosshair already on the spot they step into: quicker on the trigger, and closer to the mark
+          const off = Math.abs(angleDiff(Math.atan2(-(best.pos.x - this.pos.x), -(best.pos.z - this.pos.z)), this.yaw));
+          const ready = off < 0.3 && Math.hypot(this.vel.x, this.vel.z) < 2;
+          this.react *= ready ? 0.7 : off > 0.8 ? 1.15 : 1;
           this.alertAge = 0;
-          this.errYaw = (Math.random() * 2 - 1) * this.diff.aimError;
+          this.waitT = 0;
+          this.errYaw = (Math.random() * 2 - 1) * this.diff.aimError * (ready ? 0.7 : 1);
           this.errPitch = (Math.random() * 2 - 1) * this.diff.aimError * 0.6;
           this.aimHead = Math.random() < this.diff.headChance;
           this.crouchy = Math.random() < (this.diff === DIFFICULTY.hard || this.diff === DIFFICULTY.expert ? 0.45 : 0.2);
@@ -282,6 +311,7 @@ export class Bot extends Agent {
       const t = this.target;
       (this.aimHead ? t.head(_b) : t.chest(_b));
       this.eye(_a);
+      _b.addScaledVector(t.vel, -this.diff.lag);
       const dx = _b.x - _a.x, dy = _b.y - _a.y, dz = _b.z - _a.z;
       const wantYaw = Math.atan2(-dx, -dz) + this.errYaw;
       const wantPitch = Math.atan2(dy, Math.hypot(dx, dz)) + this.errPitch;
@@ -289,7 +319,8 @@ export class Bot extends Agent {
       this.errYaw *= decay;
       this.errPitch *= decay;
       const dYaw = angleDiff(wantYaw, this.yaw);
-      const maxTurn = this.diff.turnSpeed * dt;
+      // a flick: fast across the gap, slowing as it lands
+      const maxTurn = Math.min(this.diff.turnSpeed, 1.2 + Math.abs(dYaw) * this.diff.turnSpeed * 2.4) * dt;
       this.yaw += Math.max(-maxTurn, Math.min(maxTurn, dYaw));
       this.pitch += Math.max(-maxTurn, Math.min(maxTurn, wantPitch - this.pitch));
       this.react -= dt;
@@ -320,7 +351,12 @@ export class Bot extends Agent {
       const retreat = (this.health < 35 || this.weapon.reloading > 0) && tdist < 30 && !this.knifeOnly;
       const sn = Math.sin(this.yaw), cs = Math.cos(this.yaw);
       if (retreat) {
-        move.set(cs * this.strafe * 0.5 + sn, 0, -sn * this.strafe * 0.5 + cs);
+        if ((this.shelterTry -= dt) <= 0) { this.shelterTry = 0.5; this.shelter = ctx.cover(this, t.eye(_b)); if (this.shelter) this.shelterT = 3; }
+        const s = this.shelter;
+        const sx = s ? s.x - this.pos.x : 0, sz = s ? s.z - this.pos.z : 0, sd = Math.hypot(sx, sz);
+        // into cover if there is any close by, else back away zig-zagging
+        if (s && sd > 0.3) move.set(sx / sd, 0, sz / sd);
+        else if (!s) move.set(cs * this.strafe * 0.5 + sn, 0, -sn * this.strafe * 0.5 + cs);
         speed = RUN;
       } else if (this.cPhase === 'move' && !this.knifeOnly) {
         move.set(cs * this.strafe, 0, -sn * this.strafe);
@@ -371,10 +407,24 @@ export class Bot extends Agent {
       }
     } else {
       this.pitch *= 0.9;
+      // top the magazine up in a quiet moment
+      if (ctx.live && this.weapon.ammo < this.weapon.def.mag * 0.5 && this.lastSeenAge > 1.4 && this.weapon.reloading <= 0) this.weapon.startReload();
+      this.waitT -= dt;
+      this.shelterT -= dt;
       // pick where to go
       this.onObjective = false;
+      const free = !og || (og.guard && !og.commit) || (og.retake && !og.reach && !og.hurry && !og.commit);
       if (!ctx.live) {
         // freeze time: stand still
+      } else if (free && this.shelterT > 0 && this.shelter) {
+        // out of sight: finish the reload, catch a breath, then come back
+        this.setGoal(this.shelter.x, this.shelter.z, ctx);
+        if (this.weapon.reloading <= 0 && this.weapon.ammo > this.weapon.def.mag * 0.5 && this.health > 35) this.shelterT = Math.min(this.shelterT, 0.6);
+        if (Math.hypot(this.pos.x - this.shelter.x, this.pos.z - this.shelter.z) < 0.5) { this.goal = null; this.path = []; wantCrouch = this.health < 40 ? 1 : 0; }
+      } else if (free && this.waitT > 0 && this.lastSeen) {
+        // holding the angle they left by
+        this.goal = null; this.path = [];
+        if (this.crouchy) wantCrouch = 1;
       } else if (og?.contested && !og.commit && this.useNade(dt, ctx, og)) {
         // threw a grenade at the site on the way in
       } else if (og) {
@@ -382,7 +432,15 @@ export class Bot extends Agent {
         const inReach = og.reach !== undefined && d < og.reach;
         this.reachT = inReach ? this.reachT + dt : 0;
         if (d > og.r && !(inReach && (og.working || this.reachT > 0.6))) this.setGoal(og.x, og.z, ctx);
-        else {
+        else if (og.guard) {
+          this.goal = null; this.path = [];
+          if (og.crouch) wantCrouch = 1;
+          if (og.look && !(this.lastSeen && this.lastSeenAge < 2.5)) {
+            this.lookSweep += dt * 0.7;
+            const base = Math.atan2(-(og.look[0] - this.pos.x), -(og.look[1] - this.pos.z));
+            this.yaw += angleDiff(base + Math.sin(this.lookSweep) * 0.35, this.yaw) * Math.min(1, dt * 5);
+          }
+        } else {
           this.goal = null; this.path = []; this.onObjective = true;
           const out = Math.atan2(this.pos.x - og.x, this.pos.z - og.z); // yaw that faces the charge
           if (og.working) {
@@ -416,6 +474,13 @@ export class Bot extends Agent {
         if (this.pushed) {
           this.hunt(ctx);
         } else {
+          // nobody sits on one spot all round: after a while, shift to another angle nearby
+          if ((this.boredT -= dt) <= 0) {
+            this.boredT = 14 + Math.random() * 16;
+            const h = this.hold.p, near = HOLDS.filter((q) => q !== this.hold && Math.hypot(q.p[0] - h[0], q.p[1] - h[1]) < 16
+              && !ctx.agents.some((o) => o !== this && o.team === this.team && o.alive && Math.hypot(o.pos.x - q.p[0], o.pos.z - q.p[1]) < 3));
+            if (near.length && Math.random() < 0.5) this.hold = near[Math.floor(Math.random() * near.length)];
+          }
           this.setGoal(this.hold.p[0], this.hold.p[1], ctx);
         }
       }
@@ -423,7 +488,12 @@ export class Bot extends Agent {
       // follow path
       if (ctx.live && this.goal && this.pathIdx < this.path.length) {
         // pass corner waypoints without stopping (the last one still has to be reached)
-        while (this.pathIdx < this.path.length - 1 && Math.hypot(this.path[this.pathIdx].x - this.pos.x, this.path[this.pathIdx].z - this.pos.z) < 1.1) this.pathIdx++;
+        while (this.pathIdx < this.path.length - 1) {
+          const q = this.path[this.pathIdx], left = Math.hypot(q.x - this.pos.x, q.z - this.pos.z);
+          // cutting the corner is fine only if the shoulder clears it
+          if (left > 1.1 || (left > 0.35 && !this.roomTo(this.path[this.pathIdx + 1], ctx.world))) break;
+          this.pathIdx++;
+        }
         const wp = this.path[this.pathIdx];
         const dx = wp.x - this.pos.x, dz = wp.z - this.pos.z;
         const d = Math.hypot(dx, dz);
@@ -432,7 +502,7 @@ export class Bot extends Agent {
           move.set(dx / d, 0, dz / d);
           // round the corner: lean toward the next waypoint while closing in on this one
           const nx = this.path[this.pathIdx + 1];
-          if (nx && d < 2.5) {
+          if (nx && d < 2.5 && d > 0.6 && this.roomTo(nx, ctx.world)) {
             const ex = nx.x - wp.x, ez = nx.z - wp.z, el = Math.hypot(ex, ez) || 1, k = (1 - d / 2.5) * 0.7;
             move.x += (ex / el) * k; move.z += (ez / el) * k;
             move.normalize();
@@ -445,14 +515,19 @@ export class Bot extends Agent {
       // face movement, or watch the hold direction
       const vs = Math.hypot(this.vel.x, this.vel.z);
       const hunting = this.lastSeen && this.lastSeenAge < 7;
-      if (hunting && !og && move.lengthSq() > 0) {
+      const watching = free && this.lastSeen && (this.waitT > 0 || this.shelterT > 0 || (og?.guard && this.lastSeenAge < 2.5));
+      if (watching) {
+        const want = Math.atan2(-(this.lastSeen!.x - this.pos.x), -(this.lastSeen!.z - this.pos.z));
+        this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 8);
+      } else if (hunting && !og && move.lengthSq() > 0) {
         // closing in on where an enemy was: pre-aim that spot and shift-walk the last stretch, quietly
         const want = Math.atan2(-(this.lastSeen!.x - this.pos.x), -(this.lastSeen!.z - this.pos.z));
         this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 7);
         if (this.pos.distanceTo(this.lastSeen!) < 12) speed = WALK;
       } else if (move.lengthSq() > 0) {
-        // face where the body is actually going (smooth), not where the next waypoint snaps to
-        const want = vs > 0.8 ? Math.atan2(-this.vel.x, -this.vel.z) : Math.atan2(-move.x, -move.z);
+        // crosshair on the corner about to be turned, not on the next step
+        const [ax, az] = this.ahead(5.5), al = Math.hypot(ax, az);
+        const want = al > 1 ? Math.atan2(-ax, -az) : vs > 0.8 ? Math.atan2(-this.vel.x, -this.vel.z) : Math.atan2(-move.x, -move.z);
         this.yaw += angleDiff(want, this.yaw) * Math.min(1, dt * 6);
       } else if (this.hold && !this.pushed) {
         this.lookSweep += dt * 0.6;
@@ -483,6 +558,8 @@ export class Bot extends Agent {
       }
     }
 
+    if (this.slideT > 0 && move.lengthSq() > 0.01) { move.x = move.x * 0.35 + this.slide[0]; move.z = move.z * 0.35 + this.slide[1]; move.normalize(); }
+
     // physics
     this.crouch += (wantCrouch - this.crouch) * Math.min(1, dt * 10);
     if (this.crouch > 0.5) speed = Math.min(speed, RUN * CROUCH_K);
@@ -497,8 +574,23 @@ export class Bot extends Agent {
       }
     }
     this.vel.y -= GRAVITY * dt;
+    const px = this.pos.x, pz = this.pos.z;
     const res = ctx.world.move(this.pos, _a.set(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt), RADIUS, this.height, this.grounded);
     this.grounded = res.grounded;
+    // shoulder caught on a corner: step round the nearer edge of whatever it is instead of grinding along it
+    this.slideT -= dt;
+    if (ml > 0.1 && !this.onObjective && speed > 1) {
+      const got = Math.hypot(this.pos.x - px, this.pos.z - pz);
+      if (this.slideT <= 0 && got < speed * dt * 0.3) {
+        const wx = move.x / ml, wz = move.z / ml, b = ctx.world.overlap(this.pos.x + wx * 0.12, this.pos.y + 0.7, this.pos.z + wz * 0.12, RADIUS, 1);
+        if (b) {
+          const alongX = Math.min(Math.abs(this.pos.z + RADIUS - b.min.z), Math.abs(this.pos.z - RADIUS - b.max.z)) < Math.min(Math.abs(this.pos.x + RADIUS - b.min.x), Math.abs(this.pos.x - RADIUS - b.max.x));
+          const lo = alongX ? this.pos.x - b.min.x : this.pos.z - b.min.z, hi = alongX ? b.max.x - this.pos.x : b.max.z - this.pos.z;
+          const dir = lo < hi ? -1 : 1;
+          if (Math.min(lo, hi) < 1.6) { this.slide[0] = alongX ? dir : 0; this.slide[1] = alongX ? 0 : dir; this.slideT = 0.2; }
+        }
+      }
+    }
     if (res.grounded || res.hitCeil) this.vel.y = 0;
 
     // unstick: if we're trying to walk but not moving, re-plan
@@ -553,20 +645,28 @@ export class Bot extends Agent {
     return false;
   }
 
+  /** Can the body walk straight there without catching a corner? */
+  private roomTo(q: THREE.Vector3, w: World) {
+    const dx = q.x - this.pos.x, dz = q.z - this.pos.z, d = Math.min(2.4, Math.hypot(dx, dz)), l = Math.hypot(dx, dz) || 1;
+    for (let s = 0.3; s <= d; s += 0.3) if (w.overlap(this.pos.x + (dx / l) * s, this.pos.y + 0.7, this.pos.z + (dz / l) * s, RADIUS + 0.03, 1)) return false;
+    return true;
+  }
+
+  /** Direction to a point this far along the path. */
+  private ahead(far: number): [number, number] {
+    let x = this.pos.x, z = this.pos.z, left = far;
+    for (let i = this.pathIdx; i < this.path.length; i++) {
+      const q = this.path[i], d = Math.hypot(q.x - x, q.z - z);
+      if (d >= left) { x += ((q.x - x) / d) * left; z += ((q.z - z) / d) * left; break; }
+      x = q.x; z = q.z; left -= d;
+    }
+    return [x - this.pos.x, z - this.pos.z];
+  }
+
+  /** Go looking: where a teammate last called an enemy, else somewhere worth checking. */
   private hunt(ctx: BotCtx) {
-    if (this.repath > 0 && this.goal) return;
-    let best: Agent | null = null;
-    let bd = Infinity;
-    for (const e of ctx.agents) {
-      if (e.team === this.team || !e.alive) continue;
-      const d = this.pos.distanceToSquared(e.pos);
-      if (d < bd) { bd = d; best = e; }
-    }
-    if (best) {
-      this.repath = 0;
-      this.setGoal(best.pos.x + (Math.random() - 0.5) * 4, best.pos.z + (Math.random() - 0.5) * 4, ctx);
-      this.repath = 3;
-    }
+    const s = ctx.lead(this, 12) ?? ctx.patrol(this);
+    this.setGoal(s.x, s.z, ctx);
   }
 
   muzzleWorld(out: THREE.Vector3) {

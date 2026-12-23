@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Agent, CROUCH_DROP, EYE_DROP, HEAD_R, STAND_H, Team } from './agent';
 import { MAX_SPEED, U } from './movement';
+import { Tactics } from './tactics';
 import { angleDiff, Bot, BotCtx, DIFFICULTY, type Objective } from './bot';
 import { Effects } from './effects';
 import { Hud } from './hud';
@@ -258,7 +259,15 @@ export class Match {
       attackSite: () => this.charge.site,
       knife: (b) => this.knife(b, false),
       objective: (b) => this.objectiveFor(b),
+      lead: (b, age) => this.tactics.lead(b, age),
+      patrol: (b) => this.tactics.patrol(b),
+      cover: (b, threat) => this.tactics.cover(b, threat),
     };
+    this.tactics = new Tactics({
+      agents: this.agents, bots: this.bots, nav: map.nav, world: map.world, charge: this.charge,
+      get clock() { return self.roundClock; }, get timeLeft() { return self.timeLeft; },
+      clear: (a, b) => this.sightClear(a, b),
+    });
     scene.add(this.chargeObj);
     this.zoneObj.position.set(SPAWNS[side][0][0], 0.025, SPAWNS[side][0][1]);
     scene.add(this.zoneObj);
@@ -336,12 +345,13 @@ export class Match {
     return ok;
   }
 
+  readonly tactics: Tactics;
+
   private objectiveFor(b: Bot): Objective | null {
     if (this.mode.respawn) {
-      // respawn modes: go find the nearest enemy
-      let best: Agent | null = null, bd = Infinity;
-      for (const a of this.agents) if (a.team !== b.team && a.alive) { const d = a.pos.distanceToSquared(b.pos); if (d < bd) { bd = d; best = a; } }
-      return best ? { x: best.pos.x, z: best.pos.z, r: 2 } : null;
+      // respawn modes: head for the action
+      const g = this.tactics.roam(b);
+      return { x: g.x, z: g.z, r: 2 };
     }
     if (this.mode.id === 'practice') return null;
     const c = this.charge;
@@ -351,23 +361,18 @@ export class Match {
       if (d) return { x: d.pos.x, z: d.pos.z, r: 0.3 };
     }
     if (b.team === 'attack') {
-      if (c.state === 'carried' && c.carrier === b) return this.roundClock > 5 ? { x: c.site.x, z: c.site.z, r: 2.2 } : null;
       if (c.state === 'dropped') {
         // nearest living attacker fetches it
         let best: Agent | null = null, bd = Infinity;
         for (const a of this.agents) if (a.team === 'attack' && a.alive && !a.isPlayer && !(a as Bot).puppet) { const d = a.pos.distanceToSquared(c.pos); if (d < bd) { bd = d; best = a; } }
         return best === b ? { x: c.pos.x, z: c.pos.z, r: 0.4 } : null;
       }
-      if (c.state === 'planted') {
-        const k = this.bots.indexOf(b);
-        return { x: c.pos.x + Math.cos(k * 2.1) * 4, z: c.pos.z + Math.sin(k * 2.1) * 4, r: 1.5 };
-      }
-      return null;
+      return this.tactics.order(b);
     }
     if (c.state === 'planted') {
       return this.retakeFor(b);
     }
-    return null;
+    return this.tactics.order(b);
   }
 
   /** Close enough to work on the planted charge (also when it sits on a crate). */
@@ -601,6 +606,7 @@ export class Match {
       }
     }
     // hand the charge to one attacker
+    this.tactics.reset();
     const attackers = this.agents.filter((a) => a.team === 'attack');
     const onMain = attackers.filter((a) => !(a instanceof Bot) || toSite[a.lane]);
     const carrier = onMain[Math.floor(Math.random() * onMain.length)];
@@ -654,6 +660,17 @@ export class Match {
     this.takeGun(a, d);
   }
 
+  /** Gunfire or running feet: enemies close enough to hear it turn to it, and tell the others. */
+  private noise(a: Agent, range: number) {
+    let heard: Bot | null = null;
+    for (const b of this.bots) {
+      if (b.team === a.team || !b.alive || b.pos.distanceToSquared(a.pos) > range * range) continue;
+      b.hear(a.pos, a.team);
+      heard = b;
+    }
+    if (heard) this.tactics.report(a, a.pos.x, a.pos.z, heard);
+  }
+
   private takeGun(a: Agent, d: Drop) {
     this.drops.take(a, d);
     if (a.isPlayer) { this.player.switchTo('rifle', true); this.sfx.buy(); } else if (!(a as Bot).puppet) a.current = 'rifle';
@@ -699,7 +716,7 @@ export class Match {
       this.sfx.shot(def.gun, this.player.camera, _m, a.name);
     }
     a.sinceShot = 0;
-    for (const b of this.bots) b.hear(a.pos, a.team);
+    this.noise(a, 28);
     this.ambient?.disturb(a.pos, 32);
 
     const pellets = def.pellets ?? 1;
@@ -789,7 +806,7 @@ export class Match {
     if (a instanceof Bot) a.muzzleWorld(_m); else a.eye(_m);
     this.fx.flash(_m);
     this.sfx.shot(def.gun, this.player.camera, _m, a.name);
-    for (const b of this.bots) b.hear(a.pos, a.team);
+    this.noise(a, 28);
     this.ambient?.disturb(a.pos, 32);
     for (let i = 0; i + 3 < ends.length; i += 4) {
       _p.set(ends[i], ends[i + 1], ends[i + 2]);
@@ -1073,6 +1090,7 @@ export class Match {
       this.spectate(input);
     }
 
+    if (!this.net?.isClient && this.state === 'live') this.tactics.update(dt);
     for (const b of this.bots) {
       const was = b.weapon.reloading > 0;
       b.update(dt, this.ctx);
@@ -1527,7 +1545,7 @@ export class Match {
       this.sfx.knifeHit(this.player.camera, _p);
       if (this.net?.isClient) this.net.hit(victim, dmg, false, 'Knife');
       else this.damage(a, victim, dmg, false, 'Knife', true);
-      for (const b of this.bots) b.hear(a.pos, a.team);
+      this.noise(a, 28);
     } else if (tMap !== Infinity) {
       _p.copy(_o).addScaledVector(_aim, tMap);
       this.fx.impact(_p, _n);
@@ -1593,7 +1611,7 @@ export class Match {
       if (a.stepDist < 2.75) continue;
       a.stepDist = 0;
       if (!far) { if (a.isPlayer) this.sfx.step(surf); else this.sfx.step(surf, cam, a.pos); }
-      for (const b of this.bots) if (b.team !== a.team && b.pos.distanceToSquared(a.pos) < 16 * 16) b.hear(a.pos, a.team);
+      this.noise(a, 16);
     }
   }
 

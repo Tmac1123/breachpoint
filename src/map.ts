@@ -711,6 +711,8 @@ export class NavGrid {
     return i >= 0 && j >= 0 && i < this.w && j < this.h && !this.blocked[j * this.w + i];
   }
 
+  freeAt(x: number, z: number) { return this.free(Math.floor((x - MAP.minX) / this.cell), Math.floor((z - MAP.minZ) / this.cell)); }
+
   nearestFree(i: number, j: number): [number, number] {
     if (this.free(i, j)) return [i, j];
     for (let r = 1; r < 6; r++)
