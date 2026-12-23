@@ -118,7 +118,8 @@ input[type=range]{width:100%;accent-color:var(--sun)}
 #overScore .a{color:var(--a)}#overScore .d{color:var(--d)}
 /* HUD */
 #hud{display:none;pointer-events:none;position:fixed;inset:0;z-index:5;text-shadow:0 1px 2px rgba(0,0,0,.6)}
-#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);transform-origin:0 0;pointer-events:none}
+#killx,.xbg .killx{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}
 #hitm{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px;opacity:0;transition:opacity .1s;background:linear-gradient(45deg,transparent 45%,#fff 45%,#fff 55%,transparent 55%),linear-gradient(-45deg,transparent 45%,#fff 45%,#fff 55%,transparent 55%);-webkit-mask:radial-gradient(circle,transparent 5px,#000 6px);mask:radial-gradient(circle,transparent 5px,#000 6px)}
 #hitm.head{filter:drop-shadow(0 0 2px #ffd27a) sepia(1) saturate(6)}
 #hitm.kill{filter:sepia(1) saturate(8) hue-rotate(-40deg)}
@@ -356,11 +357,12 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 .xcol{width:26px;height:26px;padding:0;border:2px solid rgba(0,0,0,.5);border-radius:2px}
 .xcol[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
 .xcols input[type=color]{width:34px;height:28px;padding:0;border:0;background:none}
-.xbg{height:260px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.1);border-radius:2px;overflow:hidden}
+.xbg{position:relative;height:260px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.1);border-radius:2px;overflow:hidden}
 .xbg[data-bg=street]{background:linear-gradient(180deg,#9fc3e8 0 34%,#e9dcc2 34% 62%,#c9a77a 62% 100%)}
 .xbg[data-bg=sky]{background:linear-gradient(180deg,#5d8fd1,#bcd3ea)}
 .xbg[data-bg=shade]{background:linear-gradient(180deg,#3b3a37,#6b6152)}
 .xbgpick{justify-self:center}
+.trykill{display:flex;gap:8px;justify-content:center;align-items:center}.trykill::before{content:'Try it';font:600 14px Barlow;color:var(--dust);margin-right:4px}.trykill button{padding:9px 16px;font-size:14px}
 .binds{grid-column:1/-1;display:grid;gap:2px;width:100%}
 .srow:has(.binds),.srow:has(.console){grid-template-columns:1fr}
 .srow:has(.binds) .slab:empty{display:none}
@@ -594,7 +596,7 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 #kcam{display:none;position:absolute;top:70px;left:50%;transform:translateX(-50%);text-align:center;background:rgba(10,13,18,.75);padding:8px 18px;border-radius:3px}
 #kcam b{display:block;font:700 13px 'Chakra Petch';letter-spacing:.2em;text-transform:uppercase;color:#ff7a6a}
 #kcam i{font-style:normal;font-weight:700}#kcam small{display:block;opacity:.6;font-size:12px}
-#hud.kc #cross,#hud.kc #ammobox,#hud.kc #slots,#hud.kc #hpbox,#hud.kc #dmg,#hud.kc #notice{visibility:hidden}
+#hud.kc #cross,#hud.kc #killx,#hud.kc #ammobox,#hud.kc #slots,#hud.kc #hpbox,#hud.kc #dmg,#hud.kc #notice{visibility:hidden}
 #prac{display:none;position:absolute;left:16px;top:300px;background:rgba(10,13,18,.7);padding:10px 12px;font-size:13px;max-width:260px;border-left:3px solid #7fe0ff}
 #prac b{display:block;font:700 13px 'Chakra Petch';letter-spacing:.12em;text-transform:uppercase;color:#7fe0ff;margin-bottom:4px}
 #prac div{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:baseline;margin:3px 0}
@@ -693,7 +695,7 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
   <div id="banner"><div id="center"></div><div id="sub"></div></div>
   <canvas id="cross" aria-hidden="true"></canvas>
   <div id="hitm"></div>
-  <div id="smokeov"></div><div id="flashov"></div><div id="scope"><i></i><i></i></div><div id="dmg"></div><div id="dmgdir"></div>
+  <div id="smokeov"></div><div id="flashov"></div><div id="scope"><i></i><i></i></div><canvas id="killx" aria-hidden="true"></canvas><div id="dmg"></div><div id="dmgdir"></div>
   <div id="money"></div>
   <div class="bar" id="hpbox"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 2h5v5.5H18v5h-5.5V18h-5v-5.5H2v-5h5.5z"/></svg><span class="num" id="hp">100</span><span class="meter"><b id="hpm"></b></span><span class="sep"></span><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.5l7 2.6v5.2c0 4.4-2.9 7.9-7 9.2-4.1-1.3-7-4.8-7-9.2V4.1z"/></svg><span class="num" id="ap">0</span><span class="meter"><b id="apm"></b></span></div>
   <div id="slots"><div id="slot1"><img alt=""><span id="slot1n">AK-47</span><kbd>1</kbd></div><div id="slot2"><img alt=""><span id="slot2n">Glock 17</span><kbd>2</kbd></div><div id="slot3"><img alt=""><span id="slot3n">Knife</span><kbd>3</kbd></div><div id="slot4"><span id="slot4n"></span><kbd>4</kbd></div><div id="slot5"><img alt=""><span>Charge</span><kbd>5</kbd></div><div id="kit" style="display:none">Defuse kit</div></div>

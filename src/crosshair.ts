@@ -1,18 +1,21 @@
+import type { Tint } from './killfx';
 import type { Settings } from './settings';
 
 /**
  * Draws the crosshair on a canvas centred on the screen centre. Sizes are crosshair pixels at a
  * 1080-pixel-tall screen (like CS2's cl_crosshair_screen_height), scaled to the real screen and
  * snapped to whole device pixels so lines stay crisp.
- * `spread` is extra gap in screen CSS pixels for dynamic styles.
+ * `spread` is extra gap in screen CSS pixels for dynamic styles. `tint` mixes in another colour (a kill).
  */
-export function paintCrosshair(cv: HTMLCanvasElement, s: Settings, spread: number, offX = 0, offY = 0, screenH = innerHeight) {
+export function paintCrosshair(cv: HTMLCanvasElement, s: Settings, spread: number, offX = 0, offY = 0, screenH = innerHeight, tint: { rgb: Tint; k: number } | null = null) {
   const dpr = devicePixelRatio || 1;
   const unit = (screenH * dpr) / 1080; // device pixels per crosshair pixel
   const dyn = s.xStyle === 'dynamic' || s.xStyle === 'circle';
   const gap = Math.round(s.xGap * unit + (dyn ? spread * dpr : 0));
-  const len = Math.round(s.xLength * unit);
-  const th = Math.max(1, Math.round(s.xThickness * unit));
+  // a kill also thickens the lines, or red on a thin crosshair is easy to miss
+  const heavy = tint ? tint.k : 0;
+  const len = Math.round((s.xLength ? s.xLength + 2 * heavy : 0) * unit);
+  const th = Math.max(1, Math.round((s.xThickness + 1.5 * heavy) * unit));
   const reach = gap + len + 4 + Math.ceil(Math.max(Math.abs(offX), Math.abs(offY)) * dpr);
   const size = Math.min(2048, 2 * reach + th + 4);
   if (cv.width !== size || cv.height !== size) {
@@ -25,7 +28,9 @@ export function paintCrosshair(cv: HTMLCanvasElement, s: Settings, spread: numbe
   const c = Math.floor(size / 2) + Math.round(offX * dpr);
   const cy = Math.floor(size / 2) + Math.round(offY * dpr);
   const half = Math.floor(th / 2);
-  const col = `rgba(${s.xR},${s.xG},${s.xB},${(s.xA / 255).toFixed(3)})`;
+  const mix = (own: number, to: number) => (tint ? own + (to - own) * tint.k : own);
+  const [tr, tg, tb] = tint?.rgb ?? [0, 0, 0];
+  const col = `rgba(${Math.round(mix(s.xR, tr))},${Math.round(mix(s.xG, tg))},${Math.round(mix(s.xB, tb))},${(mix(s.xA, 255) / 255).toFixed(3)})`;
   const rects: [number, number, number, number][] = [];
   if (s.xStyle !== 'dot' && s.xStyle !== 'circle' && len > 0) {
     if (!s.xT) rects.push([c - half, cy - gap - len, th, len]);
@@ -36,7 +41,7 @@ export function paintCrosshair(cv: HTMLCanvasElement, s: Settings, spread: numbe
   if (s.xDot || s.xStyle === 'dot') rects.push([c - half, cy - half, th, th]);
   // outline: one device pixel of black, all round (1) or on the top and left edges only (2)
   if (s.xOutline) {
-    g.fillStyle = `rgba(0,0,0,${Math.min(1, (s.xA / 255) * 0.9).toFixed(3)})`;
+    g.fillStyle = `rgba(0,0,0,${Math.min(1, (s.xA / 255) * 0.9 * (1 - 0.5 * heavy)).toFixed(3)})`;
     for (const [x, y, w, h] of rects) {
       if (s.xOutline === 1) g.fillRect(x - 1, y - 1, w + 2, h + 2);
       else { g.fillRect(x - 1, y - 1, w + 1, 1); g.fillRect(x - 1, y - 1, 1, h + 1); }

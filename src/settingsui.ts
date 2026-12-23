@@ -7,6 +7,7 @@
 import { AimTest } from './aimtest';
 import { paintCrosshair } from './crosshair';
 import type { Input } from './input';
+import { KillFx } from './killfx';
 import {
   ACTIONS, DEFAULTS, VIDEO_PRESETS, VM_PRESETS, X_PRESETS, XCOLORS, defaultBinds, exportConsole, importConsole, keyLabel, setPointer,
   type ActionId, type Settings,
@@ -43,7 +44,7 @@ export class SettingsUI {
   private refreshers: (() => void)[] = [];
   private aim: AimTest;
 
-  constructor(host: HTMLElement, private s: Settings, private input: Input, private onChange: (kind: ChangeKind, key: Key) => void) {
+  constructor(host: HTMLElement, private s: Settings, private input: Input, private onChange: (kind: ChangeKind, key: Key) => void, private onKillTry: (head: boolean) => void = () => {}) {
     this.root = host;
     host.innerHTML = `<div class="setnav"><h2>Settings</h2><input type="search" class="setfind" placeholder="Find a setting" aria-label="Find a setting"><nav role="tablist" aria-orientation="vertical"></nav></div><div class="setbody"></div><aside class="setside"></aside>`;
     host.classList.add('settings');
@@ -125,20 +126,42 @@ export class SettingsUI {
     if (page === 'crosshair') {
       const box = document.createElement('div');
       box.className = 'xprev';
-      box.innerHTML = `<div class="xbg" data-bg="street"><canvas></canvas></div><div class="seg xbgpick" role="radiogroup" aria-label="Preview background">
+      box.innerHTML = `<div class="xbg" data-bg="street"><canvas></canvas><canvas class="killx"></canvas></div><div class="trykill"><button type="button" class="ghost" data-head="0">Kill</button><button type="button" class="ghost" data-head="1">Headshot</button></div><div class="seg xbgpick" role="radiogroup" aria-label="Preview background">
         ${['street', 'sky', 'shade'].map((b, i) => `<label><input type="radio" name="xbg" value="${b}" ${i ? '' : 'checked'}><span>${b[0].toUpperCase() + b.slice(1)}</span></label>`).join('')}</div>
         <p class="aimmsg">The size it will have in the game on this screen.</p>`;
       box.querySelectorAll<HTMLInputElement>('input[name=xbg]').forEach((i) => i.addEventListener('change', () => { (box.querySelector('.xbg') as HTMLElement).dataset.bg = i.value; }));
       this.preview = box.querySelector('canvas');
+      this.killFx = new KillFx(this.preview!, box.querySelector('.killx')!);
+      box.querySelectorAll<HTMLButtonElement>('.trykill button').forEach((b) => b.addEventListener('click', () => this.tryKill(b.dataset.head === '1')));
       this.side.append(box);
     }
+  }
+
+  private killFx: KillFx | null = null;
+  /** Play the kill effect on the preview crosshair. */
+  private tryKill(head: boolean) {
+    const fx = this.killFx;
+    if (!fx) return;
+    const running = fx.on;
+    fx.fire(head);
+    this.onKillTry(head);
+    if (running) return;
+    let last = performance.now();
+    const tick = (now: number) => {
+      if (fx !== this.killFx || !this.preview?.isConnected) return;
+      fx.step(Math.min(0.05, Math.max(0, now - last) / 1000), this.s);
+      last = now;
+      this.paintPreview();
+      if (fx.on) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   }
 
   private paintPreview() {
     if (this.aim?.el.isConnected) this.aim.draw();
     if (!this.preview) return;
     // a dynamic crosshair shown slightly open, the way it looks while walking
-    paintCrosshair(this.preview, this.s, this.s.xStyle === 'dynamic' || this.s.xStyle === 'circle' ? 6 : 0);
+    paintCrosshair(this.preview, this.s, this.s.xStyle === 'dynamic' || this.s.xStyle === 'circle' ? 6 : 0, 0, 0, innerHeight, this.killFx?.tint ?? null);
   }
 
   private row(r: Row): HTMLElement {
@@ -468,6 +491,10 @@ export class SettingsUI {
           { label: 'Outline', cs: 'cl_crosshair_drawoutline', ctl: { k: 'xOutline', t: 'seg', opts: [[0, 'Off'], [1, 'Full'], [2, 'Half']] } },
           { label: 'Follow recoil', note: 'Moves to where the next shot lands while you spray.', cs: 'cl_crosshair_recoil', ctl: { k: 'xRecoil', t: 'seg', opts: yesNo } },
           { label: 'Scope line width', cs: 'cl_crosshair_sniper_width', ctl: { k: 'xSniperWidth', t: 'range', min: 1, max: 5, step: 1 } },
+        ] },
+        { title: 'When you get a kill', rows: [
+          { label: 'Crosshair', note: 'Full turns it red with a burst, bigger for headshots.', ctl: { k: 'killFx', t: 'seg', opts: [['off', 'Hit mark'], ['color', 'Red'], ['full', 'Full']] } },
+          { label: 'Kill sound', note: '0 is off. Quick kills in a row sound higher.', ctl: { k: 'killSound', t: 'range', min: 0, max: 1, step: 0.05, dec: 2 } },
         ] },
         { title: 'Colour', rows: [
           { label: 'Colour', cs: 'cl_crosshaircolor', keys: ['xR', 'xG', 'xB'], ctl: { t: 'html', build: () => this.colorPicker() } },

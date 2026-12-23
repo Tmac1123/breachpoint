@@ -1,4 +1,5 @@
 import { paintCrosshair } from './crosshair';
+import { KillFx } from './killfx';
 import type { Settings } from './settings';
 import { Agent } from './agent';
 import { canBuy, CATS, ITEM, itemName, type ItemCat, type ItemId, KILL_REWARD, NADE_MAX, NADE_NAME, type NadeId, NADES, owns, price, refundable, shelf } from './economy';
@@ -95,6 +96,7 @@ export class Hud {
   private rctx = this.radar.getContext('2d')!;
   private mapImg: HTMLCanvasElement;
   private hitT = 0;
+  private killFx = new KillFx(this.cross, $('killx') as HTMLCanvasElement);
   private dmgT = 0;
   private fpsAcc = 0;
   private fpsN = 0;
@@ -313,11 +315,12 @@ export class Hud {
     const k = gap > this.gapNow ? 1 : Math.min(1, dt * 12); // open instantly, close smoothly
     this.gapNow += (gap - this.gapNow) * k;
     if (!this.st) return;
+    if (this.killFx.step(dt, this.st)) this.xKey = '';
     const dyn = this.st.xStyle === 'dynamic' || this.st.xStyle === 'circle';
     const key = `${dyn ? this.gapNow.toFixed(1) : 0}|${offX.toFixed(1)}|${offY.toFixed(1)}|${innerHeight}`;
     if (key === this.xKey) return;
     this.xKey = key;
-    paintCrosshair(this.cross, this.st, this.gapNow, offX, offY);
+    paintCrosshair(this.cross, this.st, this.gapNow, offX, offY, innerHeight, this.killFx.tint);
   }
 
   /** Crosshair, HUD size and colour, radar and fps counter from the settings. */
@@ -343,9 +346,18 @@ export class Hud {
   }
 
   hit(head: boolean, kill: boolean) {
+    if (kill && this.st?.killFx !== 'off') return; // killPop draws this one
     this.hitT = 0.15;
     this.hitm.className = kill ? 'kill' : head ? 'head' : '';
     this.hitm.style.opacity = '1';
+  }
+
+  /** You got a kill. */
+  killPop(head: boolean) {
+    if (this.st?.killFx === 'off') return;
+    this.hitT = 0;
+    this.hitm.style.opacity = '0';
+    this.killFx.fire(head);
   }
 
   private dirT = 0;

@@ -90,6 +90,9 @@ export interface Settings {
   xR: number; xG: number; xB: number; xA: number;
   xRecoil: boolean;
   xSniperWidth: number;
+  /** What the crosshair does when you get a kill: red with a burst, red only, or just the small hit mark. */
+  killFx: 'full' | 'color' | 'off';
+  killSound: number; // 0..1
   // view
   fov: number; // horizontal degrees at 4:3, CS2 uses 90
   vmFov: number; vmX: number; vmY: number; vmZ: number;
@@ -173,7 +176,7 @@ export const DEFAULTS: Settings = {
   mode: 'classic', side: 'attack', agentA: 'dustline', agentD: 'sentinel', loadout: DEFAULT_LOADOUT, killcam: true, botChat: true,
   sensitivity: 3, pointer: '', dpi: 800, sensRev: 2, fullscreen: true, zoomRatio: 1, invertY: false, rawInput: true, lowLatency: false, reduceLag: true, binds: defaultBinds(),
   xStyle: 'dynamic', xLength: 8, xThickness: 2, xGap: 4, xOutline: 1, xDot: false, xT: false,
-  xR: 50, xG: 250, xB: 50, xA: 255, xRecoil: false, xSniperWidth: 1,
+  xR: 50, xG: 250, xB: 50, xA: 255, xRecoil: false, xSniperWidth: 1, killFx: 'full', killSound: 0.8,
   fov: 90, vmFov: 60, vmX: 1, vmY: 1, vmZ: -1, vmLeft: false, vmBob: true,
   quality: 'high', autoRes: true, renderScale: 1, sharpen: 0, aa: true, shadows: 3, aniso: 8, ao: false, bloom: false, videoRev: 2,
   haze: 1, brightness: 1, playerContrast: true, fpsMax: 0, showFps: true,

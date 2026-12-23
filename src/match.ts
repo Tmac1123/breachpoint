@@ -914,6 +914,17 @@ export class Match {
     }
   }
 
+  private lastKillAt = -99;
+  private combo = 0;
+  /** Your own kill: red crosshair, burst and sound. Quick kills in a row sound higher each time. */
+  killPop(head: boolean) {
+    const now = performance.now() / 1000;
+    this.combo = now - this.lastKillAt < 6 ? this.combo + 1 : 0;
+    this.lastKillAt = now;
+    this.hud.killPop(head);
+    this.sfx.kill(head, this.combo, this.settings.killSound);
+  }
+
   /** Bookkeeping for a death: score, money, assists, the kill feed, killcam and chat. */
   kill(from: Agent, to: Agent, head: boolean, weapon: string) {
     to.alive = false;
@@ -959,6 +970,7 @@ export class Match {
     to.loseLoadout();
     to.blindBy = null;
     this.hud.kill(from, to, weapon, flags);
+    if (enemy && from.isPlayer) this.killPop(flags.head);
     this.net?.killed(from, to, weapon, flags);
     if (this.mode.respawn) to.respawnT = RESPAWN_TIME;
     if (this.mode.id === 'practice' && !to.isPlayer) to.respawnT = 2.5;

@@ -727,6 +727,19 @@ export class Sfx {
     if (this.play(head ? 'helmet' : 'hit.body', head ? 0.55 : 0.4, undefined, undefined, { send: 0.03, rate: head ? 1.15 : 1 })) return;
     this.beep(head ? 1800 : 1100, 0.06, 0.12, 'triangle');
   }
+  /**
+   * You got a kill: a low thump under a bright two-note ping, a hair after the shot so the gun
+   * doesn't bury it. Kills in quick succession climb in pitch; headshots ring longer.
+   */
+  kill(head: boolean, combo: number, vol: number) {
+    if (vol <= 0) return;
+    const f = 784 * 2 ** ([0, 2, 4, 7, 9, 12][Math.min(5, combo)] / 12), d = 0.045;
+    this.tone(180, 0.2, 0.36 * vol, 48, 'sine', undefined, undefined, d);
+    this.noise({ gain: 0.2 * vol, freq: 3600, q: 0.7, dur: 0.03, attack: 0.001, delay: d });
+    this.tone(f, 0.2, 0.15 * vol, undefined, 'triangle', undefined, undefined, d);
+    this.tone(f * 1.5, 0.32, 0.13 * vol, undefined, 'triangle', undefined, undefined, d + 0.07);
+    if (head) for (const [m, g] of [[2, 0.09], [2.76, 0.06], [4.07, 0.03]] as const) this.tone(f * m, 0.5, g * vol, undefined, 'sine', undefined, undefined, d + 0.07);
+  }
   /** You got hit. */
   hurt() { if (this.play('hit.punch', 0.55, undefined, undefined, { send: 0, rate: 0.8 })) return; this.beep(180, 0.15, 0.25, 'sawtooth'); }
   /** Empty gun: the trigger clicks. */

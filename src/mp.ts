@@ -191,7 +191,8 @@ export class NetSync {
     const covered = Math.max(0, amount - legs);
     const armorCut = victim.armor > 0 && (!head || victim.helmet) ? covered * pen + legs : amount;
     const dealt = Math.min(Math.max(0, victim.health), armorCut);
-    this.m.hud.hit(head, victim.health - dealt <= 0);
+    // the kill effect waits for the host to say they died, so it never shows for someone who lived
+    this.m.hud.hit(head, this.m.settings.killFx === 'off' && victim.health - dealt <= 0);
     this.m.sfx.hit(head);
     const r = p.roundDmg.get(victim) ?? { dmg: 0, hits: 0 };
     r.dmg += dealt; r.hits++;
@@ -511,6 +512,7 @@ export class NetSync {
         if (v === p) this.localDeath(k !== v ? k : null, w);
         if (k === p && v !== p && v.team !== p.team) {
           p.roundKills++;
+          m.killPop(flags.head);
           const gun = Object.values(GUNS).some((d) => d.name === w);
           if (w === 'Knife') m.onEvent('knife');
           if (!gun && w !== 'Knife') m.onEvent('nade');

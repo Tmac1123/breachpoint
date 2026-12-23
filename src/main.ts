@@ -308,7 +308,7 @@ const settingsUI = new SettingsUI($('tab-settings'), settings, input, (kind: Cha
   if (kind === 'audio') { sfx.setVolume(settings.volume); sfx.setAmbience(settings.ambience); sfx.setEq(settings.eq); }
   if (kind === 'binds') { input.setBinds(settings.binds); input.rawInput = settings.rawInput; paintControls(); }
   match?.applySettings(settings);
-});
+}, (head) => { sfx.unlock(); sfx.kill(head, 0, settings.killSound); });
 
 /** The controls list shows the keys as they are bound now. */
 function paintControls() {
