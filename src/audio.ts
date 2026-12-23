@@ -4,8 +4,44 @@ import type { GunId } from './weapons';
 export type Surface = 'sand' | 'stone' | 'wood' | 'metal' | 'water';
 const _rel = new THREE.Vector3(), _lp = new THREE.Vector3(), _ap = new THREE.Vector3();
 
+/** Guns with their own recording; the others borrow the closest one, pitched to suit. */
+type Recorded = 'ak47' | 'scar' | 'm4' | 'awm' | 'mp9' | 'mp5' | 'm870' | 'glock' | 'beretta' | 'deagle';
+interface Voice { rec: Recorded; rate: number; gain: number; /** Reload and handling sounds. */ hand: string; /** Low-pass (Hz) of a silenced gun. */ lp?: number }
+const own = (rec: Recorded, gain: number, hand: string): Voice => ({ rec, rate: 1, gain, hand });
+/** Recordings are peak-normalised, so `gain` sets how loud each gun is next to the others. */
+const VOICE: Record<GunId, Voice> = {
+  ak47: own('ak47', 0.95, 'rifle'), scar: own('scar', 0.9, 'rifle'), m4: own('m4', 0.85, 'ar'), awm: own('awm', 1.1, 'bolt'),
+  mp9: own('mp9', 0.75, 'smg'), mp5: own('mp5', 0.72, 'smg'), m870: own('m870', 1.05, 'pump'),
+  glock: own('glock', 0.72, 'pistol'), beretta: own('beretta', 0.72, 'pistol'), deagle: own('deagle', 1, 'pistol'),
+  usp: { rec: 'glock', rate: 0.86, gain: 0.42, hand: 'pistol', lp: 1500 },
+  p226: { rec: 'beretta', rate: 0.94, gain: 0.76, hand: 'pistol' },
+  fiveseven: { rec: 'glock', rate: 1.14, gain: 0.72, hand: 'pistol' },
+  cz75: { rec: 'beretta', rate: 1.1, gain: 0.72, hand: 'pistol' },
+  aps: { rec: 'glock', rate: 0.93, gain: 0.78, hand: 'pistol' },
+  magnum: { rec: 'deagle', rate: 0.88, gain: 1.05, hand: 'revolver' },
+  uzi: { rec: 'mp9', rate: 0.92, gain: 0.8, hand: 'smg' },
+  mp7: { rec: 'mp9', rate: 1.12, gain: 0.68, hand: 'smg' },
+  vector: { rec: 'mp5', rate: 0.86, gain: 0.8, hand: 'smg' },
+  p90: { rec: 'mp9', rate: 1.2, gain: 0.7, hand: 'smg' },
+  bizon: { rec: 'mp5', rate: 1.08, gain: 0.74, hand: 'smg' },
+  m1014: { rec: 'm870', rate: 1.1, gain: 1, hand: 'shells' },
+  sawedoff: { rec: 'm870', rate: 0.86, gain: 1.12, hand: 'break' },
+  ksg: { rec: 'm870', rate: 0.96, gain: 1.05, hand: 'pump' },
+  m249: { rec: 'scar', rate: 0.93, gain: 0.98, hand: 'belt' },
+  pkm: { rec: 'ak47', rate: 0.88, gain: 1, hand: 'belt' },
+  galil: { rec: 'ak47', rate: 1.1, gain: 0.88, hand: 'rifle' },
+  famas: { rec: 'm4', rate: 1.1, gain: 0.85, hand: 'ar' },
+  hk416: { rec: 'm4', rate: 0.84, gain: 0.46, hand: 'ar', lp: 1700 },
+  sg550: { rec: 'scar', rate: 1.1, gain: 0.9, hand: 'rifle' },
+  aug: { rec: 'm4', rate: 0.93, gain: 0.86, hand: 'ar' },
+  scout: { rec: 'awm', rate: 1.2, gain: 0.95, hand: 'bolt' },
+  svd: { rec: 'scar', rate: 0.78, gain: 1.08, hand: 'rifle' },
+  m110: { rec: 'm4', rate: 0.76, gain: 1.05, hand: 'ar' },
+  taser: { rec: 'glock', rate: 1, gain: 0.5, hand: 'pistol' },
+};
+
 /** Per-gun shot voice: noise cutoff (Hz), crack length (s), thump pitch (Hz), loudness. */
-const SHOT: Record<GunId, { cutoff: number; decay: number; thump: number; body: number; gain: number; tail: number }> = {
+const SHOT: Record<Recorded, { cutoff: number; decay: number; thump: number; body: number; gain: number; tail: number }> = {
   ak47: { cutoff: 2400, decay: 0.2, thump: 120, body: 0.9, gain: 1.05, tail: 0.45 },
   scar: { cutoff: 3000, decay: 0.17, thump: 150, body: 0.75, gain: 0.95, tail: 0.4 },
   m4: { cutoff: 3200, decay: 0.16, thump: 150, body: 0.7, gain: 0.95, tail: 0.4 },
@@ -18,10 +54,6 @@ const SHOT: Record<GunId, { cutoff: number; decay: number; thump: number; body: 
   deagle: { cutoff: 2000, decay: 0.26, thump: 95, body: 1.1, gain: 1.2, tail: 0.6 },
 };
 
-/** Gun class for reload and handling sounds. */
-const HANDLING: Record<GunId, string> = { ak47: 'rifle', scar: 'rifle', m4: 'ar', awm: 'bolt', mp9: 'smg', mp5: 'smg', m870: 'pump', glock: 'pistol', beretta: 'pistol', deagle: 'pistol' };
-/** Loudness of each gun's recording relative to the others (recordings are peak-normalised). */
-const SHOT_GAIN: Record<GunId, number> = { ak47: 0.95, scar: 0.9, m4: 0.85, awm: 1.1, mp9: 0.75, mp5: 0.72, m870: 1.05, glock: 0.72, beretta: 0.72, deagle: 1.0 };
 /** Game units to metres (a soldier is 2.1 units tall), for the speed-of-sound delay. */
 const UNIT_M = 0.86;
 
@@ -195,7 +227,7 @@ export class Sfx {
   }
 
   /** Play one recording through a spot. Returns its gain node (for ducking) or null. */
-  private play(key: string, gain: number, listener?: THREE.Camera, at?: THREE.Vector3, o: { rate?: number; delay?: number; roll?: number; send?: number; air?: number } = {}) {
+  private play(key: string, gain: number, listener?: THREE.Camera, at?: THREE.Vector3, o: { rate?: number; delay?: number; roll?: number; send?: number; air?: number; lp?: number } = {}) {
     const ctx = this.ctx;
     const take = this.pick(key);
     if (!ctx || !take) return null;
@@ -205,7 +237,11 @@ export class Sfx {
     src.buffer = take.buf;
     src.playbackRate.value = o.rate ?? 0.96 + Math.random() * 0.08;
     const v = ctx.createGain();
-    src.connect(v).connect(sp.input);
+    if (o.lp) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = o.lp; f.Q.value = 0.4;
+      src.connect(f).connect(v).connect(sp.input);
+    } else src.connect(v).connect(sp.input);
     src.start(ctx.currentTime + (o.delay ?? 0) + sp.delay, take.start);
     return v;
   }
@@ -227,9 +263,10 @@ export class Sfx {
    * mid-distance one (duller, more echo), crossfaded by distance and delayed by the speed of sound.
    */
   shot(gun: GunId, listener?: THREE.Camera, at?: THREE.Vector3, who = 'me') {
-    const ctx = this.ctx;
-    if (ctx && this.bank.has(gun + '.near')) {
-      const base = 1.05 * SHOT_GAIN[gun];
+    if (gun === 'taser') { this.zap(listener, at); return; }
+    const ctx = this.ctx, V = VOICE[gun], rec = V.rec;
+    if (ctx && this.bank.has(rec + '.near')) {
+      const base = 1.05 * V.gain, rate = V.rate * (0.98 + Math.random() * 0.04), lp = V.lp;
       const key = who + gun;
       const prev = this.lastShot.get(key);
       // the next shot of a burst cuts the last one's tail down
@@ -237,29 +274,54 @@ export class Sfx {
         prev.v.gain.setTargetAtTime(0.25, ctx.currentTime + 0.05, 0.04);
       }
       let v: GainNode | null;
-      if (!listener || !at) v = this.play(gun + '.near', base, undefined, undefined, { send: 0.1, rate: 0.98 + Math.random() * 0.04 });
+      if (!listener || !at) v = this.play(rec + '.near', base, undefined, undefined, { send: 0.1, rate, lp });
       else {
         const d = _rel.copy(at).applyMatrix4(listener.matrixWorldInverse).length();
         const far = THREE.MathUtils.smoothstep(d, 10, 34);
-        const o = { roll: 0.04, air: 150, send: 0.2 };
-        v = far < 1 ? this.play(gun + '.near', base * (1 - far), listener, at, o) : null;
-        const vf = far > 0 ? this.play(gun + '.far', base * 1.4 * far, listener, at, o) : null;
+        const o = { roll: lp ? 0.12 : 0.04, air: 150, send: lp ? 0.1 : 0.2, rate, lp };
+        v = far < 1 ? this.play(rec + '.near', base * (1 - far), listener, at, o) : null;
+        const vf = far > 0 ? this.play(rec + '.far', base * 1.4 * far, listener, at, o) : null;
         v ??= vf;
       }
       if (v) this.lastShot.set(key, { v, t: ctx.currentTime });
       // bolt and pump guns cycle after each shot
-      const h = HANDLING[gun];
+      const h = V.hand;
       if (h === 'bolt') { this.play('bolt.back', 0.5, listener, at, { delay: 0.5 }); this.play('bolt.fwd', 0.5, listener, at, { delay: 0.85 }); }
       if (h === 'pump') this.play('pump.cycle', 0.55, listener, at, { delay: 0.32 });
       return;
     }
-    this.synthShot(gun, listener, at);
+    this.synthShot(rec, listener, at);
+  }
+
+  /** The taser: a sharp snap, then half a second of crackle. */
+  private zap(listener?: THREE.Camera, at?: THREE.Vector3) {
+    const ctx = this.ctx;
+    const sp = this.spot(0.5, listener, at, { roll: 0.14, send: 0.1 });
+    if (!ctx || !sp || !this.noiseBuf) return;
+    const t = ctx.currentTime + sp.delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.frequency.value = 3400; f.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(1.6, t);
+    g.gain.exponentialRampToValueAtTime(0.3, t + 0.05);
+    // crackle: the discharge ticks about 40 times a second, unevenly
+    for (let k = 0; k < 20; k++) {
+      const u = t + 0.05 + k * 0.026 + Math.random() * 0.008;
+      g.gain.setValueAtTime(0.7 * (1 - k / 24), u);
+      g.gain.exponentialRampToValueAtTime(0.02, u + 0.014);
+    }
+    src.connect(f).connect(g).connect(sp.input);
+    src.start(t, Math.random() * 0.3);
+    src.stop(t + 0.62);
   }
 
   /** Reload: mag out, mag in, bolt or slide, timed across the reload (positional for others). */
   reload(gun?: GunId, dur = 2.4, listener?: THREE.Camera, at?: THREE.Vector3) {
     if (!gun || !this.loaded) { this.beep(500, 0.05, 0.1); setTimeout(() => this.beep(700, 0.05, 0.1), 180); return; }
-    const h = HANDLING[gun];
+    const h = VOICE[gun].hand;
     const g = at ? 0.9 : 0.55;
     const o = (t: number) => ({ delay: t * dur, send: 0.08, roll: 0.12 });
     const seq: [string, number][] =
@@ -267,13 +329,17 @@ export class Sfx {
       : h === 'ar' ? [['ar.magout', 0.2], ['ar.magin', 0.55], ['ar.drop', 0.82]]
       : h === 'smg' ? [['smg.magout', 0.18], ['smg.magin', 0.55], ['smg.bolt', 0.8]]
       : h === 'pistol' ? [['pistol.magout', 0.15], ['pistol.magin', 0.55], ['pistol.slide', 0.8]]
+      : h === 'belt' ? [['rifle.boltback', 0.08], ['rifle.magout', 0.24], ['rifle.magin', 0.58], ['ar.drop', 0.74], ['rifle.boltfwd', 0.86]]
+      : h === 'revolver' ? [['pistol.magout', 0.12], ['pump.shell', 0.35], ['pump.shell', 0.5], ['pistol.magin', 0.62], ['pistol.slide', 0.84]]
+      : h === 'break' ? [['pistol.magout', 0.08], ['pump.shell', 0.32], ['pump.shell', 0.56], ['pistol.magin', 0.84]]
+      : h === 'shells' ? [['pump.shell', 0.12], ['pump.shell', 0.3], ['pump.shell', 0.48], ['pump.shell', 0.66], ['rifle.boltfwd', 0.86]]
       : h === 'bolt' ? [['bolt.back', 0.08], ['rifle.magout', 0.25], ['rifle.magin', 0.6], ['bolt.fwd', 0.86]]
       : [['pump.shell', 0.12], ['pump.shell', 0.3], ['pump.shell', 0.48], ['pump.shell', 0.66], ['pump.cycle', 0.84]];
     for (const [k, t] of seq) this.play(k, g, listener, at, o(t));
   }
 
   /** Synthesised gunshot, used until the recordings have loaded. */
-  private synthShot(gun: GunId, listener?: THREE.Camera, at?: THREE.Vector3) {
+  private synthShot(gun: Recorded, listener?: THREE.Camera, at?: THREE.Vector3) {
     const ctx = this.ctx;
     if (!ctx || !this.noiseBuf) return;
     const S = SHOT[gun];

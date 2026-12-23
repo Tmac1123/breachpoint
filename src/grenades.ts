@@ -3,10 +3,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Agent } from './agent';
 import type { NadeId } from './economy';
 import type { World } from './physics';
+import { GUNS, type GunId } from './weapons';
 import { FRAME, type Particles } from './particles';
 
 /** Seconds from throw to pop (smoke pops once it settles, molotov on landing). */
-export const NADE_FUSE: Record<NadeId, number> = { flash: 1.4, he: 1.6, smoke: 3, molotov: 2.2 };
+export const NADE_FUSE: Record<NadeId, number> = { flash: 1.4, he: 1.6, smoke: 3, molotov: 2.2, decoy: 3 };
+export const DECOY_TIME = 15;
 export const SMOKE_R = 4.2;
 export const SMOKE_TIME = 15;
 export const FIRE_R = 2.9;
@@ -20,6 +22,8 @@ export interface Thrown { type: NadeId; owner: Agent; pos: THREE.Vector3; vel: T
 interface Cell { x: number; y: number; z: number; at: number; clear: number; spawned: boolean }
 export interface Cloud { pos: THREE.Vector3; t: number; slot: number; age: number; cells: Map<number, Cell>; list: Cell[] }
 interface FCell { x: number; y: number; z: number; at: number; out: boolean }
+/** A decoy on the ground, making its owner's gun sounds. */
+export interface Decoy { pos: THREE.Vector3; t: number; owner: Agent; gun: GunId; next: number; burst: number; mesh: THREE.Group }
 export interface Fire { pos: THREE.Vector3; t: number; owner: Agent; slot: number; tick: number; age: number; cells: FCell[] }
 
 const CELL = 1.0; // smoke voxel size
@@ -84,6 +88,7 @@ function nadeLooks(): Record<NadeId, NadeLook> {
   looks = {
     he: [merge([lathe(egg, 0x4a5233, 32), lathe([[0.0385, 0.022], [0.0392, 0.022], [0.0372, 0.027], [0.0365, 0.027]], 0xc8a53a, 32)], paint), merge(fuse(0.049, 0.043, 0.066), metal)],
     flash: can(0.031, 0.112, 0x767d84, 0x2f6fc4, 0.006, 0.016, true),
+    decoy: can(0.029, 0.104, 0x8a7a55, 0x3a6b3f, -0.012, 0.030, false),
     smoke: can(0.036, 0.122, 0x4f5a45, 0xd9d2bf, 0.014, 0.022, false),
     molotov: [
       { geo: new THREE.LatheGeometry([[0, -0.075], [0.032, -0.075], [0.036, -0.071], [0.036, 0.012], [0.033, 0.026], [0.018, 0.046], [0.0125, 0.056], [0.0125, 0.082], [0.0148, 0.084], [0.0148, 0.092], [0.012, 0.094]].map(([r, y]) => new THREE.Vector2(r, y)), 28), mat: glass },
@@ -115,10 +120,13 @@ export class Grenades {
   thrown: Thrown[] = [];
   clouds: Cloud[] = [];
   fires: Fire[] = [];
-  private meshes: Record<NadeId, THREE.Group[]> = { flash: [], smoke: [], he: [], molotov: [] };
+  private meshes: Record<NadeId, THREE.Group[]> = { flash: [], smoke: [], he: [], molotov: [], decoy: [] };
+  decoys: Decoy[] = [];
   /** Fired by update(): the match applies the effect. */
   onPop: (n: Thrown) => void = () => {};
   onBounce: (n: Thrown) => void = () => {};
+  /** A decoy fires a pretend shot / runs out. */
+  onDecoy: (d: Decoy, end: boolean) => void = () => {};
 
   constructor(private scene: THREE.Scene, private fx: Particles) {}
 
@@ -293,7 +301,8 @@ export class Grenades {
   }
 
   clear() {
-    for (const n of this.thrown) n.mesh.visible = false;
+    for (const n of [...this.thrown, ...this.decoys]) n.mesh.visible = false;
+    this.decoys = [];
     this.thrown = [];
     this.clouds = [];
     this.fires = [];
@@ -337,13 +346,32 @@ export class Grenades {
         this.fx.glow.add({ x: p.x, y: p.y + 0.18, z: p.z, vy: 0.6, size: 0.16 + Math.random() * 0.08, life: 0.18, r: 2.6, g: 1.1, b: 0.3, frame: FRAME.flame + Math.floor(Math.random() * 4), frames: 4, fadeIn: 0.1 });
       }
       const fuse = NADE_FUSE[n.type];
-      if (n.type === 'smoke' ? n.still > 0.3 || n.t > fuse + 2 : n.t >= fuse) n.done = true;
-      if (n.done) { n.mesh.visible = false; this.onPop(n); }
+      if (n.type === 'smoke' || n.type === 'decoy' ? n.still > 0.3 || n.t > fuse + 2 : n.t >= fuse) n.done = true;
+      if (n.done && n.type === 'decoy') {
+        const gun = n.owner.hasRifle ? n.owner.weapons.rifle.def.gun : n.owner.weapons.pistol.def.gun;
+        this.decoys.push({ pos: n.pos.clone(), t: DECOY_TIME, owner: n.owner, gun, next: 0.2, burst: 0, mesh: n.mesh });
+      } else if (n.done) { n.mesh.visible = false; this.onPop(n); }
     }
     this.thrown = this.thrown.filter((n) => !n.done);
 
+    this.updateDecoys(dt);
     this.updateClouds(dt);
     this.updateFires(dt);
+  }
+
+  /** Bursts for automatic guns, spaced single shots for the rest, with a pause now and then. */
+  private updateDecoys(dt: number) {
+    for (const d of this.decoys) {
+      d.t -= dt;
+      if (d.t <= 0) { d.mesh.visible = false; this.onDecoy(d, true); continue; }
+      if ((d.next -= dt) > 0) continue;
+      const g = GUNS[d.gun];
+      if (d.burst <= 0) d.burst = g.auto ? 2 + Math.floor(Math.random() * 5) : 1 + Math.floor(Math.random() * 3);
+      d.burst--;
+      d.next = d.burst > 0 ? (g.auto ? g.interval : Math.max(0.22, g.interval * 1.2)) : 0.7 + Math.random() * 1.6;
+      this.onDecoy(d, false);
+    }
+    this.decoys = this.decoys.filter((d) => d.t > 0);
   }
 
   private updateClouds(dt: number) {

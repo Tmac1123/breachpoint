@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { GunId } from './weapons';
+import { buildTaser, suppressor } from './gunparts';
+import { GUNS, type GunId } from './weapons';
 
 /**
  * Model registry. To swap a model, drop a new .glb into public/models/ and
@@ -20,11 +21,10 @@ export const MODEL_FILES = {
  * in the scene extras; guns are moved so the grip sits at the origin. The pack
  * is already in metres with the barrel down -Z.
  */
-const GUN_IDS_ALL: GunId[] = ['ak47', 'scar', 'm4', 'awm', 'mp9', 'mp5', 'm870', 'glock', 'beretta', 'deagle'];
-export const GUN_FILES = Object.fromEntries(
-  GUN_IDS_ALL.map((id) => [id, { near: `models/gun_${id}.glb`, far: `models/gun_${id}_far.glb` }]),
-) as Record<GunId, { near: string; far: string }>;
-const GUN_IDS = Object.keys(GUN_FILES) as GunId[];
+const GUN_IDS = (Object.keys(GUNS) as GunId[]).filter((id) => id !== 'taser'); // the taser is built in code
+const gunFile = (id: GunId, far = false) => `models/gun_${id}${far ? '_far' : ''}.glb`;
+/** First-person models the menu needs straight away (they take finishes); the rest load behind it, see gunsReady(). */
+export const SKINNABLE: GunId[] = ['ak47', 'scar', 'm4', 'awm', 'mp9', 'mp5', 'm870', 'glock', 'beretta', 'deagle'];
 
 /** Props placed by src/props.ts (all CC0, see CREDITS.md). Same rule: swap the file, keep the name. */
 export const PROP_FILES = {
@@ -45,9 +45,10 @@ declare const __MODEL_EXT__: string; // '.json' in the artifact build (glTF JSON
 const servedPath = (u: string) => (__MODEL_EXT__ === '.glb' ? u : u.replace(/\.glb$/, __MODEL_EXT__));
 
 export interface LoadedGun {
-  near: THREE.Group; // grip at origin, barrel down -Z, metres
+  near: THREE.Group; // grip at origin, barrel down -Z, metres (the far model until gunsReady())
   far: THREE.Group;
   muzzle: THREE.Vector3; // muzzle point in that space
+  hand: THREE.Vector3 | null; // handguard point in that space, for guns the usual spot doesn't suit
 }
 
 export interface LoadedModels {
@@ -61,15 +62,16 @@ export interface LoadedModels {
 
 let loaded: LoadedModels | null = null;
 let pending: Promise<LoadedModels> | null = null;
+let restGuns: Promise<void> | null = null;
 
 export function models(): LoadedModels {
   if (!loaded) throw new Error('models not loaded yet');
   return loaded;
 }
 
-type Sockets = Partial<Record<'grip' | 'muzzle', [number, number, number]>>;
+type Sockets = Partial<Record<'grip' | 'muzzle' | 'handguard', [number, number, number]>>;
 
-function fitGun(g: GLTF) {
+function fitGun(g: GLTF, id: GunId, near: boolean): { g: THREE.Group; muzzle: THREE.Vector3; hand: THREE.Vector3 | null } {
   const sock = (g.scene.userData.sockets ?? {}) as Sockets;
   const grip = new THREE.Vector3().fromArray(sock.grip ?? [0, 0, 0]);
   const inner = g.scene;
@@ -86,7 +88,14 @@ function fitGun(g: GLTF) {
     const b = new THREE.Box3().setFromObject(out);
     muzzle = new THREE.Vector3(0, (b.min.y + b.max.y) / 2, b.min.z);
   }
-  return { g: out, muzzle };
+  if (GUNS[id].quiet) {
+    const can = suppressor(id === 'usp' ? 0.0155 : 0.0175, id === 'usp' ? 0.15 : 0.16, near ? 24 : 10);
+    can.position.copy(muzzle);
+    out.add(can);
+    muzzle = muzzle.clone().add(new THREE.Vector3(0, 0, -can.userData.length));
+  }
+  const hand = !SKINNABLE.includes(id) && sock.handguard ? new THREE.Vector3().fromArray(sock.handguard).sub(grip) : null;
+  return { g: out, muzzle, hand };
 }
 
 /**
@@ -117,6 +126,9 @@ async function loadJsonModel(loader: GLTFLoader, u: string): Promise<GLTF> {
   return loader.parseAsync(glb.buffer, url.slice(0, url.lastIndexOf('/') + 1));
 }
 
+/** Resolves once every gun's first-person model is in (they load while you're in the menu). */
+export const gunsReady = () => loadModels().then(() => restGuns!);
+
 /** Load every model once; safe to call repeatedly. */
 export function loadModels(onProgress?: (done: number, total: number) => void): Promise<LoadedModels> {
   if (loaded) return Promise.resolve(loaded);
@@ -130,14 +142,14 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
     (parser as unknown as { textureLoader: THREE.Loader }).textureLoader = tl;
     return { name: 'img_textures' };
   });
-  const gunUrls = GUN_IDS.flatMap((id) => [GUN_FILES[id].near, GUN_FILES[id].far]);
+  const gunUrls = [...GUN_IDS.map((id) => gunFile(id, true)), ...SKINNABLE.map((id) => gunFile(id))];
   const urls = [...Object.values(MODEL_FILES), ...gunUrls, ...Object.values(PROP_FILES)];
   let done = 0;
-  const get = (u: string) =>
-    (__MODEL_EXT__ === '.json' ? loadJsonModel(loader, u) : loader.loadAsync(new URL(u, document.baseURI).href)).then((g) => {
-      onProgress?.(++done, urls.length);
-      return g;
-    });
+  const fetchModel = (u: string) => (__MODEL_EXT__ === '.json' ? loadJsonModel(loader, u) : loader.loadAsync(new URL(u, document.baseURI).href));
+  const get = (u: string) => fetchModel(u).then((g) => {
+    onProgress?.(++done, urls.length);
+    return g;
+  });
   const propIds = Object.keys(PROP_FILES) as PropId[];
   pending = Promise.all([
     get(MODEL_FILES.soldier),
@@ -147,10 +159,21 @@ export function loadModels(onProgress?: (done: number, total: number) => void): 
     Promise.all(propIds.map((id) => get(PROP_FILES[id]))),
     get(MODEL_FILES.gloves),
   ]).then(([soldier, soldierAttack, knife, gunG, propG, gloves]) => {
-    const guns = Object.fromEntries(GUN_IDS.map((id, i) => {
-      const near = fitGun(gunG[i * 2]), far = fitGun(gunG[i * 2 + 1]);
-      return [id, { near: near.g, far: far.g, muzzle: near.muzzle }];
-    })) as Record<GunId, LoadedGun>;
+    const guns = {} as Record<GunId, LoadedGun>;
+    GUN_IDS.forEach((id, i) => { const f = fitGun(gunG[i], id, false); guns[id] = { near: f.g, far: f.g, muzzle: f.muzzle, hand: f.hand }; });
+    const swapIn = (id: GunId, g: GLTF) => { const f = fitGun(g, id, true); Object.assign(guns[id], { near: f.g, muzzle: f.muzzle, hand: f.hand }); };
+    SKINNABLE.forEach((id, i) => swapIn(id, gunG[GUN_IDS.length + i]));
+    const taser = buildTaser();
+    guns.taser = { near: taser.g, far: taser.g, muzzle: taser.muzzle, hand: null };
+    // the other guns' detailed models follow, a few at a time; one that won't load keeps its simple model
+    const rest = GUN_IDS.filter((id) => !SKINNABLE.includes(id));
+    const next = async (): Promise<void> => {
+      for (let id = rest.shift(); id; id = rest.shift()) {
+        const gun = id;
+        await fetchModel(gunFile(gun)).then((g) => swapIn(gun, g)).catch((e) => console.warn(`${gun}: kept the simple model`, e));
+      }
+    };
+    restGuns = Promise.all([next(), next(), next(), next()]).then(() => {});
     const props = Object.fromEntries(propIds.map((id, i) => [id, propG[i].scene])) as unknown as Record<PropId, THREE.Object3D>;
     loaded = { soldier, soldierAttack, knife, guns, props, gloves };
     return loaded;

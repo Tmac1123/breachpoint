@@ -81,7 +81,7 @@ export class Player extends Agent {
   /** Sniper scope: wanted by the player / actually zoomed right now. */
   wantScope = false;
   scoped = false;
-  /** Zoom step (0 or 1) and how long the scope has been up: the first moment isn't accurate yet. */
+  /** Zoom step (0 is the first) and how long the scope has been up: the first moment isn't accurate yet. */
   zoomStep = 0;
   scopedT = 0;
   private flashT = 0;
@@ -193,6 +193,9 @@ export class Player extends Agent {
     if (h === 'knife') { this.flipSecs = this.vm.arms.playFlip('draw'); this.sinceDraw = 0; }
   }
 
+  /** Get guns ready before the match, so taking one out never stalls a frame. */
+  readyGuns(ids: GunId[]) { for (const id of ids) this.vm.arms.build(id); }
+
   /** The butterfly knife clicking open or shut. */
   onClack(f: () => void) { this.vm.arms.onClack = f; }
 
@@ -268,12 +271,13 @@ export class Player extends Agent {
     this.setWeaponModel();
     if (input.pressed.has('Digit1') && this.hasRifle) this.switchTo('rifle');
     if (input.pressed.has('Digit2')) this.switchTo('pistol');
-    if (input.pressed.has('Digit3')) this.equip('knife');
+    // 3 is the knife; again for the taser if you carry one
+    if (input.pressed.has('Digit3')) { if (this.hasTaser && this.hand === 'knife') this.switchTo('taser', true); else this.equip('knife'); }
     if (input.pressed.has('Digit4')) this.equip('nade');
     const step = input.pressed.has('WheelDown') ? 1 : input.pressed.has('WheelUp') ? -1 : 0;
     if (step) {
       // scroll wheel walks through the slots like CS2 (main gun, pistol, knife, grenades)
-      const slots: string[] = [...(this.hasRifle ? ['rifle'] : []), 'pistol', 'knife', ...(Object.values(this.nades).some((n) => n > 0) ? ['nade'] : [])];
+      const slots: string[] = [...(this.hasRifle ? ['rifle'] : []), 'pistol', 'knife', ...(this.hasTaser ? ['taser'] : []), ...(Object.values(this.nades).some((n) => n > 0) ? ['nade'] : [])];
       const cur = this.hand === 'gun' ? this.current : this.hand;
       const next = slots[(slots.indexOf(cur) + step + slots.length) % slots.length];
       if (next === 'knife' || next === 'nade') this.equip(next);
@@ -282,6 +286,7 @@ export class Player extends Agent {
     if (input.pressed.has('KeyQ')) {
       if (this.hand !== 'gun') this.switchTo(this.current, true);
       else if (this.hasRifle) this.switchTo(this.current === 'rifle' ? 'pistol' : 'rifle');
+      else this.switchTo('pistol');
     }
     this.setWeaponModel();
     const w = this.weapon;
@@ -308,11 +313,11 @@ export class Player extends Agent {
     if (!gun || !w.def.scope) this.wantScope = false;
     else if (input.pressed.has('Mouse2') && w.reloading <= 0) {
       if (!this.wantScope) { this.wantScope = true; this.zoomStep = 0; }
-      else if (this.zoomStep === 0) this.zoomStep = 1;
+      else if (this.zoomStep < w.def.scope.length - 1) this.zoomStep++;
       else this.wantScope = false;
       this.zoomClick = true;
     }
-    this.scoped = this.wantScope && w.cooldown <= 0.05 && w.reloading <= 0 && this.switchT <= 0;
+    this.scoped = this.wantScope && (!w.def.bolt || w.cooldown <= 0.05) && w.reloading <= 0 && this.switchT <= 0;
     this.scopedT = this.scoped ? this.scopedT + dt : 0;
 
     // fire, swing or throw
@@ -373,7 +378,7 @@ export class Player extends Agent {
     this.jumpBuf = !frozen && input.pressed.has('Space') ? 0.05 : this.jumpBuf - dt;
     // short fixed-size steps, so a jump or a strafe comes out the same at 40 fps as at 240
     const n = Math.max(1, Math.ceil(dt / TICK - 1e-6)), h = dt / n;
-    for (let i = 0; i < n; i++) this.moveStep(h, world, duck, wx, wz, len > 0, RUN_SPEED * handSpeed * (this.scoped ? 0.5 : 1), walking);
+    for (let i = 0; i < n; i++) this.moveStep(h, world, duck, wx, wz, len > 0, RUN_SPEED * handSpeed * (this.scoped ? w.def.scopeSpeed ?? 0.5 : 1), walking);
 
     if ((this.sunT -= dt) <= 0) {
       this.sunT = 0.12;
@@ -456,7 +461,7 @@ export class Player extends Agent {
     this.kicks[3].v += (r * 0.6 + 0.25) * 0.9 * amp;
     this.inspectT = 0;
     this.flashT = 0.045;
-    this.vm.flash.scale.setScalar((w.id === 'rifle' ? 0.24 : 0.19) * (0.8 + Math.random() * 0.45));
+    this.vm.flash.scale.setScalar((w.quiet ? 0.07 : w.id === 'rifle' ? 0.24 : 0.19) * (0.8 + Math.random() * 0.45));
   }
 
   /** Aim jolt from being hit. */

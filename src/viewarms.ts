@@ -4,9 +4,10 @@ import { dressGun } from './skinart';
 import type { Item } from './profile';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { models } from './assets';
-import type { NadeId } from './economy';
+import { NADES, type NadeId } from './economy';
 import { nadeMesh } from './grenades';
-import { GUNS, type GunId } from './weapons';
+import { GUNS, ONE_GRIP, type GunId } from './weapons';
+import BAKED from './gripfits.json';
 import { buildGloves, type GloveLook } from './gloves';
 import { ButterflyKnife, flipAt, flipTime, type FlipId } from './balisong';
 
@@ -129,14 +130,20 @@ function gunFinish(mat: THREE.MeshStandardMaterial, wood: boolean) {
 }
 
 /** Bump when the fitting rules or the models change, so stale cached fits are redone. */
-const FIT_VERSION = 5;
+const FIT_VERSION = 6;
 const fitStore = `bp.grips.v${FIT_VERSION}`;
+interface SavedFit { pR: number[]; cR: number[][]; pL: number[] | null; cL: number[][] | null }
+/**
+ * Fits ship with the game (gripfits.json, made by tools/grip-fits.mjs), so nobody waits for them.
+ * Anything missing there is solved when it's first held and kept in this browser.
+ */
 function loadFits() {
   const out = new Map<string, Fit>();
-  try {
-    const raw = JSON.parse(localStorage.getItem(fitStore) ?? '{}') as Record<string, { pR: number[]; cR: Curl; pL: number[] | null; cL: Curl | null }>;
-    for (const [k, f] of Object.entries(raw)) out.set(k, { pR: new THREE.Vector3().fromArray(f.pR), cR: f.cR, pL: f.pL ? new THREE.Vector3().fromArray(f.pL) : null, cL: f.cL });
-  } catch { /* no cache */ }
+  const take = (raw: Record<string, SavedFit>) => {
+    for (const [k, f] of Object.entries(raw)) out.set(k, { pR: new THREE.Vector3().fromArray(f.pR), cR: f.cR as Curl, pL: f.pL ? new THREE.Vector3().fromArray(f.pL) : null, cL: f.cL as Curl | null });
+  };
+  try { take(JSON.parse(localStorage.getItem(fitStore) ?? '{}')); } catch { /* no cache */ }
+  take(BAKED as Record<string, SavedFit>);
   return out;
 }
 function saveFits(fits: Map<string, Fit>) {
@@ -204,6 +211,20 @@ interface ArmRig {
   meshes: THREE.Mesh[];
 }
 
+/**
+ * Where the firing palm goes on guns whose trigger guard runs into the grip or round the whole hand
+ * (the fit below reads the guard's lower edge as the place for the middle finger, which is far too low there).
+ */
+const PALM: Partial<Record<GunId, [number, number, number]>> = {
+  fiveseven: [0.045, 0.014, 0.014], famas: [0.045, 0.012, 0.018], aug: [0.045, 0.008, 0.018], p90: [0.045, -0.004, 0.022], scout: [0.045, 0.0, 0.026],
+};
+
+/** Short guns held a little higher and further in, or the corner of the screen hides them. */
+const VIEW_SHIFT: Partial<Record<GunId, [number, number, number]>> = { uzi: [-0.045, 0.065, 0], p90: [-0.045, 0.04, -0.03], mp7: [-0.025, 0.03, -0.02] };
+
+/** Guns with orange furniture in the pack's textures: gunFinish turns it into walnut. */
+const WOOD: ReadonlySet<GunId> = new Set<GunId>(['ak47', 'svd', 'pkm', 'aps', 'galil', 'sawedoff', 'bizon']);
+
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
 const _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _t2 = new THREE.Vector3();
@@ -218,10 +239,9 @@ export class ViewArms {
   private rig = {} as Record<Side, ArmRig>;
   /** Item holders (one per stance) in root space. */
   private holder = {} as Record<Stance, THREE.Group>;
-  guns = {} as Record<GunId, THREE.Group>;
-  muzzles = {} as Record<GunId, THREE.Object3D>;
-  private mags = {} as Partial<Record<GunId, Mag>>;
-  private leftGrip = {} as Record<GunId, Grip>;
+  /** Guns built so far (see build): 34 at full detail would fill a small graphics card. */
+  private guns = {} as Partial<Record<GunId, { g: THREE.Group; model: THREE.Object3D; muzzle: THREE.Object3D; mag: Mag | null; left: Grip }>>;
+  private skins = {} as Partial<Record<GunId, Item | null>>;
   knife = new THREE.Group();
   /** The other knife: a butterfly, with its own grip and flips. */
   bali = new ButterflyKnife();
@@ -284,27 +304,6 @@ export class ViewArms {
       this.root.add(h);
       this.holder[s] = h;
     }
-    for (const id of Object.keys(GUNS) as GunId[]) {
-      const g = new THREE.Group();
-      const gm = models().guns[id];
-      const near = gm.near.clone(true);
-      g.add(near);
-      const mag = splitMag(near, id);
-      if (mag) this.mags[id] = mag;
-      g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { gunFinish(m.material as THREE.MeshStandardMaterial, id === 'ak47'); m.receiveShadow = true; } });
-      const mz = new THREE.Object3D();
-      mz.position.copy(gm.muzzle);
-      g.add(mz);
-      g.visible = false;
-      this.guns[id] = g;
-      this.muzzles[id] = mz;
-      const rifle = GUNS[id].id === 'rifle';
-      // support hand under the handguard, about halfway to the muzzle; on pistols it cups the firing hand
-      this.leftGrip[id] = rifle
-        ? grip(v3(0.004, gm.muzzle.y - 0.058, Math.max(-0.36, gm.muzzle.z * 0.5)), v3(0.55, 0.3, -0.8), v3(0.2, 1, 0.1))
-        : PISTOL_CUP;
-      this.holder[rifle ? 'rifle' : 'pistol'].add(g);
-    }
     knifeModel.position.copy(KNIFE_HANDLE).negate();
     // the fist closes around a grip that rakes down and back, so the blade points up and forward
     this.knife.rotation.x = 68 * deg;
@@ -317,7 +316,7 @@ export class ViewArms {
     this.baliG.add(this.bali.root);
     this.baliG.visible = false;
     this.holder.knife.add(this.baliG);
-    for (const id of ['flash', 'smoke', 'he', 'molotov'] as NadeId[]) {
+    for (const id of NADES) {
       const g = new THREE.Group();
       const n = nadeMesh(id);
       n.scale.setScalar(0.92);
@@ -330,19 +329,46 @@ export class ViewArms {
       this.holder.nade.add(g);
     }
     this.setStance('pistol');
-    // fit every item once, now, so switching weapons never stalls a frame (cached per browser)
+  }
+
+  /** Work out every grip afresh and return them, for gripfits.json (tools/grip-fits.mjs). */
+  bakeFits() {
+    this.fits.clear();
     const all: { key: string; item: { gun?: GunId; knife?: boolean; nade?: NadeId } }[] = [
       ...(Object.keys(GUNS) as GunId[]).map((g) => ({ key: g, item: { gun: g } })),
       { key: 'knife', item: { knife: true } },
       { key: 'bali', item: { knife: true } },
-      ...(['flash', 'smoke', 'he', 'molotov'] as NadeId[]).map((n) => ({ key: n, item: { nade: n } })),
+      ...NADES.map((n) => ({ key: n, item: { nade: n } })),
     ];
-    for (const { key, item } of all) if (!this.fits.has(key)) { this.useBali = key === 'bali'; this.hold(item); this.update(0); }
-    this.useBali = false;
-    if (this.shown) this.shown.visible = false;
-    this.shown = null;
+    const was = this.useBali;
+    for (const { key, item } of all) { this.useBali = key === 'bali'; this.hold(item); this.update(0); }
+    this.useBali = was;
     this.gripPts.clear();
-    this.setStance('pistol');
+    const r = (a: number[]) => a.map((v) => +v.toFixed(5));
+    return Object.fromEntries([...this.fits].map(([k, f]) => [k, { pR: r(f.pR.toArray()), cR: f.cR.map(r), pL: f.pL && r(f.pL.toArray()), cL: f.cL && f.cL.map(r) }]));
+  }
+
+  /** Get a gun ready to hold: its model with the magazine cut free, muzzle and support-hand grip. */
+  build(id: GunId) {
+    const hit = this.guns[id];
+    if (hit) return hit;
+    const g = new THREE.Group();
+    const gm = models().guns[id];
+    const model = gm.near.clone(true);
+    g.add(model);
+    const mag = splitMag(model, id);
+    g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { gunFinish(m.material as THREE.MeshStandardMaterial, WOOD.has(id)); m.receiveShadow = true; } });
+    const muzzle = new THREE.Object3D();
+    muzzle.position.copy(gm.muzzle);
+    g.add(muzzle);
+    g.visible = false;
+    const rifle = GUNS[id].id === 'rifle';
+    // support hand under the handguard, about halfway to the muzzle; on pistols it cups the firing hand
+    const left = !rifle || ONE_GRIP.has(id) ? PISTOL_CUP
+      : grip(gm.hand ? v3(0.004, gm.hand.y - 0.035, Math.max(-0.36, gm.hand.z)) : v3(0.004, gm.muzzle.y - 0.058, Math.max(-0.36, gm.muzzle.z * 0.5)), v3(0.55, 0.3, -0.8), v3(0.2, 1, 0.1));
+    this.holder[rifle ? 'rifle' : 'pistol'].add(g);
+    if (this.skins[id]) dressGun(model, this.skins[id]!);
+    return (this.guns[id] = { g, model, muzzle, mag, left });
   }
 
   /** Bone axes that IK needs, measured in the rest (T) pose. */
@@ -401,7 +427,7 @@ export class ViewArms {
 
   /** Show what's in hand. */
   hold(item: { gun?: GunId; knife?: boolean; nade?: NadeId }) {
-    const obj = item.knife ? (this.useBali ? this.baliG : this.knife) : item.nade ? this.nades[item.nade] : this.guns[item.gun!];
+    const obj = item.knife ? (this.useBali ? this.baliG : this.knife) : item.nade ? this.nades[item.nade] : this.build(item.gun!).g;
     const stance: Stance = item.knife ? 'knife' : item.nade ? 'nade' : GUNS[item.gun!].id === 'rifle' ? 'rifle' : 'pistol';
     this.gun = item.gun ?? null;
     this.shownKey = item.knife ? (this.useBali ? 'bali' : 'knife') : item.nade ?? item.gun!;
@@ -424,7 +450,11 @@ export class ViewArms {
   private insK = 0;
   private insW = 0;
   /** Put an inventory item's finish and stickers on a first-person gun (null: stock look). */
-  setSkin(id: GunId, it: Item | null) { dressGun(this.guns[id].children[0], it); }
+  setSkin(id: GunId, it: Item | null) {
+    this.skins[id] = it;
+    const b = this.guns[id];
+    if (b) dressGun(b.model, it);
+  }
 
   /** Weapon inspect pose, 0..1 (turns the item about its own grip to show its side). */
   inspect(k: number, wobble: number) { this.insK = k; this.insW = wobble; }
@@ -454,11 +484,13 @@ export class ViewArms {
     const holder = this.holder[this.stance];
     const k = this.insK, kw = this.insW;
     // reload: the real magazine comes out and a fresh one goes in, the support hand on it throughout
-    const mag = this.gun ? this.mags[this.gun] : undefined;
+    const mag = this.gun ? this.build(this.gun).mag : null;
     const rp = mag && this.reloadT > 0 && hold.twoHand ? reloadPose(mag, 1 - this.reloadT / this.reloadDur) : null;
     if (mag) mag.set(rp ? rp.off : _t2.set(0, 0, 0), rp ? rp.tilt : 0, rp ? rp.magVisible : true);
     const rr = rp?.roll ?? 0, rpi = rp?.pitch ?? 0;
     holder.position.set(hold.pos.x - k * 0.05 - rr * 0.1 - Math.abs(fr) * 0.02, hold.pos.y + k * 0.06 + rr * 0.08, hold.pos.z + k * 0.05);
+    const vs = this.gun && VIEW_SHIFT[this.gun];
+    if (vs) { holder.position.x += vs[0]; holder.position.y += vs[1]; holder.position.z += vs[2]; }
     holder.rotation.set(hold.rot.x + k * 0.25 + rpi + fp, hold.rot.y + k * 0.85 + kw + fr * 0.75, hold.rot.z + k * 0.6 + rr + fr * 0.55);
     holder.updateMatrixWorld(true);
     const key = this.shownKey;
@@ -488,7 +520,7 @@ export class ViewArms {
     this.rig.Left.hand.updateMatrixWorld(true);
   }
 
-  private baseLeft() { return this.gun ? this.leftGrip[this.gun] : PISTOL_CUP; }
+  private baseLeft() { return this.gun ? this.build(this.gun).left : PISTOL_CUP; }
 
   /**
    * Fit the hands to the item in hand: slide each palm along its normal until the skin meets
@@ -501,7 +533,9 @@ export class ViewArms {
     const cloud = new Cloud(CELL * this.fs);
     this.place(this.rig.Right, holder, RIGHT_GRIP, null, null);
     const c = this.rig.Right.hand.getWorldPosition(new THREE.Vector3());
-    const reach = 0.3 * this.root.getWorldScale(_d).x;
+    // far enough to take in the support hand's spot on guns with a long handguard
+    const far = this.gun && models().guns[this.gun].hand ? Math.max(0.3, -this.baseLeft().p.z + 0.1) : 0.3;
+    const reach = far * this.fs;
     const a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3();
     this.shown!.updateMatrixWorld(true);
     this.shown!.traverseVisible((o) => {
@@ -520,7 +554,11 @@ export class ViewArms {
     });
     let pR = this.slidePalm(this.rig.Right, holder, RIGHT_GRIP, cloud);
     this.place(this.rig.Right, holder, at(RIGHT_GRIP, pR), null, null);
-    if (!melee) {
+    const palm = this.gun && PALM[this.gun];
+    if (palm) {
+      pR = this.slidePalm(this.rig.Right, holder, at(RIGHT_GRIP, v3(...palm)), cloud);
+      this.place(this.rig.Right, holder, at(RIGHT_GRIP, pR), null, null);
+    } else if (!melee) {
       const re = (p: THREE.Vector3) => { this.place(this.rig.Right, holder, at(RIGHT_GRIP, p), null, null); return p; };
       // knuckles level with the front of the grip, so the fingers wrap round it instead of lying along its side
       pR = re(this.knucklesToFront(holder, at(RIGHT_GRIP, pR)));
@@ -584,7 +622,7 @@ export class ViewArms {
     pts = [];
     const inv = holder.matrixWorld.clone().invert();
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), q = new THREE.Vector3();
-    const cx = this.gun ? this.muzzles[this.gun].position.x : 0;
+    const cx = this.gun ? this.build(this.gun).muzzle.position.x : 0;
     const keep = (v: THREE.Vector3) => Math.abs(v.x - cx) < 0.012 && v.y > -0.12 && v.y < 0.06 && v.z > -0.09 && v.z < 0.08;
     this.shown!.traverseVisible((o) => {
       const m = o as THREE.Mesh;
@@ -798,7 +836,7 @@ export class ViewArms {
   }
 
   muzzleWorld(gun: GunId, out: THREE.Vector3) {
-    return this.muzzles[gun].getWorldPosition(out);
+    return this.build(gun).muzzle.getWorldPosition(out);
   }
 
 }

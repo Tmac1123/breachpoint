@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Agent, CROUCH_DROP, EYE_DROP, HEAD_R, RADIUS, STAND_H, Team } from './agent';
+import { noNades, Agent, CROUCH_DROP, EYE_DROP, HEAD_R, RADIUS, STAND_H, Team } from './agent';
 import { MAX_SPEED, U } from './movement';
 import { Tactics } from './tactics';
 import { angleDiff, Bot, BotCtx, DIFFICULTY, type Objective } from './bot';
@@ -7,7 +7,7 @@ import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
 import { BuiltMap, floorAt, HOLDS, LANES, SITES, SPAWNS, type Site } from './map';
-import { available, LOSS_CAP, botBuy, buy, canBuy, teamPlan, CATS, earn, ITEMS, ItemId, type ItemCat, KILL_REWARD, lossBonus, NADE_NAME, NADES, type NadeId, REWARD } from './economy';
+import { LOSS_CAP, botBuy, buy, canBuy, teamPlan, CATS, earn, ItemId, type ItemCat, KILL_REWARD, lossBonus, NADE_NAME, NADES, type NadeId, refundable, REWARD, sell, shelf } from './economy';
 import type { Ambient } from './ambient';
 import { Grenades, GRAV, predictNade, type Thrown } from './grenades';
 import { GUNS, throughWall, type GunId } from './weapons';
@@ -188,10 +188,17 @@ export class Match {
     const look = agentDef(side === 'attack' ? settings.agentA : settings.agentD, side);
     this.player = new Player(aspect, side, look.gloves);
     this.player.setKnifeSkin(settings.knifeSkin, settings.knifeType);
+    this.player.sidearm = settings.loadout[side].pistols[0];
+    this.player.give(this.player.sidearm);
     this.applySettings(settings);
     this.nades = new Grenades(scene, fx.particles);
     this.drops = new Drops(scene, map.world);
     this.nades.onPop = (n) => this.pop(n);
+    this.nades.onDecoy = (d, end) => {
+      if (end) { this.fx.flash(_p.copy(d.pos).setY(d.pos.y + 0.1)); this.fx.puff(_p, false); this.sfx.bounce(this.player.camera, d.pos, false); return; }
+      this.sfx.shot(d.gun, this.player.camera, d.pos, 'decoy' + d.owner.name);
+      this.noise(d.owner, GUNS[d.gun].quiet ? QUIET_RANGE : SHOT_RANGE, d.pos);
+    };
     this.player.onClack(() => this.sfx.tink());
     fx.onTink = () => this.sfx.tink();
     // sounds behind walls come through muffled
@@ -345,9 +352,21 @@ export class Match {
     if (ok) this.net?.buy(id);
     if (ok) {
       this.sfx.buy();
-      if (id in GUNS) { this.player.switchTo(GUNS[id as GunId].id, true); if (GUNS[id as GunId].id === 'rifle') this.dmPick = id as GunId; }
+      if (id in GUNS && id !== 'taser') { this.player.switchTo(GUNS[id as GunId].id, true); if (GUNS[id as GunId].id === 'rifle') this.dmPick = id as GunId; }
     } else this.sfx.click();
     return ok;
+  }
+
+  /** Hand back something bought this round, unused, for what it cost. */
+  playerSell(id: ItemId) {
+    const p = this.player;
+    if (!this.canShop() || !refundable(p, id)) { this.sfx.click(); return; }
+    const had = p.weapon;
+    sell(p, id);
+    this.net?.sell(id);
+    if (p.weapon !== had || (p.hand === 'nade' && p.nades[p.nadeSel] <= 0)) p.switchTo(p.current, true);
+    if (id === this.dmPick) this.dmPick = null;
+    this.sfx.buy();
   }
 
   readonly tactics: Tactics;
@@ -673,14 +692,14 @@ export class Match {
   }
 
   /** Gunfire or running feet: enemies close enough to hear it turn to it, and tell the others. */
-  private noise(a: Agent, range: number) {
+  private noise(a: Agent, range: number, at = a.pos) {
     let heard: Bot | null = null;
     for (const b of this.bots) {
-      if (b.team === a.team || !b.alive || b.pos.distanceToSquared(a.pos) > range * range) continue;
-      b.hear(a.pos, a.team);
+      if (b.team === a.team || !b.alive || b.pos.distanceToSquared(at) > range * range) continue;
+      b.hear(at, a.team);
       heard = b;
     }
-    if (heard) this.tactics.report(a, a.pos.x, a.pos.z, heard);
+    if (heard) this.tactics.report(a, at.x, at.z, heard);
   }
 
   private takeGun(a: Agent, d: Drop) {
@@ -707,29 +726,30 @@ export class Match {
     if (a.crouch > 0.5) spread *= 0.75;
     if (def.scope) {
       const scoped = a instanceof Player ? a.scoped : true; // bots always "scope"
-      if (!scoped) spread += 0.09; // no-scopes are a gamble
+      if (def.cls !== 'sniper') { if (scoped) spread *= 0.7; } // rifles with a sight shoot fine without it
+      else if (!scoped) spread += 0.09; // no-scopes are a gamble
       else if (a instanceof Player) spread += 0.05 * Math.max(0, 1 - a.scopedT / 0.16); // the scope settles for a moment
     }
     if (a instanceof Bot) spread = spread * a.diff.spreadMul + 0.004;
 
     // visuals and sound (once per trigger pull)
-    this.shotNoscope = !!def.scope && a instanceof Player && !a.scoped;
+    this.shotNoscope = def.cls === 'sniper' && a instanceof Player && !a.scoped;
     if (a instanceof Player) {
       a.onFired();
-      if (def.scope) a.scoped = false;
+      if (def.bolt) a.scoped = false;
       a.muzzleWorld(_m);
-      this.fx.muzzleLight(_m);
-      this.fx.casing(_m, _h.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw)), a.pos.y);
+      if (!def.quiet) this.fx.muzzleLight(_m);
+      if (def.cls !== 'taser') this.fx.casing(_m, _h.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw)), a.pos.y);
       this.sfx.shot(def.gun);
     } else {
       a.shotIndex++;
       (a as Bot).muzzleWorld(_m);
-      this.fx.flash(_m);
+      if (!def.quiet) this.fx.flash(_m);
       this.sfx.shot(def.gun, this.player.camera, _m, a.name);
     }
     a.sinceShot = 0;
-    this.noise(a, 28);
-    this.ambient?.disturb(a.pos, 32);
+    this.noise(a, def.quiet || def.cls === 'taser' ? QUIET_RANGE : SHOT_RANGE);
+    this.ambient?.disturb(a.pos, def.quiet ? 12 : 32);
 
     const pellets = def.pellets ?? 1;
     const dmg = new Map<Agent, { amount: number; head: boolean; legs: number }>();
@@ -781,7 +801,7 @@ export class Match {
       _p.copy(_o).addScaledVector(_d, best);
       ends.push(_p.x, _p.y, _p.z, victim ? 2 : tMap !== Infinity ? 1 : 0);
       // tracers: every third player bullet (cleaner view), most bot bullets, a few shotgun pellets
-      const tracer = pellets > 1 ? k < 3 : a instanceof Player ? Math.floor(a.shotIndex) % 3 === 1 : Math.random() < 0.6;
+      const tracer = def.quiet ? false : def.cls === 'taser' ? true : pellets > 1 ? k < 3 : a instanceof Player ? Math.floor(a.shotIndex) % 3 === 1 : Math.random() < 0.6;
       if (tracer) this.fx.tracer(_m, _p);
       if (this.nades.clouds.length) this.nades.cut(_o, _p);
       this.ambient?.shoot(_o, _d, best);
@@ -794,7 +814,7 @@ export class Match {
         const amt = power * def.damage * falloff * (head ? def.headMult : ZONE_MULT[zone]);
         d0.amount += amt;
         if (zone === 'legs') d0.legs += amt;
-        d0.head ||= head;
+        d0.head ||= head && def.cls !== 'taser';
         dmg.set(victim, d0);
         this.shotWall = through;
       } else if (tMap !== Infinity) {
@@ -816,14 +836,14 @@ export class Match {
     a.shotIndex++;
     a.sinceShot = 0;
     if (a instanceof Bot) a.muzzleWorld(_m); else a.eye(_m);
-    this.fx.flash(_m);
+    if (!def.quiet) this.fx.flash(_m);
     this.sfx.shot(def.gun, this.player.camera, _m, a.name);
-    this.noise(a, 28);
-    this.ambient?.disturb(a.pos, 32);
+    this.noise(a, def.quiet || def.cls === 'taser' ? QUIET_RANGE : SHOT_RANGE);
+    this.ambient?.disturb(a.pos, def.quiet ? 12 : 32);
     for (let i = 0; i + 3 < ends.length; i += 4) {
       _p.set(ends[i], ends[i + 1], ends[i + 2]);
       const kind = ends[i + 3];
-      if (i < 12 && Math.random() < 0.7) this.fx.tracer(_m, _p);
+      if (i < 12 && !def.quiet && Math.random() < 0.7) this.fx.tracer(_m, _p);
       if (this.nades.clouds.length) this.nades.cut(o, _p);
       if (kind === 2) this.fx.puff(_p, true);
       else if (kind === 1) {
@@ -887,7 +907,7 @@ export class Match {
   /** Being shot slows you for a moment (tagging) and, without armour there, jolts your aim. */
   flinch(from: Agent, to: Agent, head: boolean, weapon: string) {
     const cls = Object.values(GUNS).find((d) => d.name === weapon)?.cls;
-    to.tag = Math.min(to.tag, cls === 'sniper' || cls === 'rifle' ? 0.45 : cls === 'smg' ? 0.55 : cls ? 0.6 : 0.75);
+    to.tag = Math.min(to.tag, cls === 'sniper' || cls === 'rifle' || cls === 'lmg' ? 0.45 : cls === 'smg' ? 0.55 : cls ? 0.6 : 0.75);
     if (to instanceof Player) {
       const bare = head ? !to.helmet : to.armor <= 0;
       to.punch(bare ? (head ? 0.05 : 0.022) : 0.006, from);
@@ -1076,7 +1096,8 @@ export class Match {
       c.y = Math.min(innerHeight - 2, Math.max(0, c.y + input.dy));
       input.dx = 0; input.dy = 0;
       if (input.mouseClicked && this.hud.buyHovered) this.playerBuy(this.hud.buyHovered);
-      input.mouseClicked = false; input.mouseDown = false;
+      if (input.pressed.has('Mouse2') && this.hud.buyHovered) this.playerSell(this.hud.buyHovered);
+      input.mouseClicked = false; input.mouseDown = false; input.pressed.delete('Mouse2');
       // two levels: digit picks a category, then a digit buys an item in it; Backspace goes back
       if (input.raw.has('Backspace') || input.raw.has('Escape')) { input.consume('Backspace'); this.buyCat = null; }
       for (let i = 1; i <= 9; i++) {
@@ -1085,8 +1106,8 @@ export class Match {
         input.consume(k);
         if (!this.buyCat) { if (CATS[i - 1]) this.buyCat = CATS[i - 1].id; }
         else {
-          const list = ITEMS.filter((it) => it.cat === this.buyCat && available(p, it.id));
-          if (list[i - 1]) this.playerBuy(list[i - 1].id);
+          const list = shelf(p, this.buyCat, this.settings.loadout[p.team]);
+          if (list[i - 1]) this.playerBuy(list[i - 1]);
         }
       }
     }
@@ -1169,7 +1190,7 @@ export class Match {
       const eye = p.alive ? p.eye(_o) : null;
       for (const e of this.agents) {
         if (e.team === p.team || !e.alive) continue;
-        if (e.sinceShot < 0.6) { this.spotted.add(e); continue; }
+        if (e.sinceShot < 0.6 && !e.weapon.def.quiet) { this.spotted.add(e); continue; }
         if (eye && this.sightClear(eye, e.chest(_h))) this.spotted.add(e);
         for (const ally of this.bots) if (ally.team === p.team && ally.target === e) this.spotted.add(e);
       }
@@ -1183,13 +1204,13 @@ export class Match {
     this.hud.modeLine(this.modeLine());
     this.hud.inspect(p.alive && p.inspecting ? this.skinLabels[p.hand === 'knife' ? 'knife' : p.weapon.def.gun] ?? null : null);
     this.hud.setLoadout(p, viewer);
-    this.hud.buyMenu(this.buyOpen ? p : null, this.buyCat, this.buyCur, this.buyTimeLeft());
+    this.hud.buyMenu(this.buyOpen ? p : null, this.settings.loadout[p.team], this.buyCat, this.buyCur, this.buyTimeLeft());
     const shop = this.canShop();
     this.hud.buyZone(shop && !this.buyOpen && !this.mode.respawn && this.mode.id !== 'practice' ? this.buyTimeLeft() : null);
     this.zoneObj.visible = !this.mode.respawn && this.mode.id !== 'practice' && (this.state === 'freeze' || (this.state === 'live' && this.roundClock < BUY_WINDOW));
     const w = p.weapon.def;
     const sp = p.speed();
-    this.hud.scope(p.alive && p.scoped);
+    this.hud.scope(p.alive && p.scoped, w.cls !== 'sniper');
     this.hud.blind(p.alive ? p.blind : 0);
     this.hud.smoke(this.nades.smokeAt(this.player.camera.position));
     const kick = p.sinceShot < 0.06 ? 3 + w.recoil[0] * 60 : 0; // brief bloom on each shot
@@ -1384,8 +1405,7 @@ export class Match {
     if (a instanceof Bot && a.puppet) { a.money = 16000; this.net?.respawned(a); }
     else if (this.mode.id === 'armsrace') this.arGive(a);
     else if (a instanceof Bot) {
-      const pool: GunId[] = ['ak47', 'ak47', 'm4', 'm4', 'scar', 'awm', 'mp9', 'mp5', 'm870', 'deagle'];
-      const g = pool[Math.floor(Math.random() * pool.length)];
+      const g = DM_GUNS[Math.floor(Math.random() * DM_GUNS.length)];
       a.give(g);
       a.current = GUNS[g].id;
     } else if (this.dmPick) { a.give(this.dmPick); this.player.switchTo('rifle', true); }
@@ -1395,7 +1415,7 @@ export class Match {
 
   private arGive(a: Agent) {
     const g = LADDER[Math.min(a.level, LADDER.length - 1)];
-    a.nades = { flash: 0, smoke: 0, he: 0, molotov: 0 };
+    a.nades = noNades();
     if (g === 'knife') {
       a.hasRifle = false;
       a.weapons.pistol.ammo = 0;
@@ -1802,12 +1822,17 @@ function buyZoneMesh() {
   return g;
 }
 
+/** How far off a shot turns heads; silenced guns and the taser only nearby. */
+const SHOT_RANGE = 28, QUIET_RANGE = 13;
+/** What bots carry in Deathmatch. */
+const DM_GUNS: GunId[] = ['ak47', 'ak47', 'ak47', 'm4', 'm4', 'm4', 'hk416', 'hk416', 'sg550', 'aug', 'galil', 'famas', 'scar', 'awm', 'scout', 'mp9', 'mp7', 'mp5', 'uzi', 'vector', 'p90', 'bizon', 'm870', 'm1014', 'm249', 'deagle', 'fiveseven', 'aps'];
+
 /** Money for a kill, by what it was made with (CS2 values). */
 function killReward(weapon: string) {
   if (weapon === 'Knife') return KILL_REWARD.knife;
   if ((NADES as string[]).some((n) => NADE_NAME[n as NadeId] === weapon)) return KILL_REWARD.grenade;
   const g = Object.values(GUNS).find((d) => d.name === weapon);
-  return g ? KILL_REWARD[g.cls] ?? 300 : 300;
+  return g ? g.reward ?? KILL_REWARD[g.cls] ?? 300 : 300;
 }
 
 /** CS2 hit group damage multipliers (head uses the gun's own). */

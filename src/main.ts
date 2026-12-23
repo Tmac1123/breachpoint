@@ -11,7 +11,10 @@ import { Input } from './input';
 import { applySurfaces, buildMap, BuiltMap, floorAt, MAPS } from './map';
 import { drawPlan, nextTip } from './ui';
 import { loadSurfaces, type SurfaceSet } from './textures';
-import { loadModels } from './assets';
+import { gunsReady, loadModels } from './assets';
+import { ITEM } from './economy';
+import { DEFAULT_LOADOUT, GROUPS, optionsFor, setSlot, type SlotGroup } from './loadout';
+import { itemThumbs } from './thumbs';
 import { Match, type HalfCarry } from './match';
 import { loadSettings, saveSettings, keyLabel, setPointer, ACTIONS, type Settings } from './settings';
 import { SettingsUI, type ChangeKind } from './settingsui';
@@ -19,7 +22,7 @@ import { setPlayerContrast } from './models';
 import { awardMatch, checkAchievements, FIN, FINISHES, makeSkin, levelOf, loadProfile, RARITY, rarityOf, XP_PER_LEVEL, type Item, type MatchResult } from './profile';
 import { InventoryUI, fullName, inspectLabel, wearLine } from './inventoryui';
 import { paintBadge, paintProfile } from './profileui';
-import { MODES, modeInfo } from './modes';
+import { LADDER, MODES, modeInfo } from './modes';
 import { AGENTS } from './agents';
 import { drawAgent, drawItem } from './preview';
 import { stickerCanvas } from './skinart';
@@ -130,8 +133,37 @@ sfx.ambienceLevel = settings.ambience;
 const input = new Input(host);
 const inventory = new InventoryUI($('tab-inventory'), profile, sfx, () => paintTop());
 
-/** Loadout: agent picker per side, and what's equipped. */
+/** Loadout: the guns each side's buy menu offers. */
+const ld = { side: 'attack' as 'attack' | 'defend', open: null as { g: SlotGroup; i: number } | null };
+function paintGuns() {
+  const pics = itemThumbs(), lo = settings.loadout[ld.side];
+  const names: Record<SlotGroup, string> = { pistols: 'Pistols', mid: 'Mid-tier', rifles: 'Rifles' };
+  const btn = (id: GunId, attrs: string, on: boolean, note: string) => `<button class="gunb" ${attrs} aria-pressed="${on}"><img src="${pics[id] ?? ''}" alt="">${ITEM[id].name}${note ? `<small>${note}</small>` : ''}<span>${note && attrs.includes('data-slot') ? 'Free' : '$' + ITEM[id].price}</span></button>`
+    .replace(/(alt="">)(.*?)(<span>)/, '$1<div>$2</div>$3');
+  $('ldcols').innerHTML = GROUPS.map((g) => `<div><h3>${names[g]}</h3>${lo[g].map((id, i) => btn(id, `data-slot="${g}:${i}"`, ld.open?.g === g && ld.open.i === i, g === 'pistols' && i === 0 ? 'You start with this' : '')).join('')}</div>`).join('');
+  const o = ld.open, box = $('ldpick');
+  box.hidden = !o;
+  if (o) {
+    const opts = optionsFor(ld.side, o.g, o.i);
+    box.innerHTML = `<p>${o.g === 'pistols' && o.i === 0 ? 'Starting pistol' : `${names[o.g]}, slot ${o.i + 1}`}</p><div class="opts">${opts.map((id) => btn(id, `data-gun="${id}"`, lo[o.g][o.i] === id, ITEM[id].desc)).join('')}</div>`;
+  }
+}
+$('tab-loadout').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('.gunb,#ldReset');
+  if (!b) return;
+  if (b.id === 'ldReset') { settings.loadout[ld.side] = structuredClone(DEFAULT_LOADOUT[ld.side]); ld.open = null; }
+  else if (b.dataset.slot) {
+    const [g, i] = b.dataset.slot.split(':');
+    ld.open = ld.open?.g === g && ld.open.i === +i ? null : { g: g as SlotGroup, i: +i };
+  } else if (ld.open) { setSlot(settings.loadout, ld.side, ld.open.g, ld.open.i, b.dataset.gun as GunId); ld.open = null; }
+  saveSettings(settings);
+  paintGuns();
+});
+for (const r of document.querySelectorAll<HTMLInputElement>('input[name=ldSide]')) r.addEventListener('change', () => { ld.side = r.value as 'attack' | 'defend'; ld.open = null; paintGuns(); });
+
+/** Loadout: guns, agent picker per side, and what's equipped. */
 function paintLoadout() {
+  gunsReady().then(paintGuns);
   const sideRow = (team: 'attack' | 'defend') => `<div class="agrow"><p class="lbl">${team === 'attack' ? 'Breach' : 'Hold'}</p><div class="agcards">${AGENTS.filter((a) => a.team === team).map((a) => {
     const on = (team === 'attack' ? settings.agentA : settings.agentD) === a.id;
     return `<button class="agc" data-agent="${a.id}" data-team="${team}" aria-pressed="${on}" style="--band:#${a.band.toString(16).padStart(6, '0')}"><canvas width="200" height="260"></canvas><b>${a.name}</b><small>${a.blurb}</small></button>`;
@@ -393,6 +425,9 @@ function setUp(m: Match) {
   p.vmScene.environment = gfx.vmEnv;
   p.vmScene.environmentIntensity = scene.environmentIntensity;
   gfx.onEnv = (t) => { if (match) match.player.vmScene.environment = t; };
+  // everything this side can buy, ready to hold; anything picked up from the other side is set up on the spot
+  const lo = settings.loadout[p.team];
+  p.readyGuns(m.mode.id === 'armsrace' ? LADDER.filter((g) => g !== 'knife') : [...new Set([p.sidearm, ...lo.pistols, ...lo.mid, ...lo.rifles])]);
   gfx.warmup(p.camera, p.vmScene, p.vmCamera);
   m.onHalf = (carry) => {
     // half time: same people, other sides
@@ -433,6 +468,11 @@ async function startMatch(mp?: MpSetup) {
   if (loading) await loading;
   await prepareWorld();
   if (!map || !fx || !hud) return;
+  // the detailed guns load behind the menu; on a slow connection, wait for the last of them here
+  let gunsIn = false;
+  const guns = gunsReady().then(() => { gunsIn = true; });
+  await new Promise((r) => setTimeout(r, 0));
+  if (!gunsIn) { setLoading('Unpacking the guns', 0.95); await guns; setLoading(null); }
   if (mp && mpNow !== mp) return; // the room went away while loading
   sfx.unlock();
   sfx.setVolume(settings.volume);
@@ -462,7 +502,7 @@ function showResults(m: Match, won: boolean) {
   if (mode.id === 'deathmatch') {
     const rank = 1 + m.agents.filter((a) => a.score > p.score).length;
     score = `#${rank} of ${m.agents.length}, ${p.score} points`;
-  } else if (mode.id === 'armsrace') score = `Level ${Math.min(p.level + 1, 11)} of 11`;
+  } else if (mode.id === 'armsrace') score = `Level ${Math.min(p.level + 1, LADDER.length)} of ${LADDER.length}`;
   const draw = m.result.draw;
   $('overTitle').textContent = draw ? 'Draw' : won ? 'Victory' : 'Defeat';
   $('overScore').innerHTML = mode.respawn ? score : `<span class="${p.team === 'attack' ? 'a' : 'd'}">${mine}</span> to <span class="${p.team === 'attack' ? 'd' : 'a'}">${theirs}</span>`;

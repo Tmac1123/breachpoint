@@ -6,6 +6,7 @@
 import type { Quality } from './graphics';
 import type { DifficultyId } from './bot';
 import type { KnifeSkin } from './skins';
+import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from './loadout';
 
 export type XStyle = 'static' | 'dynamic' | 'dot' | 'circle';
 export type ActionId =
@@ -31,7 +32,7 @@ export const ACTIONS: { id: ActionId; name: string; canon: string; cs: string; d
   { id: 'drop', name: 'Drop gun', canon: 'KeyG', cs: 'drop', def: ['KeyG'] },
   { id: 'primary', name: 'Main gun', canon: 'Digit1', cs: 'slot1', def: ['Digit1'] },
   { id: 'secondary', name: 'Pistol', canon: 'Digit2', cs: 'slot2', def: ['Digit2'] },
-  { id: 'knife', name: 'Knife', canon: 'Digit3', cs: 'slot3', def: ['Digit3'] },
+  { id: 'knife', name: 'Knife / taser', canon: 'Digit3', cs: 'slot3', def: ['Digit3'] },
   { id: 'grenade', name: 'Grenades', canon: 'Digit4', cs: 'slot4', def: ['Digit4'] },
   { id: 'lastinv', name: 'Last weapon', canon: 'KeyQ', cs: 'lastinv', def: ['KeyQ'] },
   { id: 'invnext', name: 'Next weapon', canon: 'WheelDown', cs: 'invnext', def: ['WheelDown'] },
@@ -57,6 +58,8 @@ export interface Settings {
   side: 'attack' | 'defend';
   agentA: string;
   agentD: string;
+  /** What the buy menu offers you on each side (Loadout tab). */
+  loadout: Loadout;
   killcam: boolean;
   botChat: boolean;
   // mouse (CS2 units: 0.022 degrees per mouse count at sensitivity 1)
@@ -167,7 +170,7 @@ export const defaultBinds = () => Object.fromEntries(ACTIONS.map((a) => [a.id, [
 
 export const DEFAULTS: Settings = {
   difficulty: 'normal', teamSize: 5, knifeSkin: 'standard', knifeType: 'butterfly', map: 'sunhold',
-  mode: 'classic', side: 'attack', agentA: 'dustline', agentD: 'sentinel', killcam: true, botChat: true,
+  mode: 'classic', side: 'attack', agentA: 'dustline', agentD: 'sentinel', loadout: DEFAULT_LOADOUT, killcam: true, botChat: true,
   sensitivity: 3, pointer: '', dpi: 800, sensRev: 2, fullscreen: true, zoomRatio: 1, invertY: false, rawInput: true, lowLatency: false, reduceLag: true, binds: defaultBinds(),
   xStyle: 'dynamic', xLength: 8, xThickness: 2, xGap: 4, xOutline: 1, xDot: false, xT: false,
   xR: 50, xG: 250, xB: 50, xA: 255, xRecoil: false, xSniperWidth: 1,
@@ -211,6 +214,7 @@ export function loadSettings(): Settings {
     }
   } catch { /* storage blocked or bad JSON: defaults */ }
   s.binds = { ...defaultBinds(), ...(s.binds || {}) };
+  s.loadout = cleanLoadout(s.loadout);
   if (!['low', 'medium', 'high', 'ultra'].includes(s.quality)) s.quality = 'high';
   return s;
 }

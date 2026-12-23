@@ -129,6 +129,11 @@ input[type=range]{width:100%;accent-color:var(--sun)}
 #scope i:nth-child(1){left:0;right:0;top:50%;height:1px}
 #scope i:nth-child(2){top:0;bottom:0;left:50%;width:1px}
 #hud.scoped #cross{display:none}
+#scope.light{background:radial-gradient(circle at 50% 50%,transparent 0,transparent calc(min(36vw,36vh)),rgba(8,10,12,.55) calc(min(36vw,36vh) + 2px),rgba(8,10,12,.2) calc(min(36vw,36vh) + 14px),rgba(8,10,12,.35) 100%)}
+#scope.light i{background:rgba(10,10,10,.75)}
+#scope.light i:nth-child(1){left:calc(50% - min(36vw,36vh));right:calc(50% - min(36vw,36vh));-webkit-mask:linear-gradient(90deg,#000 40%,transparent 40% 60%,#000 60%);mask:linear-gradient(90deg,#000 40%,transparent 40% 60%,#000 60%)}
+#scope.light i:nth-child(2){top:50%;bottom:calc(50% - min(36vw,36vh));-webkit-mask:linear-gradient(transparent 20%,#000 20%);mask:linear-gradient(transparent 20%,#000 20%)}
+#scope.light::after{content:"";position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#ff3b2e}
 #dmgdir{position:absolute;left:50%;top:50%;width:220px;height:220px;margin:-110px;border-radius:50%;opacity:0;transform:rotate(var(--a,0deg));background:conic-gradient(from -22deg,rgba(255,40,30,.85) 0 44deg,transparent 44deg);-webkit-mask:radial-gradient(circle,transparent 96px,#000 97px,#000 108px,transparent 109px);mask:radial-gradient(circle,transparent 96px,#000 97px,#000 108px,transparent 109px)}
 #ammobox{flex-wrap:wrap}#ammobox .rl{flex-basis:100%;height:3px;background:rgba(255,255,255,.15);border-radius:2px;overflow:hidden;display:none}#ammobox .rl b{display:block;height:100%;width:0;background:#ffd27a}
 #ammobox.reloading .rl{display:block}#ammobox.lowammo .num{color:#ff7a5a}
@@ -186,7 +191,7 @@ input[type=range]{width:100%;accent-color:var(--sun)}
 #hintline{position:absolute;left:50%;bottom:120px;transform:translateX(-50%);font-weight:600;font-size:15px;background:rgba(14,18,24,.55);padding:4px 12px;border-radius:5px;display:none}
 #notice{position:absolute;left:50%;top:18%;transform:translateX(-50%);font:700 18px 'Chakra Petch';color:#ffd27a;opacity:0;transition:opacity .3s}
 #timer.planted{color:#ff5a3a}
-#buy{display:none;flex-direction:column;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(1060px,94vw);max-height:88vh;background:rgba(15,28,46,.93);border-top:3px solid #e8b85c;border-radius:4px 4px 10px 10px;box-shadow:0 24px 60px rgba(0,0,0,.45);z-index:6}
+#buy{display:none;flex-direction:column;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(1060px,94vw);max-height:92vh;--ih:clamp(14px,calc((92vh - 402px)/5),52px);background:rgba(15,28,46,.93);border-top:3px solid #e8b85c;border-radius:4px 4px 10px 10px;box-shadow:0 24px 60px rgba(0,0,0,.45);z-index:6}
 #buy header{display:flex;align-items:baseline;gap:18px;padding:14px 20px 10px;border-bottom:1px solid rgba(244,239,230,.1)}
 #buy h3{margin:0;font:700 26px 'Chakra Petch';color:#f4efe6;letter-spacing:.02em}
 #buy .cash{font:700 24px 'Chakra Petch';color:#9fe28a}
@@ -197,8 +202,8 @@ input[type=range]{width:100%;accent-color:var(--sun)}
 #buy section{background:rgba(15,28,46,.96);padding:10px 10px 12px;display:flex;flex-direction:column;gap:7px}
 #buy h4{margin:0 0 2px;font:700 15px 'Chakra Petch';color:#f4efe6;opacity:.8}
 #buy section.sel h4{color:#e8b85c;opacity:1}#buy section.sel h4 kbd{background:#e8b85c;color:#0f1c2e}
-#buy .card{position:relative;display:grid;grid-template-columns:1fr auto;grid-template-rows:52px auto;gap:2px 6px;padding:8px 9px 7px;border-radius:6px;background:rgba(244,239,230,.05);border:1px solid transparent}
-#buy .card img{grid-column:1/3;width:100%;height:52px;object-fit:contain;opacity:.92}
+#buy .card{position:relative;display:grid;grid-template-columns:1fr auto;grid-template-rows:var(--ih) auto;gap:2px 6px;padding:8px 9px 7px;border-radius:6px;background:rgba(244,239,230,.05);border:1px solid transparent}
+#buy .card img{grid-column:1/3;width:100%;height:var(--ih);object-fit:contain;opacity:.92}
 #buy .card .nm{font:600 13px Barlow,system-ui;color:#f4efe6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #buy .card .nm em{font-style:normal;opacity:.6;margin-left:5px}
 #buy .card .pr{font:700 13px 'Chakra Petch';color:#9fe28a}
@@ -207,8 +212,14 @@ input[type=range]{width:100%;accent-color:var(--sun)}
 #buy .card.hov{border-color:#e8b85c;background:rgba(232,184,92,.12)}
 #buy .card.poor .pr{color:#ff7a6a}#buy .card.poor img{opacity:.45}
 #buy .card.owned{opacity:.5}#buy .card.owned .pr{color:#f4efe6;font-weight:600}
-@media(max-height:620px){#buy .card{grid-template-rows:34px auto}#buy .card img{height:34px}#buy section{gap:5px;padding:8px}}
-#buy footer{padding:9px 20px 12px;font:500 13px Barlow,system-ui;color:#f4efe6;opacity:.75;min-height:18px}
+#buy .card.back{opacity:.85}#buy .card.back .pr{color:#e8b85c}
+#buy footer{display:grid;grid-template-columns:minmax(200px,1fr) 2.1fr;gap:6px 24px;align-items:center;padding:9px 20px 12px;font:500 13px Barlow,system-ui;color:#f4efe6;min-height:62px;box-sizing:border-box}
+#buy footer p{margin:0;line-height:1.35;color:rgba(244,239,230,.75)}#buy footer p:only-child{grid-column:1/3}
+#buy footer p b{display:block;font:700 16px 'Chakra Petch';color:#f4efe6}#buy footer p small{display:block;font-size:12px;color:#e8b85c}
+#buy .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 16px}
+#buy .stats div{display:grid;grid-template-columns:1fr auto;gap:2px 6px;font-size:12px;align-content:start}
+#buy .stats span{color:rgba(244,239,230,.65)}#buy .stats em{font:700 12px 'Chakra Petch'}
+#buy .stats i{grid-column:1/3;grid-row:2;height:3px;border-radius:2px;background:rgba(244,239,230,.14);overflow:hidden}#buy .stats i b{display:block;height:100%;background:#e8b85c}
 #bcur{display:none;position:absolute;left:0;top:0;width:18px;height:18px;pointer-events:none;z-index:7;background:no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M1 1l6 15 2.4-6.2L16 7.5z' fill='%23f4efe6' stroke='%230f1c2e' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E")}
 #buyzone{display:none;position:absolute;top:244px;z-index:1;left:16px;align-items:center;gap:8px;font:600 13px Barlow,system-ui;color:#f4efe6;background:rgba(15,28,46,.6);border-left:3px solid #9fe28a;padding:4px 10px 4px 8px;border-radius:0 5px 5px 0}
 #buyzone svg{width:18px;height:18px;color:#9fe28a;fill:#9fe28a}
@@ -515,6 +526,19 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 .eqlist div{padding:6px 12px;border-left:3px solid var(--rc);background:rgba(255,255,255,.04)}
 .eqlist b{display:block;font-size:14px}.eqlist small{font-size:12px;color:var(--dust)}
 #tab-loadout h2{margin-top:6px}
+.ldtop{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+#ldReset{background:none;border:0;padding:6px 4px;color:var(--dust);font:600 13px Barlow;cursor:pointer;text-decoration:underline;text-underline-offset:3px}#ldReset:hover{color:var(--ink)}
+.ldcols{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px}
+.ldcols h3{margin:0 0 6px;font:700 15px 'Chakra Petch';color:var(--dust)}
+.gunb{display:grid;grid-template-columns:104px 1fr auto;align-items:center;gap:10px;width:100%;height:50px;margin-bottom:5px;padding:4px 12px 4px 8px;background:rgba(255,255,255,.05);border:1px solid transparent;border-radius:3px;color:var(--ink);font:600 14px Barlow;text-align:left;cursor:pointer}
+.gunb img{width:104px;height:38px;object-fit:contain}.gunb span{font:700 13px 'Chakra Petch';color:#9fe28a}
+.gunb small{display:block;font:500 12px Barlow;color:var(--dust)}
+.gunb:hover{background:rgba(255,255,255,.09)}.gunb:focus-visible{outline:2px solid var(--sun);outline-offset:1px}
+.gunb[aria-pressed=true]{border-color:var(--sun);background:rgba(232,184,92,.1)}
+.ldpick{margin:0 0 18px;padding:12px 14px;background:rgba(0,0,0,.28);border-radius:3px}
+.ldpick p{margin:0 0 8px;font:600 14px Barlow;color:var(--dust)}
+.ldpick .opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:5px}.ldpick .gunb{margin:0;height:56px}
+@media(max-width:900px){.ldcols{grid-template-columns:1fr}}
 
 /* ---- profile */
 .prof{display:grid;grid-template-columns:320px 1fr;gap:20px;align-items:center;margin:12px 0 10px}
@@ -672,7 +696,7 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
   <div id="smokeov"></div><div id="flashov"></div><div id="scope"><i></i><i></i></div><div id="dmg"></div><div id="dmgdir"></div>
   <div id="money"></div>
   <div class="bar" id="hpbox"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 2h5v5.5H18v5h-5.5V18h-5v-5.5H2v-5h5.5z"/></svg><span class="num" id="hp">100</span><span class="meter"><b id="hpm"></b></span><span class="sep"></span><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.5l7 2.6v5.2c0 4.4-2.9 7.9-7 9.2-4.1-1.3-7-4.8-7-9.2V4.1z"/></svg><span class="num" id="ap">0</span><span class="meter"><b id="apm"></b></span></div>
-  <div id="slots"><div id="slot1"><img alt=""><span id="slot1n">AK-47</span><kbd>1</kbd></div><div id="slot2"><img alt=""><span id="slot2n">Glock 17</span><kbd>2</kbd></div><div id="slot3"><img alt=""><span>Knife</span><kbd>3</kbd></div><div id="slot4"><span id="slot4n"></span><kbd>4</kbd></div><div id="slot5"><img alt=""><span>Charge</span><kbd>5</kbd></div><div id="kit" style="display:none">Defuse kit</div></div>
+  <div id="slots"><div id="slot1"><img alt=""><span id="slot1n">AK-47</span><kbd>1</kbd></div><div id="slot2"><img alt=""><span id="slot2n">Glock 17</span><kbd>2</kbd></div><div id="slot3"><img alt=""><span id="slot3n">Knife</span><kbd>3</kbd></div><div id="slot4"><span id="slot4n"></span><kbd>4</kbd></div><div id="slot5"><img alt=""><span>Charge</span><kbd>5</kbd></div><div id="kit" style="display:none">Defuse kit</div></div>
   <div id="prog"><span id="progl"></span><div><b id="progb"></b></div></div>
   <div id="hintline"></div>
   <div id="notice"></div>
@@ -691,7 +715,7 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
     <nav role="tablist" aria-label="Menu">
       <button class="tab" role="tab" aria-selected="true" data-tab="play">Play vs AI<small>Modes, maps, bots</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="inventory">Inventory<small>Finishes, cases, stickers</small></button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="loadout">Loadout<small>Agents and knife</small></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="loadout">Loadout<small>Guns, agents, knife</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="profile">Profile<small>Level, achievements, history</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="friends">Play with friends<small>Host or join with a code</small></button>
       <button class="tab" role="tab" aria-selected="false" data-tab="settings">Settings<small>Graphics, mouse, sound</small></button>
@@ -735,6 +759,14 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
     <section class="pane wide" id="tab-inventory" role="tabpanel"></section>
     <section class="pane wide" id="tab-profile" role="tabpanel"></section>
     <section class="pane wide" id="tab-loadout" role="tabpanel">
+      <h2>Buy menu</h2>
+      <p class="lead">What you can buy on each side. Click a slot to swap the gun in it.</p>
+      <div class="ldtop"><div class="seg" id="ldSide" role="radiogroup" aria-label="Side">
+        <label><input type="radio" name="ldSide" value="attack" checked /><span>Breach</span></label>
+        <label><input type="radio" name="ldSide" value="defend" /><span>Hold</span></label></div>
+        <button id="ldReset" class="ghost">Reset to default</button></div>
+      <div class="ldcols" id="ldcols"></div>
+      <div class="ldpick" id="ldpick" hidden></div>
       <h2>Agents</h2>
       <p class="lead">Who you play as on each side. Shows on your sleeves and gloves, and on your body in the killcam.</p>
       <div class="agents" id="agents"></div>

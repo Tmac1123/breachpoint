@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import type { Agent, Team } from './agent';
 import { angleDiff, Bot, type DifficultyId } from './bot';
-import { buy, NADES, type ItemId, type NadeId } from './economy';
+import { buy, sell, NADES, type ItemId, type NadeId } from './economy';
 import type { Input } from './input';
 import { FREEZE_TIME, type KillFlags, type Match } from './match';
 import { SITES } from './map';
 import type { NetClient, NetHost, Msg } from './net';
 import type { ModeId } from './settings';
-import { GUNS, type GunId } from './weapons';
+import { GUNS, type GunId, type WeaponId } from './weapons';
+import { STARTERS } from './loadout';
 
 /**
  * Multiplayer match sync. The host's browser runs the real match (rounds, money, damage, bots);
@@ -17,7 +18,7 @@ import { GUNS, type GunId } from './weapons';
  */
 
 /** Bumped when the messages change, so mismatched builds refuse to play together. */
-export const MP_VERSION = 6;
+export const MP_VERSION = 7;
 export const MP_MODES: ModeId[] = ['classic', 'wingman', 'deathmatch'];
 
 export interface RosterEntry { nid: number; name: string; team: Team; bot: boolean; peer?: string; agent?: string }
@@ -37,6 +38,7 @@ export interface MpSetup {
 const GUN_IDS = Object.keys(GUNS) as GunId[];
 const STATES = ['freeze', 'live', 'end', 'over'] as const;
 const CSTATES = ['carried', 'dropped', 'planted', 'defused', 'exploded'] as const;
+const SLOTS: WeaponId[] = ['pistol', 'rifle', 'taser'];
 const HANDS = ['gun', 'knife', 'nade'] as const;
 const SNAP_HZ = 20;
 const SEND_HZ = 30;
@@ -259,6 +261,12 @@ export class NetSync {
     this.lockLoadout = 0.8;
   }
 
+  sell(id: ItemId) {
+    if (!this.isClient) return;
+    this.client!.send({ t: 'sell', i: id });
+    this.lockLoadout = 0.8;
+  }
+
   // ------------------------------------------------------------------ per frame
 
   pre(dt: number) {
@@ -287,7 +295,7 @@ export class NetSync {
       const p = this.m.player;
       this.client.send({
         t: 'st', ts: r3(now()), q: this.mySeq, p: [r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)], v: [r2(p.vel.x), r2(p.vel.y), r2(p.vel.z)],
-        y: r3(p.yaw), pi: r3(p.pitch), c: r2(p.crouch), g: p.grounded ? 1 : 0, h: HANDS.indexOf(p.hand), w: p.current === 'rifle' ? 1 : 0,
+        y: r3(p.yaw), pi: r3(p.pitch), c: r2(p.crouch), g: p.grounded ? 1 : 0, h: HANDS.indexOf(p.hand), w: SLOTS.indexOf(p.current),
         r: p.weapon.reloading > 0 ? 1 : 0, u: input.down('KeyE') ? 1 : 0, n: NADES.indexOf(p.nadeSel),
       }, true);
     }
@@ -308,7 +316,7 @@ export class NetSync {
     for (const b of this.puppets()) {
       const me = {
         q: b.spawnSeq, s: this.spawnAt.get(b) ?? [r2(b.pos.x), r2(b.pos.z), r3(b.yaw)], hp: Math.ceil(Math.max(0, b.health)), al: b.alive ? 1 : 0,
-        mo: b.money, ar: Math.round(b.armor), hm: b.helmet ? 1 : 0, kt: b.kit ? 1 : 0,
+        mo: b.money, ar: Math.round(b.armor), hm: b.helmet ? 1 : 0, kt: b.kit ? 1 : 0, tz: b.hasTaser ? 1 : 0,
         r: b.hasRifle ? b.weapons.rifle.def.gun : '', pi: b.weapons.pistol.def.gun, n: NADES.map((k) => b.nades[k]), am: [b.weapons.rifle.ammo, b.weapons.rifle.reserve],
       };
       this.host!.send(b.peer, { ...base, me }, true);
@@ -333,7 +341,7 @@ export class NetSync {
     for (const b of m.bots) b.vanish();
     m.hud.message(m.round > 1 ? m.roundTitle() : 'Joining', 'Waiting for the host');
     m.hud.clearFeed();
-    this.client!.send({ t: 'ready', ep: this.epoch });
+    this.client!.send({ t: 'ready', ep: this.epoch, sa: m.player.sidearm });
   }
 
   /** Friend: what the round clock does between snapshots. */
@@ -425,7 +433,7 @@ export class NetSync {
       }
     }
     // us
-    const me = s.me as { q: number; s: [number, number, number]; hp: number; al: number; mo: number; ar: number; hm: number; kt: number; r: string; pi: GunId; n: number[]; am: number[] };
+    const me = s.me as { q: number; s: [number, number, number]; hp: number; al: number; mo: number; ar: number; hm: number; kt: number; tz: number; r: string; pi: GunId; n: number[]; am: number[] };
     if (!me) return;
     if (me.q !== this.mySeq) {
       this.mySeq = me.q;
@@ -442,7 +450,7 @@ export class NetSync {
     this.deadFor = me.al || !p.alive ? 0 : this.deadFor + 1 / SNAP_HZ;
     p.money = this.lockLoadout > 0 ? p.money : me.mo;
     if (this.lockLoadout <= 0) {
-      p.armor = me.ar; p.helmet = !!me.hm; p.kit = !!me.kt;
+      p.armor = me.ar; p.helmet = !!me.hm; p.kit = !!me.kt; p.hasTaser = !!me.tz;
       NADES.forEach((n, i) => (p.nades[n] = me.n[i]));
       if (me.r && (!p.hasRifle || p.weapons.rifle.def.gun !== me.r)) { p.give(me.r as GunId); [p.weapons.rifle.ammo, p.weapons.rifle.reserve] = me.am; if (p.alive && p.hand === 'gun') p.switchTo('rifle', true); }
       if (!me.r && p.hasRifle) { p.hasRifle = false; if (p.current === 'rifle') p.switchTo('pistol', true); }
@@ -568,7 +576,18 @@ export class NetSync {
   private hostMsg(from: string, msg: Msg) {
     const m = this.m;
     const b = this.byPeer(from);
-    if (msg.t === 'ready') { if ((msg.ep ?? 0) === this.epoch) this.ready.add(from); return; }
+    if (msg.t === 'ready') {
+      if ((msg.ep ?? 0) !== this.epoch) return;
+      this.ready.add(from);
+      // the free pistol they picked in their own Loadout
+      const sa = msg.sa as GunId;
+      if (b && STARTERS[b.team].includes(sa)) {
+        const had = b.weapons.pistol.def.gun === b.sidearm;
+        b.sidearm = sa;
+        if (had) b.give(sa);
+      }
+      return;
+    }
     if (!b) return;
     switch (msg.t) {
       case 'st': {
@@ -580,7 +599,7 @@ export class NetSync {
         (b.puppet as Puppet).push({ t: ts, x: pp[0], y: pp[1], z: pp[2], yaw: msg.y as number, pitch: msg.pi as number, crouch: msg.c as number, vx: v[0], vy: v[1], vz: v[2], g: !!msg.g });
         (b.puppet as Puppet).reloading = !!msg.r;
         b.hand = HANDS[msg.h as number] ?? 'gun';
-        b.current = msg.w && b.hasRifle ? 'rifle' : 'pistol';
+        { const w = SLOTS[msg.w as number]; b.current = (w === 'rifle' && b.hasRifle) || (w === 'taser' && b.hasTaser) ? w : 'pistol'; }
         b.nadeSel = NADES[msg.n as number] ?? 'he';
         b.onObjective = !!msg.u;
         break;
@@ -630,6 +649,7 @@ export class NetSync {
         if (m.canShopFor(b)) buy(b, id);
         break;
       }
+      case 'sell': if (m.canShopFor(b)) sell(b, msg.i as ItemId); break;
     }
   }
 

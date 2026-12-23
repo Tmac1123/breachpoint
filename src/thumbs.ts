@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { models } from './assets';
-import type { ItemId, NadeId } from './economy';
+import { NADES, type ItemId } from './economy';
 import { nadeMesh } from './grenades';
 import { GUNS, type GunId } from './weapons';
 
@@ -47,7 +47,7 @@ export function itemThumbs(): Partial<Record<ItemId, string>> {
     const g = models().guns[id];
     if (g) cache[id] = shot(g.near, true);
   }
-  for (const id of ['flash', 'smoke', 'he', 'molotov'] as NadeId[]) cache[id] = shot(nadeMesh(id), false);
+  for (const id of NADES) cache[id] = shot(nadeMesh(id), false);
   mat.dispose();
   r.dispose();
   r.forceContextLoss();

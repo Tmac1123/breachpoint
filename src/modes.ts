@@ -25,7 +25,9 @@ export const MODES: ModeInfo[] = [
 export const modeInfo = (id: ModeId) => MODES.find((m) => m.id === id) ?? MODES[0];
 
 /** Arms Race ladder: one kill per rung, the knife last. */
-export const LADDER: (GunId | 'knife')[] = ['mp9', 'mp5', 'm870', 'scar', 'm4', 'ak47', 'awm', 'deagle', 'beretta', 'glock', 'knife'];
+export const LADDER: (GunId | 'knife')[] = [
+  'mp9', 'uzi', 'mp7', 'p90', 'm1014', 'galil', 'famas', 'm4', 'ak47', 'hk416', 'aug', 'scout', 'awm', 'deagle', 'fiveseven', 'glock', 'knife',
+];
 
 /** Deathmatch points. */
 export const DM_POINTS = { kill: 10, head: 5, knife: 10 };

@@ -1,11 +1,12 @@
 import { paintCrosshair } from './crosshair';
 import type { Settings } from './settings';
 import { Agent } from './agent';
-import { available, canBuy, CATS, ITEMS, type ItemCat, type ItemId, NADE_MAX, NADE_NAME, type NadeId, NADES, owns, price } from './economy';
+import { canBuy, CATS, ITEM, itemName, type ItemCat, type ItemId, KILL_REWARD, NADE_MAX, NADE_NAME, type NadeId, NADES, owns, price, refundable, shelf } from './economy';
+import type { TeamLoadout } from './loadout';
 import { GUNS, type GunId } from './weapons';
 import { itemThumbs } from './thumbs';
 
-const NADE_SHORT: Record<NadeId, string> = { flash: 'Flash', smoke: 'Smoke', he: 'HE', molotov: 'Molotov' };
+const NADE_SHORT: Record<NadeId, string> = { flash: 'Flash', smoke: 'Smoke', he: 'HE', molotov: 'Fire', decoy: 'Decoy' };
 import { CURRENT, floorAt, MAP, SITES, SPAWNS } from './map';
 import { Box } from './physics';
 
@@ -55,6 +56,18 @@ function weaponIcon(name: string): string | undefined {
   for (const id of Object.keys(GUNS) as GunId[]) if (GUNS[id].name === name) return pics[id];
   for (const n of NADES) if (NADE_NAME[n] === name) return pics[n];
   return undefined;
+}
+
+/** Buy-menu footer: what the item does and, for guns, how it compares. */
+function itemInfo(a: Agent, id: ItemId) {
+  const back = refundable(a, id), tip = back ? `<small>Right click to sell back for $${back.paid}</small>` : '';
+  const head = `<p><b>${itemName(a, id)}</b>${ITEM[id].desc}${tip}</p>`;
+  if (!(id in GUNS)) return head;
+  const g = GUNS[id as GunId];
+  if (g.cls === 'taser') return head;
+  const bar = (label: string, k: number, text: string) => `<div><span>${label}</span><i><b style="width:${Math.round(Math.max(4, Math.min(100, k * 100)))}%"></b></i><em>${text}</em></div>`;
+  const dmg = g.damage * (g.pellets ?? 1), rpm = Math.round(60 / g.interval), kill = g.reward ?? KILL_REWARD[g.cls];
+  return `${head}<div class="stats">${bar('Damage', dmg / 120, g.pellets ? `${g.pellets} x ${g.damage}` : String(g.damage))}${bar('Fire rate', rpm / 860, `${rpm}/min`)}${bar('Armor', g.armorPen, `${Math.round(g.armorPen * 100)}%`)}${bar('Range', (g.rangeMod - 0.4) / 0.59, `${Math.round(g.rangeMod * 100)}%`)}${bar('Speed', ((g.speed ?? 1) - 0.5) / 0.5, `${Math.round((g.speed ?? 1) * 250)}`)}<div><span>Magazine</span><em>${g.mag} / ${g.reserve}</em></div><div><span>Kill reward</span><em>$${kill}</em></div></div>`;
 }
 
 export class Hud {
@@ -162,15 +175,17 @@ export class Hud {
     const pic = (id: string, src: string | undefined) => { const im = $(id).querySelector('img'); if (im && src && im.getAttribute('src') !== src) im.setAttribute('src', src); };
     pic('slot1', pics[a.weapons.rifle.def.gun]);
     pic('slot2', pics[a.weapons.pistol.def.gun]);
-    pic('slot3', ICON.knife);
+    const taser = a.hasTaser && a.hand === 'gun' && a.current === 'taser';
+    txt($('slot3n'), taser ? GUNS.taser.name : a.hasTaser ? 'Knife, taser' : 'Knife');
+    pic('slot3', taser ? pics.taser : ICON.knife);
     pic('slot5', ICON.charge);
     // like CS: the weapon list shows when it changes, then fades back
-    const slotKey = `${a.current}|${a.hand}|${a.nadeSel}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${NADES.map((n) => a.nades[n]).join()}|${a.carrying}`;
+    const slotKey = `${a.current}|${a.hand}|${a.nadeSel}|${a.hasRifle}|${a.hasTaser}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${NADES.map((n) => a.nades[n]).join()}|${a.carrying}`;
     if (slotKey !== this.slotKey) { this.slotKey = slotKey; this.slotT = 2.5; $('slots').classList.remove('idle'); }
     cls($('slot5'), a.carrying ? '' : 'gone');
     cls($('slot1'), a.hasRifle ? (a.current === 'rifle' && a.hand === 'gun' ? 'on' : '') : 'gone');
     cls($('slot2'), a.current === 'pistol' && a.hand === 'gun' ? 'on' : '');
-    cls($('slot3'), a.hand === 'knife' ? 'on' : '');
+    cls($('slot3'), a.hand === 'knife' || taser ? 'on' : '');
     const nades = NADES.filter((n) => a.nades[n] > 0);
     cls($('slot4'), nades.length ? (a.hand === 'nade' ? 'on' : '') : 'gone');
     html($('slot4n'), nades.map((n) => `<b class="${a.hand === 'nade' && a.nadeSel === n ? 'sel' : ''}">${NADE_SHORT[n]}${a.nades[n] > 1 ? '×' + a.nades[n] : ''}</b>`).join(' '));
@@ -203,13 +218,13 @@ export class Hud {
    * The buy menu: one column per category, a picture card per item. Mouse moves a cursor
    * (the pointer stays locked) and clicks buy; digits pick a column, then an item.
    */
-  buyMenu(a: Agent | null, cat: ItemCat | null = null, cur: { x: number; y: number } | null = null, timeLeft = 0) {
+  buyMenu(a: Agent | null, lo?: TeamLoadout, cat: ItemCat | null = null, cur: { x: number; y: number } | null = null, timeLeft = 0) {
     const el = $('buy'), cursor = $('bcur');
     if (!a) {
       if (this.buyKey) { el.style.display = 'none'; css(cursor, 'display', 'none'); this.buyKey = ''; this.buyHover = null; this.cards = []; }
       return;
     }
-    const key = `${cat}|${a.money}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${a.armor}|${a.helmet}|${a.kit}|${NADES.map((n) => a.nades[n]).join()}`;
+    const key = `${cat}|${a.money}|${a.hasRifle}|${a.weapons.rifle.def.gun}|${a.weapons.pistol.def.gun}|${a.armor}|${a.helmet}|${a.kit}|${a.hasTaser}|${a.receipts.map((r) => r.id).join()}|${NADES.map((n) => a.nades[n]).join()}`;
     const fresh = key !== this.buyKey;
     if (fresh) {
       this.buyKey = key;
@@ -217,12 +232,11 @@ export class Hud {
       el.style.display = 'flex';
       const pics = itemThumbs();
       const cols = CATS.map((c, ci) => {
-        const list = ITEMS.filter((it) => it.cat === c.id && available(a, it.id));
-        const cards = list.map((it, i) => {
-          const own = owns(a, it.id), ok = canBuy(a, it.id);
-          const nade = (NADES as string[]).includes(it.id) && a.nades[it.id as NadeId] ? `<em>${a.nades[it.id as NadeId]}/${NADE_MAX[it.id as NadeId]}</em>` : '';
-          const pic = pics[it.id] ? `<img src="${pics[it.id]}" alt="">` : '';
-          return `<div class="card${own ? ' owned' : ok ? '' : ' poor'}" data-id="${it.id}"><kbd>${i + 1}</kbd>${pic}<span class="nm">${it.name}${nade}</span><span class="pr">${own ? 'Owned' : '$' + price(a, it.id)}</span></div>`;
+        const cards = shelf(a, c.id, lo).map((id, i) => {
+          const own = owns(a, id), ok = canBuy(a, id), back = refundable(a, id);
+          const nade = (NADES as string[]).includes(id) && a.nades[id as NadeId] ? `<em>${a.nades[id as NadeId]}/${NADE_MAX[id as NadeId]}</em>` : '';
+          const pic = pics[id] ? `<img src="${pics[id]}" alt="">` : '';
+          return `<div class="card${own ? ' owned' : ok ? '' : ' poor'}${back ? ' back' : ''}" data-id="${id}"><kbd>${i + 1}</kbd>${pic}<span class="nm">${itemName(a, id)}${nade}</span><span class="pr">${own ? (back ? 'Bought' : (NADES as string[]).includes(id) && !a.nades[id as NadeId] ? 'Full' : 'Owned') : '$' + price(a, id)}</span></div>`;
         }).join('');
         return `<section class="${cat === c.id ? 'sel' : ''}"><h4><kbd>${ci + 1}</kbd>${c.name}</h4>${cards}</section>`;
       }).join('');
@@ -248,8 +262,7 @@ export class Hud {
         el.querySelector('.card.hov')?.classList.remove('hov');
         hit?.classList.add('hov');
         this.buyHover = id;
-        const it = id ? ITEMS.find((i) => i.id === id) : null;
-        $('buyinfo').textContent = it ? `${it.name}: ${it.desc}` : cat ? 'Press a number to buy from this column. Backspace goes back.' : 'Click an item, or press a column number then an item number. Dying loses what you bought.';
+        $('buyinfo').innerHTML = id ? itemInfo(a, id) : `<p>${cat ? 'Press a number to buy from this column. Backspace goes back.' : 'Click to buy, right click something you just bought to sell it back. Keys: column number, then item number.'}</p>`;
       }
     }
   }
@@ -285,8 +298,10 @@ export class Hud {
   }
 
   private scopedNow = false;
-  scope(on: boolean) {
+  /** `light` is a rifle's sight: a thin ring and a dot instead of the sniper's black tube. */
+  scope(on: boolean, light = false) {
     if (on === this.scopedNow) return;
+    $('scope').classList.toggle('light', light);
     this.scopedNow = on;
     $('scope').classList.toggle('on', on);
     $('hud').classList.toggle('scoped', on);

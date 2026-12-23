@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { DEFAULT_PISTOL, GUNS, GunId, WeaponId, WeaponState } from './weapons';
-import type { NadeId } from './economy';
+import type { ItemId, NadeId } from './economy';
 
 export type Team = 'attack' | 'defend';
 export type Hand = 'gun' | 'knife' | 'nade';
+export const noNades = (): Record<NadeId, number> => ({ flash: 0, smoke: 0, he: 0, molotov: 0, decoy: 0 });
 
 /**
  * Body sizes follow CS2's proportions (72 units tall, 54 crouched, eyes at 64 and 46 units, 32 wide),
@@ -61,7 +62,12 @@ export class Agent {
   hasRifle = false; // owns a rifle (which one: weapons.rifle.def)
   carrying = false; // holds the breach charge
   kit = false; // defuse kit (defenders)
-  nades: Record<NadeId, number> = { flash: 0, smoke: 0, he: 0, molotov: 0 };
+  hasTaser = false;
+  /** The free sidearm this one starts with (each side has a choice, see loadout.ts). */
+  sidearm: GunId;
+  nades = noNades();
+  /** What was bought this round, newest last, so it can be handed back while the shop is open. */
+  receipts: { id: ItemId; paid: number }[] = [];
   /** What's in hand: a gun (weapons[current]), the knife, or a grenade (nadeSel). */
   hand: Hand = 'gun';
   nadeSel: NadeId = 'he';
@@ -82,7 +88,8 @@ export class Agent {
   landedT = 9;
 
   constructor(public name: string, public team: Team, public isPlayer = false) {
-    this.weapons = { rifle: new WeaponState(GUNS.ak47), pistol: new WeaponState(GUNS[DEFAULT_PISTOL[team]]) };
+    this.sidearm = DEFAULT_PISTOL[team];
+    this.weapons = { rifle: new WeaponState(GUNS.ak47), pistol: new WeaponState(GUNS[this.sidearm]), taser: new WeaponState(GUNS.taser) };
   }
 
   /** Put a gun in its slot (fresh ammo). */
@@ -90,6 +97,7 @@ export class Agent {
     const d = GUNS[gun];
     this.weapons[d.id] = new WeaponState(d);
     if (d.id === 'rifle') this.hasRifle = true;
+    if (d.id === 'taser') this.hasTaser = true;
   }
 
   get weapon() { return this.weapons[this.current]; }
@@ -111,9 +119,11 @@ export class Agent {
   /** Called when the agent dies: the loadout is lost. */
   loseLoadout() {
     this.hasRifle = false;
-    this.give(DEFAULT_PISTOL[this.team]);
+    this.hasTaser = false;
+    this.receipts = [];
+    this.give(this.sidearm);
     this.kit = false;
-    this.nades = { flash: 0, smoke: 0, he: 0, molotov: 0 };
+    this.nades = noNades();
     this.armor = 0;
     this.helmet = false;
   }
@@ -134,5 +144,7 @@ export class Agent {
     this.stamina = 0; this.duckSpeed = 8; this.tag = 1; this.landedT = 9;
     this.weapons.rifle.reset();
     this.weapons.pistol.reset();
+    this.weapons.taser.reset();
+    this.receipts = [];
   }
 }

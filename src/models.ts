@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { bakedLight } from './lighting';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { STAND_H, type Team } from './agent';
-import { GUN_FILES, models } from './assets';
-import { GUNS, type GunId } from './weapons';
+import { models } from './assets';
+import { GUNS, ONE_GRIP, type GunId } from './weapons';
 
 /**
  * Soldiers: Mixamo character and rifle animations, team-tinted with armbands, holding
@@ -36,8 +36,6 @@ export function worldGun(id: GunId): THREE.Group {
   g.traverse((o) => { o.castShadow = true; });
   return g;
 }
-
-const GUN_IDS = Object.keys(GUN_FILES) as GunId[];
 
 // ---------------------------------------------------------------------------
 // Animated soldier
@@ -181,32 +179,22 @@ function template(team: Team): Template {
   mixer.update(0.3);
   scene.updateMatrixWorld(true);
   const wp = (n: string) => bones[n].getWorldPosition(new THREE.Vector3());
-  const put = (bone: string, obj: THREE.Object3D) => {
-    obj.traverse((o) => (o.castShadow = true));
-    scene.add(obj);
-    obj.updateMatrixWorld(true);
-    bones[bone].attach(obj);
-  };
   // guns: grip in the right palm, barrel towards the left hand (rifle stance)
   const palmR = wp('RightHand').lerp(wp('RightHandMiddle1'), 0.55);
   const palmL = wp('LeftHand').lerp(wp('LeftHandMiddle1'), 0.55);
   const dir = palmL.clone().sub(palmR).normalize();
   const rot = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), dir, new THREE.Vector3(0, 1, 0)));
-  const pistols: THREE.Group[] = [];
-  for (const id of GUN_IDS) {
-    const holder = new THREE.Group();
-    holder.name = 'gun:' + id;
-    holder.add(gunModel(id));
-    const mz = new THREE.Object3D();
-    mz.name = 'muzzle';
-    mz.position.copy(models().guns[id].muzzle);
-    holder.add(mz);
-    holder.position.copy(palmR);
-    holder.quaternion.copy(rot);
-    holder.visible = id === 'ak47';
-    if (GUNS[id].id === 'pistol') pistols.push(holder);
-    else put('RightHand', holder);
-  }
+  // two anchors on the hand, one per stance; each soldier hangs only the gun they hold on one of them
+  const anchor = (name: string, p: THREE.Vector3, q: THREE.Quaternion) => {
+    const h = new THREE.Group();
+    h.name = name;
+    h.position.copy(p);
+    h.quaternion.copy(q);
+    scene.add(h);
+    h.updateMatrixWorld(true);
+    bones.RightHand.attach(h);
+  };
+  anchor('hold:rifle', palmR, rot);
   // pistols: posed in the two-handed pistol stance, barrel straight ahead (the model faces +Z)
   mixer.stopAllAction();
   for (const [b, [p, q]] of rest) { b.position.copy(p); b.quaternion.copy(q); }
@@ -216,11 +204,7 @@ function template(team: Team): Template {
   const gripR = wp('RightHand').lerp(wp('RightHandMiddle1'), 0.55);
   const fwd = new THREE.Vector3(0, -0.06, 1).normalize();
   const prot = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), fwd, new THREE.Vector3(0, 1, 0)));
-  for (const h of pistols) {
-    h.position.copy(gripR);
-    h.quaternion.copy(prot);
-    put('RightHand', h);
-  }
+  anchor('hold:pistol', gripR, prot);
   mixer.stopAllAction();
   mixer.uncacheRoot(scene);
   for (const [b, [p, q]] of rest) { b.position.copy(p); b.quaternion.copy(q); }
@@ -256,10 +240,19 @@ function swing(b: THREE.Bone, from: THREE.Vector3, to: THREE.Vector3) {
   b.quaternion.copy(_pq.invert().multiply(_wq));
 }
 
+/** Where a soldier's support hand goes: under the handguard, or round the firing hand on small guns. */
+function supportPoint(id: GunId) {
+  const { muzzle: m, hand } = models().guns[id];
+  if (GUNS[id].id !== 'rifle' || ONE_GRIP.has(id)) return new THREE.Vector3(-0.034, -0.035, -0.002);
+  return hand ? new THREE.Vector3(-0.012, hand.y - 0.03, Math.max(-0.34, hand.z)) : new THREE.Vector3(-0.012, m.y - 0.045, Math.max(-0.34, m.z * 0.48));
+}
+
 export class SoldierModel {
   root = new THREE.Group();
   muzzle!: THREE.Object3D;
-  private guns = {} as Record<GunId, THREE.Object3D>;
+  /** Guns this soldier has held so far; only the one in hand hangs on its anchor. */
+  private guns = {} as Partial<Record<GunId, THREE.Object3D>>;
+  private anchors = {} as Record<'rifle' | 'pistol', THREE.Object3D>;
   private shown: GunId = 'ak47';
   private mixer: THREE.AnimationMixer;
   private loco: Record<LocoId, THREE.AnimationAction>;
@@ -273,7 +266,6 @@ export class SoldierModel {
   private phase = Math.random();
   private arm: Record<'up' | 'fore' | 'hand' | 'mid', THREE.Bone> | null = null;
   private holdK = 1;
-  private near = {} as Record<GunId, THREE.Vector3>;
   private spine: THREE.Bone[] = [];
   private dead = false;
   private wasReloading = false;
@@ -295,7 +287,6 @@ export class SoldierModel {
         const base = m.material as THREE.MeshStandardMaterial;
         if (!done.has(base)) {
           const c = base.clone();
-          if (!SOLDIER_MATS.has(base)) { done.set(base, base); return; } // guns keep their own look
           c.color.multiply(new THREE.Color(...look.tint));
           soldierShader(c, look.band);
           SOLDIER_MATS.add(c);
@@ -310,7 +301,7 @@ export class SoldierModel {
     this.body = body;
     this.lift = LIFT[team];
     body.traverse((o) => {
-      if (o.name.startsWith('gun:')) this.guns[o.name.slice(4) as GunId] = o;
+      if (o.name.startsWith('hold:')) this.anchors[o.name.slice(5) as 'rifle' | 'pistol'] = o;
       if ((o as THREE.Bone).isBone && /^Spine[12]?$/.test(o.name)) this.spine.push(o as THREE.Bone);
     });
     // cull soldiers outside the view: bind-pose bounds, padded for animation
@@ -322,15 +313,10 @@ export class SoldierModel {
       m.computeBoundingSphere();
       m.boundingSphere!.radius *= 1.4;
     });
-    this.muzzle = this.guns.ak47.getObjectByName('muzzle')!;
+    this.muzzle = this.gun(this.shown).getObjectByName('muzzle')!;
     const bone = (n: string) => body.getObjectByName(n) as THREE.Bone | undefined;
     const up = bone('LeftArm'), fore = bone('LeftForeArm'), hand = bone('LeftHand'), mid = bone('LeftHandMiddle1');
     if (up && fore && hand && mid) this.arm = { up, fore, hand, mid };
-    for (const id of GUN_IDS) {
-      const mz = models().guns[id].muzzle;
-      // under the handguard about halfway to the muzzle; on pistols, round the firing hand
-      this.near[id] = GUNS[id].id === 'rifle' ? new THREE.Vector3(-0.012, mz.y - 0.045, Math.max(-0.34, mz.z * 0.48)) : new THREE.Vector3(-0.034, -0.035, -0.002);
-    }
     this.mixer = new THREE.AnimationMixer(body);
     const act = (c: THREE.AnimationClip) => {
       const a = this.mixer.clipAction(c);
@@ -356,6 +342,24 @@ export class SoldierModel {
     for (const set8 of [WALK, RUN, SNEAK]) for (const id of set8) this.loco[id].timeScale = 0; // driven by distance, see update()
     // desync so squads don't move in lockstep
     this.mixer.update(Math.random() * 2);
+  }
+
+  /** This soldier's copy of a gun, hung on its hand the first time it's needed. */
+  private gun(id: GunId) {
+    let h = this.guns[id];
+    if (!h) {
+      h = new THREE.Group();
+      h.add(gunModel(id));
+      h.traverse((o) => (o.castShadow = true));
+      const mz = new THREE.Object3D();
+      mz.name = 'muzzle';
+      mz.position.copy(models().guns[id].muzzle);
+      h.add(mz);
+      h.userData.support = supportPoint(id);
+      this.guns[id] = h;
+    }
+    if (!h.parent) this.anchors[GUNS[id].id === 'rifle' ? 'rifle' : 'pistol'].add(h);
+    return h;
   }
 
   reset() {
@@ -389,10 +393,9 @@ export class SoldierModel {
 
   update(dt: number, s: SoldierState) {
     if (s.weapon !== this.shown) {
-      this.guns[this.shown].visible = false;
+      this.gun(this.shown).removeFromParent();
       this.shown = s.weapon;
-      this.guns[this.shown].visible = true;
-      this.muzzle = this.guns[this.shown].getObjectByName('muzzle')!;
+      this.muzzle = this.gun(this.shown).getObjectByName('muzzle')!;
     }
     if (this.dead) {
       this.mixer.update(dt);
@@ -463,10 +466,10 @@ export class SoldierModel {
     this.wasReloading = s.reloading;
     const r = s.reloading ? 1 : 0;
     const boost = (w: number) => (w >= 0.999 ? 50 : w / (1 - w));
-    const pistol = GUNS[s.weapon].id === 'pistol';
+    const pistol = GUNS[s.weapon].id !== 'rifle';
     const gest = Object.values(this.gestures).some((a) => a.isRunning());
     // the throwing hand lets go of the gun for a moment
-    this.guns[this.shown].visible = !this.gestures.throw.isRunning();
+    this.gun(this.shown).visible = !this.gestures.throw.isRunning();
     set(this.reload, gest ? 0 : boost(r * 0.95));
     set(this.fire, gest || pistol ? 0 : boost((1 - r) * this.shootW * 0.9));
     set(this.pistolPose, gest || !pistol ? 0 : boost((1 - r * 0.7) * 0.95));
@@ -485,10 +488,10 @@ export class SoldierModel {
     this.holdK += ((on ? 1 : 0) - this.holdK) * Math.min(1, dt * 12);
     const a = this.arm;
     if (!a || this.holdK < 0.02) return;
-    const gun = this.guns[this.shown];
+    const gun = this.gun(this.shown);
     this.root.updateWorldMatrix(true, true);
     // where the palm belongs, in the gun's own space, and the wrist that puts it there
-    const tgt = gun.localToWorld(_t.copy(this.near[this.shown]));
+    const tgt = gun.localToWorld(_t.copy(gun.userData.support as THREE.Vector3));
     const S = _s.setFromMatrixPosition(a.up.matrixWorld), E = _e.setFromMatrixPosition(a.fore.matrixWorld), H = _h.setFromMatrixPosition(a.hand.matrixWorld);
     const palm = _p.setFromMatrixPosition(a.mid.matrixWorld).sub(H).multiplyScalar(0.62);
     const W = tgt.sub(palm).lerp(H, 1 - this.holdK);

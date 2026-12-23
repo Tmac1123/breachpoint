@@ -1,11 +1,11 @@
 # Credits
 
-All third-party art in Breachpoint is CC0 (public domain). Credit isn't required, but it's deserved.
+Third-party art in Breachpoint is CC0 (public domain) unless the table says otherwise. Credit isn't always required, but it's deserved.
 
 | File | What | Source | License |
 |---|---|---|---|
 | `public/models/soldier.glb` | Soldier character and rifle animations (idle, eight-way walk, run and crouch, jump, fire, reload, death), simplified and packed by `tools/mixamo-asset.mjs` | Mixamo (Adobe), [mixamo.com](https://www.mixamo.com) | Mixamo terms: royalty-free use in games; not for redistribution as standalone assets |
-| `public/models/gun_*.glb` (AK-47, SCAR-L, Glock 17, Beretta M92, Desert Eagle) | From the "Arsenal 128" gun pack; LOD0 (first person) and LOD2 (bots) with textures resized to 1024px / 256px WebP | RETROFLESHED, "Arsenal: 128 FREE 3D Guns" on itch.io | Free for commercial and personal games (royalty free, per the pack page and its LICENSE.txt) |
+| `public/models/gun_*.glb` (all 34 guns: pistols, SMGs, shotguns, machine guns, rifles, snipers) | From the "Arsenal 128" gun pack; LOD0 (first person) and LOD2 (bots) with textures resized to 1024px / 256px WebP. The suppressors and the taser are our own, built in code | RETROFLESHED, "Arsenal: 128 FREE 3D Guns" on itch.io | Free for commercial and personal games (royalty free, per the pack page and its LICENSE.txt) |
 | `public/models/acunit.glb`, `planter.glb`, `railplanter.glb` | AC unit and stone planters, "Downtown City MegaKit" | Quaternius | CC0 |
 | `public/models/lamp.glb` | Street lamp, "Low Poly Modular Street" | Quaternius | CC0 |
 | `public/models/tree.glb`, `bush.glb`, `grass.glb` | Tree, flowering bush, tall grass, "Stylized Nature MegaKit" | Quaternius | CC0 |
