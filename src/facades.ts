@@ -187,9 +187,11 @@ export class Dresser {
       if (R() < 0.55) this.run(f, 'sandDark', 0.07, f.base, 0.5 + R() * 0.3);
     }
     // a striped awning over some doors
+    let awning = false;
     if (door && !fort && !band && R() < 0.3 && this.open(f, mid - 1.6, 3) && this.open(f, mid + 1.6, 3)) {
       const g = new THREE.BoxGeometry(3, 0.04, 1.5); g.rotateX(0.35);
       this.place('awning', f, g, mid, 3.2, 0.72);
+      awning = true;
       this.gaps = this.gaps.filter((q) => q.f !== f || Math.abs(q.s - mid) > 2.4);
     }
     // corner stones on a few of the better houses
@@ -212,11 +214,11 @@ export class Dresser {
     // cracks and shot marks on the bare stretches
     for (const [a, b] of this.spans(f, 2)) for (let s = a + 1 + R() * 3; s < b - 1; s += 4 + R() * 6) {
       const q = R();
-      if (q < 0.4) this.mark(f, D.crack, s, 1.2 + R() * (f.h - 3), 1.6 + R(), 2 + R() * 1.5, R() < 0.5);
+      if (q < 0.4) this.mark(f, D.crack, s, 1.2 + R() * (f.h - 3), 1.3 + R() * 0.8, 1.5 + R(), R() < 0.5);
       else if (q < 0.55) this.mark(f, D.pocks, s, 1.2 + R() * 1.2, 1.1, 1.1);
     }
     // a timber gallery with a tin roof, overhead
-    if (f.floors > 1 && !band && R() < 0.36) this.gallery(f, R);
+    if (f.floors > 1 && !band && !awning && R() < 0.42) this.gallery(f, R);
     return true;
   }
 

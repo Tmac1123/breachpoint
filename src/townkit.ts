@@ -291,7 +291,7 @@ function markCell(g: Ctx, cell: number, R: () => number) {
       for (const x of [70, 200, 330]) { g.beginPath(); g.moveTo(x, 130); g.lineTo(x + 60, 130); g.lineTo(x + 140, 256); g.lineTo(x + 60, 382); g.lineTo(x, 382); g.lineTo(x + 80, 256); g.fill(); }
       return wear(g, R, 460, 10);
     }
-    case D.crack: { g.strokeStyle = rgb(60, 50, 44, 0.6); crackLine(g, R, 40, 60, 0.7, 640, 2.4); g.strokeStyle = rgb(244, 236, 222, 0.22); return; }
+    case D.crack: { g.strokeStyle = rgb(66, 56, 48, 0.42); crackLine(g, R, 40, 60, 0.7, 640, 2.4); g.strokeStyle = rgb(244, 236, 222, 0.22); return; }
     case D.web: { g.strokeStyle = rgb(44, 38, 32, 0.7); for (let i = 0; i < 6; i++) crackLine(g, R, 256, 256, i * 1.05 + R(), 230, 2.8); return feather(g, 0.7); }
     case D.slabs: {
       // broken flagstones coming through the dirt

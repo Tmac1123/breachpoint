@@ -22,11 +22,12 @@ export interface PropCtx {
 interface Place { x: number; y: number; z: number; ry?: number; s?: number }
 
 const instMats = new WeakMap<THREE.Material, THREE.Material>();
-function instMat(m: THREE.Material, plant: boolean) {
+function instMat(m: THREE.Material, plant: boolean, car = false) {
   let c = instMats.get(m);
   if (!c) {
     instMats.set(m, (c = m.clone()));
     // leaves and bark dusty and sun-dried, not garden green
+    if (car) { weather(c as THREE.MeshStandardMaterial, { base: 0.5, streaks: 0.3, blotch: 1, mute: 0.35 }); (c as THREE.MeshStandardMaterial).color.multiplyScalar(0.72); }
     if (plant) weather(c as THREE.MeshStandardMaterial, { base: 0, streaks: 0, blotch: 0.3, mute: 0.5 });
   }
   return c;
@@ -54,7 +55,7 @@ function instanced(id: PropId, places: Place[], root: THREE.Object3D, shadow = t
     geo.applyMatrix4(mesh.matrixWorld);
     // its own copy of the material: sharing one between instanced and plain meshes makes three
     // rebuild the shader parameters every frame as it flips between the two program variants
-    const inst = new THREE.InstancedMesh(geo, Array.isArray(mesh.material) ? mesh.material.map((o) => instMat(o, PLANTS.has(id))) : instMat(mesh.material, PLANTS.has(id)), places.length);
+    const inst = new THREE.InstancedMesh(geo, Array.isArray(mesh.material) ? mesh.material.map((o) => instMat(o, PLANTS.has(id), id.startsWith('car'))) : instMat(mesh.material, PLANTS.has(id), id.startsWith('car')), places.length);
     places.forEach((pl, i) => {
       q.setFromAxisAngle(up, pl.ry ?? 0);
       m.compose(p.set(pl.x, pl.y, pl.z), q, s.setScalar(pl.s ?? 1));

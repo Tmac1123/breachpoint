@@ -582,7 +582,18 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     if (b.max.y > 3.3 && (b.max.x - b.min.x) * (b.max.z - b.min.z) > 9) phys.clips.push({ min: new THREE.Vector3(b.min.x, b.max.y - 0.3, b.min.z), max: new THREE.Vector3(b.max.x, 60, b.max.z) });
   }
   bakeLight(phys, MAP, SUN_DIR, new THREE.Color(0.62, 0.47, 0.31));
-  return { group: root, world: phys, nav: new NavGrid(phys), materials: used, tick, facades };
+  const nav = new NavGrid(phys);
+  // nobody starts a round inside a crate: a spawn point too close to anything moves to the nearest clear spot
+  for (const list of [def.spawns.attack, def.spawns.defend]) for (const p of list) {
+    if (!phys.overlap(p[0], 0.1, p[1], 0.5, 1.5)) continue;
+    let best: [number, number] | null = null, bd = Infinity;
+    for (let dx = -4; dx <= 4; dx += 0.5) for (let dz = -4; dz <= 4; dz += 0.5) {
+      const x = p[0] + dx, z = p[1] + dz, d = Math.hypot(dx, dz);
+      if (d < bd && nav.freeAt(x, z) && !phys.overlap(x, 0.1, z, 0.5, 1.5) && !list.some((q) => q !== p && Math.hypot(q[0] - x, q[1] - z) < 1.2)) { bd = d; best = [x, z]; }
+    }
+    if (best) [p[0], p[1]] = best;
+  }
+  return { group: root, world: phys, nav, materials: used, tick, facades };
 }
 
 /** Everything but glass and water becomes matt, and everything reads the baked light. */
@@ -722,20 +733,39 @@ export class NavGrid {
     return [i, j];
   }
 
+  /** The clear cell whose middle is closest to a point. Going by cell order instead could pick one on the far side of a corner. */
+  private nearestTo(x: number, z: number): [number, number] {
+    const [i, j] = this.toCell(x, z);
+    if (this.free(i, j)) return [i, j];
+    let best: [number, number] | null = null, bd = Infinity;
+    for (let r = 1; r < 6 && !best; r++)
+      for (let dj = -r; dj <= r; dj++)
+        for (let di = -r; di <= r; di++) {
+          if (!this.free(i + di, j + dj)) continue;
+          const d = (MAP.minX + i + di + 0.5 - x) ** 2 + (MAP.minZ + j + dj + 0.5 - z) ** 2;
+          if (d < bd) { bd = d; best = [i + di, j + dj]; }
+        }
+    return best ?? [i, j];
+  }
+
   /** Walkable straight line between two cells (grid supercover sample). */
   walkLine(a: THREE.Vector3, b: THREE.Vector3): boolean {
     const dx = b.x - a.x, dz = b.z - a.z;
     const steps = Math.ceil(Math.hypot(dx, dz) / 0.35);
-    for (let s = 1; s < steps; s++) {
+    let [pi, pj] = this.toCell(a.x, a.z);
+    for (let s = 1; s <= steps; s++) {
       const [i, j] = this.toCell(a.x + (dx * s) / steps, a.z + (dz * s) / steps);
-      if (!this.free(i, j)) return false;
+      if (s < steps && !this.free(i, j)) return false;
+      // two blocks that touch corner to corner leave no gap a body fits through
+      if (i !== pi && j !== pj && (!this.free(pi, j) || !this.free(i, pj))) return false;
+      pi = i; pj = j;
     }
     return true;
   }
 
   findPath(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3[] {
-    const [si, sj] = this.nearestFree(...this.toCell(from.x, from.z));
-    const [ti, tj] = this.nearestFree(...this.toCell(to.x, to.z));
+    const [si, sj] = this.nearestTo(from.x, from.z);
+    const [ti, tj] = this.nearestTo(to.x, to.z);
     const W = this.w, N = W * this.h;
     const start = sj * W + si, goal = tj * W + ti;
     const g = new Float32Array(N).fill(Infinity);
