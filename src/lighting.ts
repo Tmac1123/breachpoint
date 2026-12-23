@@ -137,7 +137,7 @@ const CELL = 0.5;
  */
 export function bakeLight(world: World, b: { minX: number; maxX: number; minZ: number; maxZ: number }, sun: THREE.Vector3, bounce: THREE.Color) {
   const pad = 4, top = 13;
-  const x0 = b.minX - pad, z0 = b.minZ - pad, y0 = -0.5;
+  const x0 = b.minX - pad, z0 = b.minZ - pad, y0 = world.bottom - 0.5;
   const nx = Math.ceil((b.maxX - b.minX + pad * 2) / CELL), nz = Math.ceil((b.maxZ - b.minZ + pad * 2) / CELL), ny = Math.ceil((top - y0) / CELL);
   const n = nx * ny * nz, sx = 1, sy = nx, sz = nx * ny;
   const solid = new Uint8Array(n);

@@ -126,3 +126,87 @@ export function archGeometry(three: typeof import('three'), x: number, z: number
   g.translate(x, 0, z);
   return g;
 }
+
+export interface Rect { x0: number; z0: number; x1: number; z1: number }
+export interface Stair extends Rect { /** Which way is down. */ dx: number; dz: number }
+/** A wall between the sunken ground and the street above: along x or z, facing `out`. */
+export interface Bank { axis: 'x' | 'z'; at: number; a0: number; a1: number; out: 1 | -1; /** A street runs along the top, so it has a parapet. */ street: boolean; wet: boolean }
+
+/**
+ * Ground on two levels. Street level is y = 0; these cells lie `depth` below it:
+ *   l  towpath    w  shallow water (a little lower still)    B, R  given as extra `sunken` characters
+ *   s  stairs down from the street, running the length of the block of cells
+ */
+export interface Terrain {
+  depth: number;
+  water: number;
+  high: Rect[]; low: Rect[]; wet: Rect[]; stairs: Stair[]; banks: Bank[];
+  floorAt(x: number, z: number): number;
+  isWet(x: number, z: number): boolean;
+}
+
+export function terrain(g: Grid, depth: number, sunken: string, wade = 0.35): Terrain {
+  const { rows } = g, W = rows[0].length, H = rows.length;
+  const ch = (c: number, r: number) => (r < 1 || c < 1 || r >= H - 1 || c >= W - 1 ? '#' : rows[r][c]);
+  const kind = (c: number, r: number) => { const k = ch(c, r); return k === 'w' ? 'w' : k === 's' ? 's' : k === 'l' || sunken.includes(k) ? 'l' : 'h'; };
+  const X = (c: number) => g.x0 + (c - 1) * CELL, Z = (r: number) => g.z0 - (r - 1) * CELL;
+  /** Rectangles covering every cell of one kind, the outer ring included. */
+  const cover = (want: string) => {
+    const used = new Set<number>(), out: { c: number; r: number; w: number; h: number }[] = [];
+    const ok = (c: number, r: number) => c < W && r < H && !used.has(r * W + c) && kind(c, r) === want;
+    for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+      if (!ok(c, r)) continue;
+      let w = 1, h = 1;
+      while (ok(c + w, r)) w++;
+      while (Array.from({ length: w }, (_, k) => ok(c + k, r + h)).every(Boolean)) h++;
+      for (let j = 0; j < h; j++) for (let k = 0; k < w; k++) used.add((r + j) * W + c + k);
+      out.push({ c, r, w, h });
+    }
+    return out;
+  };
+  const toRect = (q: { c: number; r: number; w: number; h: number }): Rect => ({ x0: X(q.c), x1: X(q.c + q.w), z0: Z(q.r + q.h), z1: Z(q.r) });
+  const stairs: Stair[] = cover('s').map((q) => {
+    // down runs from an open street cell to a sunken one on the opposite side
+    const top = (c: number, r: number) => kind(c, r) === 'h' && ch(c, r) !== '#', low = (c: number, r: number) => kind(c, r) === 'l';
+    for (const [dx, dz, a, b] of [
+      [0, -1, [q.c, q.r - 1], [q.c, q.r + q.h]], [0, 1, [q.c, q.r + q.h], [q.c, q.r - 1]],
+      [1, 0, [q.c - 1, q.r], [q.c + q.w, q.r]], [-1, 0, [q.c + q.w, q.r], [q.c - 1, q.r]],
+    ] as [number, number, [number, number], [number, number]][]) if (top(...a) && low(...b)) return { ...toRect(q), dx, dz };
+    throw new Error(`stairs at ${q.c},${q.r} lead nowhere`);
+  });
+  const banks: Bank[] = [];
+  for (const [axis, dc, dr] of [['x', 1, 0], ['x', -1, 0], ['z', 0, 1], ['z', 0, -1]] as ['x' | 'z', number, number][]) {
+    const [N, M] = axis === 'x' ? [W, H] : [H, W];
+    for (let i = 0; i < N; i++) {
+      let run: Bank | null = null;
+      for (let j = 0; j < M; j++) {
+        const [c, r] = axis === 'x' ? [i, j] : [j, i], here = kind(c, r), over = kind(c + dc, r + dr);
+        const st = here === 's' ? stairs.find((s) => X(c) >= s.x0 && X(c) < s.x1 && Z(r) <= s.z1 && Z(r) > s.z0) : null;
+        // no wall across the top of a staircase
+        const wall = here !== 'h' && over === 'h' && !(st && st.dx === -dc && st.dz === dr);
+        const street = wall && ch(c + dc, r + dr) !== '#';
+        if (!wall || (run && (run.street !== street || run.wet !== (here === 'w')))) run = null;
+        if (!wall) continue;
+        const out = (axis === 'x' ? -dc : dr) as 1 | -1;
+        const at = axis === 'x' ? X(c + (dc > 0 ? 1 : 0)) : Z(r + (dr > 0 ? 1 : 0));
+        const [a0, a1] = axis === 'x' ? [Z(r + 1), Z(r)] : [X(c), X(c + 1)];
+        if (run) { run.a0 = Math.min(run.a0, a0); run.a1 = Math.max(run.a1, a1); } else banks.push((run = { axis, at, a0, a1, out, street, wet: here === 'w' }));
+      }
+    }
+  }
+  const cell = (x: number, z: number): [number, number] => [Math.floor((x - g.x0) / CELL) + 1, Math.floor((g.z0 - z) / CELL) + 1];
+  return {
+    depth, water: -depth - 0.12, stairs, banks,
+    high: cover('h').map(toRect), low: cover('l').map(toRect), wet: cover('w').map(toRect),
+    isWet: (x, z) => kind(...cell(x, z)) === 'w',
+    floorAt(x, z) {
+      const k = kind(...cell(x, z));
+      if (k === 'h') return 0;
+      if (k === 'l') return -depth;
+      if (k === 'w') return -depth - wade;
+      const s = stairs.find((q) => x >= q.x0 && x <= q.x1 && z >= q.z0 && z <= q.z1)!;
+      const t = s.dx ? (s.dx > 0 ? x - s.x0 : s.x1 - x) / (s.x1 - s.x0) : (s.dz > 0 ? z - s.z0 : s.z1 - z) / (s.z1 - s.z0);
+      return -depth * Math.min(1, Math.max(0, t));
+    },
+  };
+}

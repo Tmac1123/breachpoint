@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Agent } from './agent';
 import type { Bot, Objective } from './bot';
-import { HOLDS, LANES, NavGrid, SITES, SPAWNS, type Site } from './map';
+import { floorAt, HOLDS, LANES, NavGrid, SITES, SPAWNS, type Site } from './map';
 import type { World } from './physics';
 
 /**
@@ -196,14 +196,15 @@ export class Tactics {
   private watch(at: { x: number; z: number }, minR: number, maxR: number) {
     const { nav, world } = this.v;
     let best = { x: at.x, z: at.z, lx: at.x, lz: at.z }, bs = -Infinity;
-    _f.set(at.x, 1.2, at.z);
+    _f.set(at.x, floorAt(at.x, at.z) + 1.2, at.z);
     for (let i = 0; i < 48; i++) {
       const a = Math.random() * Math.PI * 2, r = minR + Math.random() * (maxR - minR), x = at.x + Math.cos(a) * r, z = at.z + Math.sin(a) * r;
       if (!nav.freeAt(x, z)) continue;
-      _e.set(x, 2.1, z);
+      const y = floorAt(x, z);
+      _e.set(x, y + 2.1, z);
       if (!this.v.clear(_e, _f)) continue;
       let open = 0, wall = 99, far = 0, lx = at.x, lz = at.z;
-      _e.y = 1.5;
+      _e.y = y + 1.5;
       for (let k = 0; k < 10; k++) {
         const q = (k / 10) * Math.PI * 2, d = Math.min(26, world.ray(_e, _dir.set(Math.cos(q), 0, Math.sin(q)), 26));
         open += d; wall = Math.min(wall, d);
@@ -222,7 +223,8 @@ export class Tactics {
     for (let r = 1.2; r <= maxR; r += 1.3) for (let i = 0; i < 9; i++) {
       const a = off + (i / 9) * Math.PI * 2, x = b.pos.x + Math.cos(a) * r, z = b.pos.z + Math.sin(a) * r;
       if (!nav.freeAt(x, z) || !nav.walkLine(b.pos, _f.set(x, 0, z))) continue;
-      if (!this.v.clear(threat, _f.set(x, 1.5, z)) && !this.v.clear(threat, _f.set(x, 2.2, z))) return { x, z };
+      const y = floorAt(x, z);
+      if (!this.v.clear(threat, _f.set(x, y + 1.5, z)) && !this.v.clear(threat, _f.set(x, y + 2.2, z))) return { x, z };
     }
     return null;
   }

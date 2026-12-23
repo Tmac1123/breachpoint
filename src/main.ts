@@ -5,10 +5,10 @@ import { KNIFE_SKINS, type KnifeSkin } from './skins';
 import { Sfx } from './audio';
 import { Ambient } from './ambient';
 import { Effects } from './effects';
-import { Graphics, Quality } from './graphics';
+import { Graphics, LOOK, Quality } from './graphics';
 import { Hud } from './hud';
 import { Input } from './input';
-import { applySurfaces, buildMap, BuiltMap, MAPS } from './map';
+import { applySurfaces, buildMap, BuiltMap, floorAt, MAPS } from './map';
 import { drawPlan, nextTip } from './ui';
 import { loadSurfaces, type SurfaceSet } from './textures';
 import { loadModels } from './assets';
@@ -234,7 +234,8 @@ function prepareWorld(): Promise<void> {
       map = buildMap(mapDef(), surfaces, gfx.preset.extra);
       builtId = mapDef().id;
       scene.add(map.group);
-      gfx.fitSun(mapDef().bounds);
+      gfx.fitSun(mapDef().bounds, map.world.bottom);
+      gfx.applyLook({ ...LOOK, ...mapDef().look });
       fx ??= new Effects(scene);
       ambient = new Ambient(scene, mapDef(), map.world, map.facades, fx.particles, sfx);
       hud = new Hud(map.world.boxes);
@@ -316,19 +317,19 @@ function menuShots(def: MapDef): [[number, number], [number, number]][] {
   for (const l of def.lanes) {
     if (!map) break;
     const to = l[l.length - 1];
-    tgt.set(to[0], 3.4, to[1]);
+    tgt.set(to[0], floorAt(to[0], to[1]) + 3.4, to[1]);
     // farthest open spot with a clear view of the site, preferring wide streets over alleys
     let best: [number, number] | null = null, bestScore = -1;
     const side = new THREE.Vector3();
     const room = (x: number, z: number, sx: number, sz: number) => {
       let r = 0;
-      while (r < 8 && map!.world.clear(eye.set(x, 2.4, z), side.set(x + sx * (r + 1), 2.4, z + sz * (r + 1)))) r++;
+      while (r < 8 && map!.world.clear(eye.set(x, floorAt(x, z) + 2.4, z), side.set(x + sx * (r + 1), floorAt(x, z) + 2.4, z + sz * (r + 1)))) r++;
       return r;
     };
     const roomy = (x: number, z: number) => {
       for (let a = 0; a < 8; a++) {
         const ang = a * Math.PI / 4;
-        if (!map!.world.clear(eye.set(x, 2.4, z), side.set(x + Math.cos(ang) * 2.5, 2.4, z + Math.sin(ang) * 2.5))) return false;
+        if (!map!.world.clear(eye.set(x, floorAt(x, z) + 2.4, z), side.set(x + Math.cos(ang) * 2.5, floorAt(x, z) + 2.4, z + Math.sin(ang) * 2.5))) return false;
       }
       return true;
     };
@@ -703,8 +704,8 @@ function frame() {
     const e = k * k * (3 - 2 * k) * 0.35 + k * 0.65;
     // short push-in (at most 3 units) so the camera never drifts into crates or awnings
     const dl = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1, push = Math.min(3, dl * 0.2) * e / dl;
-    menuCam.position.set(from[0] + (to[0] - from[0]) * push, 2.3 + e * 0.25, from[1] + (to[1] - from[1]) * push);
-    menuCam.lookAt(to[0], 1.6, to[1]);
+    menuCam.position.set(from[0] + (to[0] - from[0]) * push, floorAt(from[0], from[1]) + 2.3 + e * 0.25, from[1] + (to[1] - from[1]) * push);
+    menuCam.lookAt(to[0], floorAt(to[0], to[1]) + 1.6, to[1]);
     menuCam.updateMatrixWorld();
     // fade through black between shots
     const fade = Math.min(1, Math.min(k, 1 - k) * SHOT / 0.6);

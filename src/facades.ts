@@ -119,8 +119,10 @@ export class Dresser {
     let door = false;
     for (let f2 = 0; f2 < f.floors; f2++) for (let s = f.a0 + 2.2; s < f.a1 - 1.5; s += 3.4) {
       const y = f2 * fh + fh * 0.32;
+      const [px, pz] = f.axis === 'z' ? [s, f.face + f.out] : [f.face + f.out, s];
+      const hang = (this.def.terrain?.floorAt(px, pz) ?? 0) < -1; // nothing to stand on out there: windows only
       if (!this.open(f, s, y + 0.6) || !this.open(f, s - 1.1, y + 0.6) || !this.open(f, s + 1.1, y + 0.6)) continue;
-      if (f2 === 0) {
+      if (f2 === 0 && !hang) {
         if (this.open(f, s + 1.7, 1) && s + 2.6 < f.a1) this.gaps.push({ f, s: s + 1.7, w: 1.5 });
         if (!door && Math.abs(s - mid) < 1.8) {
           door = true;

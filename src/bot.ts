@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Agent, RADIUS, Team } from './agent';
-import { HOLDS, LANES, NavGrid } from './map';
+import { floorAt, HOLDS, LANES, NavGrid } from './map';
 import { World } from './physics';
 import { buildSoldier, SoldierModel, type SoldierState } from './models';
 import type { NadeId } from './economy';
@@ -219,7 +219,7 @@ export class Bot extends Agent {
 
   private setGoal(x: number, z: number, ctx: BotCtx) {
     if (this.goal && Math.abs(this.goal.x - x) < 0.5 && Math.abs(this.goal.z - z) < 0.5 && this.repath > 0) return;
-    this.goal = new THREE.Vector3(x, 0, z);
+    this.goal = new THREE.Vector3(x, floorAt(x, z), z);
     this.path = ctx.nav.findPath(this.pos, this.goal);
     this.pathIdx = 0;
     this.repath = 2 + Math.random();

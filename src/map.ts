@@ -14,12 +14,15 @@ import { STAND_H } from './agent';
 
 import { SUNHOLD } from './maps/sunhold';
 import { CISTERN } from './maps/cistern';
+import { MILLRACE } from './maps/millrace';
 import { TIDEMARK } from './maps/tidemark';
+import { parkSurface, type ParkSurface } from './parkkit';
 import type { Facade, Kit, MapDef, MatKey, Site } from './maps/types';
+import type { Rect, Terrain } from './maps/grid';
 export type { Site, MapDef } from './maps/types';
 
 /** Every playable map, in menu order. */
-export const MAPS: MapDef[] = [SUNHOLD, TIDEMARK, CISTERN];
+export const MAPS: MapDef[] = [SUNHOLD, TIDEMARK, MILLRACE, CISTERN];
 
 /**
  * Cover (crates, low walls, containers, stalls) was laid out for 2.3 m soldiers; it grows with them,
@@ -50,6 +53,9 @@ export function setMap(def: MapDef) {
   LANES = def.lanes;
   HOLDS = def.holds;
 }
+
+/** How high the ground is at a point: 0 at street level, negative down by a canal. */
+export const floorAt = (x: number, z: number) => CURRENT.terrain?.floorAt(x, z) ?? 0;
 
 /** BoxGeometry with UVs scaled to world size so textures tile at a constant density (0 keeps 0..1 per face). */
 function tiledBox(w: number, h: number, d: number, texScale: number): THREE.BufferGeometry {
@@ -160,7 +166,7 @@ function rippleNormals(size = 256) {
   return t;
 }
 
-const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 7, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, window: 0, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2, asphalt: 3, paintRed: 1, paintWhite: 1, grey: 4, ochre: 4, band: 4, mud: 4, kit: 0, mark: 0 };
+const TEX_SCALE: Record<MatKey, number> = { sand: 2.4, sandDark: 2.4, cream: 4, red: 4, floor: 7, crate: 0, shutter: 0, door: 0, metal: 1, awning: 2, glass: 1, window: 0, iron: 1, beam: 1, lamp: 1, pot: 1, leaf: 1, bulb: 1, awningB: 2, awningG: 2, water: 8, white: 4, blueDoor: 0, tile: 1.2, bricks: 2, ashlar: 2.4, slate: 2.2, grass: 5, gravel: 3, bed: 4, asphalt: 3, paintRed: 1, paintWhite: 1, grey: 4, ochre: 4, band: 4, mud: 4, kit: 0, mark: 0 };
 
 /** Painted walls all share one material: their colours ride along in the geometry. */
 function paintGeo(m: MatKey, g: THREE.BufferGeometry) {
@@ -197,6 +203,8 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     (used[k] ??= []).push(m);
     return m;
   };
+  // surfaces only some maps use are drawn when one first needs them
+  const park = (k: ParkSurface, o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ ...(def.terrain ? parkSurface(k) : {}), roughness: 0.95, ...o });
   const win = windowTextures();
   const wall = texMat('cream');
   const mats: Record<MatKey, THREE.MeshStandardMaterial> = {
@@ -217,6 +225,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     mark: new THREE.MeshStandardMaterial({ map: markSheet(), roughness: 0.95, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     blueDoor: texMat('door', { color: 0x6f9fe0 }),
     tile: texMat('red', { color: 0xd98a5f }),
+    bricks: park('bricks'), ashlar: park('ashlar'), slate: park('slate'), grass: park('grass'), gravel: park('gravel'), bed: park('bed'),
     asphalt: texMat('sandDark', { color: new THREE.Color(0.5, 0.5, 0.52) }),
     paintRed: texMat('cream', { color: new THREE.Color(0.62, 0.2, 0.16) }),
     paintWhite: texMat('cream', { color: new THREE.Color(0.86, 0.85, 0.82) }),
@@ -246,6 +255,15 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   mats.floor.normalScale.set(0.35, 0.35);
   weather(mats.floor, { ground: true, blotch: 0.7, dust: def.dust ?? 0.6 });
   weather(mats.asphalt, { ground: true, blotch: 0.9 });
+  if (def.terrain) {
+    weather(mats.bricks, { base: 0.35, streaks: 0.35, blotch: 1 });
+    weather(mats.ashlar, { base: 0, streaks: 0.4, blotch: 1 });
+    weather(mats.slate, { base: 0, streaks: 0, blotch: 0.8 });
+    weather(mats.grass, { ground: true, blotch: 1 });
+    weather(mats.gravel, { ground: true, blotch: 0.8 });
+    weather(mats.bed, { ground: true, blotch: 0.8 });
+    mats.water.color.set(0x2c3222); mats.water.opacity = 0.72; mats.water.roughness = 0.16; mats.water.normalScale.set(0.13, 0.13);
+  }
   weather(mats.paintRed, { base: 0.5, blotch: 0.8 });
   weather(mats.paintWhite, { base: 0.5, blotch: 0.8 });
   // water: two ripple layers drifting in different directions read as a moving sea
@@ -254,9 +272,12 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   mats.water.normalScale.set(0.6, 0.6);
   ripple.repeat.set(60, 24);
   let waterT = 0;
+  const spinners: { o: THREE.Object3D; v: number }[] = [];
   const tick = (dt: number) => {
     waterT += dt;
-    ripple.offset.set(waterT * 0.012, waterT * 0.007);
+    for (const s of spinners) s.o.rotation.x += s.v * dt;
+    // the sea drifts; a canal runs one way
+    if (def.terrain) ripple.offset.set(-waterT * 0.05, waterT * 0.004); else ripple.offset.set(waterT * 0.012, waterT * 0.007);
   };
 
   const buckets = new Map<MatKey, THREE.BufferGeometry[]>();
@@ -321,15 +342,25 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
 
   // ---- ground and sidewalks
   const fw = MAP.maxX - MAP.minX + 2, fd = MAP.maxZ - MAP.minZ + 2;
-  const floorGeo = new THREE.PlaneGeometry(fw, fd);
-  floorGeo.rotateX(-Math.PI / 2);
-  const fuv = floorGeo.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < fuv.count; i++) fuv.setXY(i, fuv.getX(i) * fw / TEX_SCALE.floor, fuv.getY(i) * fd / TEX_SCALE.floor);
-  const floor = new THREE.Mesh(floorGeo, mats.floor);
-  floor.receiveShadow = true;
-  root.add(floor);
-  phys.add(new THREE.Vector3(MAP.minX - 5, -2, MAP.minZ - 5), new THREE.Vector3(MAP.maxX + 5, 0, MAP.maxZ + 5));
-  for (const side of def.harbor ? [1] : [1, -1]) {
+  /** A flat piece of ground, textured by where it lies so neighbours join up. */
+  const ground = (m: MatKey, r: Rect, y: number, sx = TEX_SCALE[m], sz = sx) => {
+    const g = new THREE.PlaneGeometry(r.x1 - r.x0, r.z1 - r.z0).rotateX(-Math.PI / 2).translate((r.x0 + r.x1) / 2, y, (r.z0 + r.z1) / 2);
+    const p = g.attributes.position, uv = g.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) / sx, -p.getZ(i) / sz);
+    push(m, g);
+  };
+  if (def.terrain) buildTerrain(def.terrain, phys, ground, box);
+  else {
+    const floorGeo = new THREE.PlaneGeometry(fw, fd);
+    floorGeo.rotateX(-Math.PI / 2);
+    const fuv = floorGeo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < fuv.count; i++) fuv.setXY(i, fuv.getX(i) * fw / TEX_SCALE.floor, fuv.getY(i) * fd / TEX_SCALE.floor);
+    const floor = new THREE.Mesh(floorGeo, mats.floor);
+    floor.receiveShadow = true;
+    root.add(floor);
+    phys.add(new THREE.Vector3(MAP.minX - 5, -2, MAP.minZ - 5), new THREE.Vector3(MAP.maxX + 5, 0, MAP.maxZ + 5));
+  }
+  for (const side of def.harbor || def.terrain ? [1] : [1, -1]) {
     const z0 = side > 0 ? MAP.maxZ - SIDEWALK : MAP.minZ;
     box('floor', MAP.minX, 0, z0, MAP.maxX - MAP.minX, CURB_H, SIDEWALK);
     box('sandDark', MAP.minX, 0, side > 0 ? z0 - 0.2 : z0 + SIDEWALK, MAP.maxX - MAP.minX, CURB_H + 0.02, 0.2);
@@ -350,6 +381,31 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
       }
     }
   }
+
+  /** A pitched slate roof with brick gable ends over a block, ridge along its longer side. */
+  const pitched = (x0: number, z0: number, x1: number, z1: number, y: number, wall: MatKey) => {
+    const w = x1 - x0, d = z1 - z0, along = w >= d, span = (along ? d : w) / 2, L = along ? w : d, H = Math.min(3.4, span * 0.75), e = 0.3;
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, slope = Math.hypot(span, H), k = (span + e) / span, a = Math.atan2(H, span);
+    const put3 = (m: MatKey, g: THREE.BufferGeometry) => { if (!along) g.rotateY(Math.PI / 2); g.translate(cx, y, cz); push(m, g); };
+    for (const s of [1, -1]) {
+      const f = new THREE.BoxGeometry(L + 0.3, 0.1, slope * k), fu = f.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < fu.count; i++) fu.setXY(i, fu.getX(i) * L / TEX_SCALE.slate, fu.getY(i) * slope / TEX_SCALE.slate);
+      f.translate(0, 0, s * slope * k / 2).rotateX(s * a).translate(0, H, 0);
+      put3('slate', f);
+      const t = new THREE.Shape([new THREE.Vector2(-span, 0), new THREE.Vector2(span, 0), new THREE.Vector2(0, H)]);
+      const tri = new THREE.ShapeGeometry(t), tu = tri.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < tu.count; i++) tu.setXY(i, tu.getX(i) / (TEX_SCALE[wall] || 2), tu.getY(i) / (TEX_SCALE[wall] || 2));
+      tri.rotateY(s * Math.PI / 2).translate(s * L / 2, 0, 0);
+      put3(wall, tri);
+    }
+    // a chimney or two through the ridge
+    const R = rng(Math.round(x0 * 7 + z0 * 13) + 900);
+    for (let i = 0, n = L > 11 ? 2 : 1; i < n; i++) {
+      const o = (i ? 1 : -1) * L * (0.22 + R() * 0.2), [px, pz] = along ? [cx + o, cz] : [cx, cz + o];
+      boxC('bricks', px, y + H + 0.3, pz, 0.9, 1.9, 0.7); boxC('ashlar', px, y + H + 1.28, pz, 1.06, 0.12, 0.86);
+      for (const q of [-0.22, 0.22]) cyl('pot', px + q, y + H + 1.3, pz, 0.12, 0.42, 8);
+    }
+  };
 
   // ---- map blocks
   let k = 0;
@@ -379,7 +435,8 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
         if (long) box(m, c0, 0, Math.min(face, back), seg, h, depth);
         else box(m, Math.min(face, back), 0, c0, depth, h, seg);
         // parapet
-        if (long) box(m, c0, h, out > 0 ? face - 0.25 : face, seg, 0.7, 0.25);
+        if (def.terrain) { if (long) pitched(c0, Math.min(face, back), c0 + seg, Math.max(face, back), h, m); else pitched(Math.min(face, back), c0, Math.max(face, back), c0 + seg, h, m); }
+        else if (long) box(m, c0, h, out > 0 ? face - 0.25 : face, seg, 0.7, 0.25);
         else box(m, out > 0 ? face - 0.25 : face, h, c0, 0.25, 0.7, seg);
         dressFacade({ axis: long ? 'z' : 'x', face, out, a0: c0, a1: c0 + seg, base, h, m, floors }, k);
         s += seg;
@@ -406,10 +463,13 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
       const m = houseMats[(k + (b.c ?? 0)) % houseMats.length];
       const floors = b.h >= 7 ? 2 : 1;
       box(m, b.x - b.w / 2, 0, b.z - b.d / 2, b.w, b.h, b.d);
-      box(m, b.x - b.w / 2, b.h, b.z - b.d / 2, b.w, 0.6, 0.25);
-      box(m, b.x - b.w / 2, b.h, b.z + b.d / 2 - 0.25, b.w, 0.6, 0.25);
-      for (const px of [b.x - b.w / 2, b.x + b.w / 2 - 0.25]) box(m, px, b.h, b.z - b.d / 2 + 0.25, 0.25, 0.6, b.d - 0.5);
-      boxC('tile', b.x, b.h + 0.05, b.z, b.w - 0.6, 0.1, b.d - 0.6);
+      if (def.terrain) pitched(b.x - b.w / 2, b.z - b.d / 2, b.x + b.w / 2, b.z + b.d / 2, b.h, m);
+      else {
+        box(m, b.x - b.w / 2, b.h, b.z - b.d / 2, b.w, 0.6, 0.25);
+        box(m, b.x - b.w / 2, b.h, b.z + b.d / 2 - 0.25, b.w, 0.6, 0.25);
+        for (const px of [b.x - b.w / 2, b.x + b.w / 2 - 0.25]) box(m, px, b.h, b.z - b.d / 2 + 0.25, 0.25, 0.6, b.d - 0.5);
+        boxC('tile', b.x, b.h + 0.05, b.z, b.w - 0.6, 0.1, b.d - 0.6);
+      }
       const sides: Facade[] = [
         { axis: 'z', face: b.z + b.d / 2, out: 1, a0: b.x - b.w / 2, a1: b.x + b.w / 2, base: 0, h: b.h, m, floors },
         { axis: 'z', face: b.z - b.d / 2, out: -1, a0: b.x - b.w / 2, a1: b.x + b.w / 2, base: 0, h: b.h, m, floors },
@@ -446,7 +506,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     if (b.m === 'wood') {
       if (Math.min(b.w, b.d) < 0.6) { plankGate(put, b.x, y0, b.z, b.w, b.h, b.d); continue; }
       // some cover is cartons on a pallet instead of a crate: the tall blocks, and a few of the others
-      if (y0 === 0 && (b.h > 2.1 || (b.h > 1.42 && Math.abs(Math.round(b.x * 3 + b.z * 5)) % 5 < 2))) { cartonStack(put, b.x, y0, b.z, b.w, b.h, b.d, Math.round(b.x * 31 + b.z * 17) + 999); continue; }
+      if ((y0 === 0 || y0 === -(def.terrain?.depth ?? 0)) && (b.h > 2.1 || (b.h > 1.42 && Math.abs(Math.round(b.x * 3 + b.z * 5)) % 5 < 2))) { cartonStack(put, b.x, y0, b.z, b.w, b.h, b.d, Math.round(b.x * 31 + b.z * 17) + 999); continue; }
       if (extra) {
         const g = new RoundedBoxGeometry(b.w, b.h, b.d, 3, 0.035);
         g.translate(b.x, y0 + b.h / 2, b.z);
@@ -461,15 +521,22 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
 
   // ---- barrels
   for (const [x, z] of def.barrels) {
-    cyl('metal', x, 0, z, 0.32, 0.95, extra ? 28 : 12);
-    cyl('iron', x, 0.2, z, 0.335, 0.05, extra ? 28 : 12);
-    cyl('iron', x, 0.8, z, 0.335, 0.05, extra ? 28 : 12);
-    phys.add(new THREE.Vector3(x - 0.32, 0, z - 0.32), new THREE.Vector3(x + 0.32, 0.95, z + 0.32), 1);
+    const y = floorAt(x, z);
+    cyl('metal', x, y, z, 0.32, 0.95, extra ? 28 : 12);
+    cyl('iron', x, y + 0.2, z, 0.335, 0.05, extra ? 28 : 12);
+    cyl('iron', x, y + 0.8, z, 0.335, 0.05, extra ? 28 : 12);
+    phys.add(new THREE.Vector3(x - 0.32, y, z - 0.32), new THREE.Vector3(x + 0.32, y + 0.95, z + 0.32), 1);
   }
 
   // ---- the map's own set pieces
+  const spin: Kit['spin'] = (m, parts, x, y, z, v) => {
+    const o = new THREE.Mesh(mergeGeometries(parts.map((g) => g.index ? g.toNonIndexed() : g)), mats[m]);
+    o.position.set(x, y, z); o.receiveShadow = true; o.userData.staticShadow = false;
+    spinners.push({ o, v });
+    root.add(o);
+  };
   const kit: Kit = {
-    root, phys, extra, facades, box, boxC, cyl, push, windowAt, dressFacade,
+    root, phys, extra, facades, box, boxC, cyl, push, windowAt, dressFacade, ground, spin,
     // thin things a map puts up itself (door leaves, sheets, boards) let bullets through
     block: (x0, y0, z0, x1, y1, z1, pen) => phys.add(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1), pen ?? (Math.min(x1 - x0, z1 - z0) < 0.35 ? 3 : 0)),
   };
@@ -483,8 +550,10 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
       const x = MAP.minX + R() * W, z = MAP.minZ + R() * H;
       let q = R(), c = 0; while (c < kinds.length - 1 && (q -= kinds[c][2]) > 0) c++;
       const [cell, size] = kinds[c], s = size * (0.75 + R() * 0.6);
-      if (phys.overlap(x, 0.05, z, s * 0.42, 0.4)) continue;
-      push('mark', toCell(new THREE.PlaneGeometry(s, s), cell).rotateX(-Math.PI / 2).rotateY(R() * 6.3).translate(x, 0.008 + (n % 5) * 0.001, z)); n++;
+      const y = floorAt(x, z);
+      if (def.terrain && [-0.5, 0.5].some((o) => floorAt(x + o * s, z) !== y || floorAt(x, z + o * s) !== y || def.terrain!.isWet(x, z))) continue;
+      if (phys.overlap(x, y + 0.05, z, s * 0.42, 0.4)) continue;
+      push('mark', toCell(new THREE.PlaneGeometry(s, s), cell).rotateX(-Math.PI / 2).rotateY(R() * 6.3).translate(x, y + 0.008 + (n % 5) * 0.001, z)); n++;
     }
     for (const [x0, z0, x1, z1] of def.roads ?? []) push('mark', toCell(new THREE.PlaneGeometry(0.9, 0.9), D.drain).rotateX(-Math.PI / 2).translate(x0 + (x1 - x0) * 0.4, 0.032, (z0 + z1) / 2 + 0.6));
   }
@@ -520,7 +589,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     }
     for (const part of parts.values()) {
       const mesh = new THREE.Mesh(mergeGeometries(part), mats[m]);
-      mesh.castShadow = m !== 'glass' && m !== 'window' && m !== 'bulb' && m !== 'water' && m !== 'mark';
+      mesh.castShadow = m !== 'glass' && m !== 'window' && m !== 'bulb' && m !== 'water' && m !== 'mark' && m !== 'grass' && m !== 'gravel' && m !== 'bed' && m !== 'floor';
       if (m === 'mark') mesh.renderOrder = 1;
       mesh.receiveShadow = true;
       root.add(mesh);
@@ -542,7 +611,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     for (let i = 0; i < rock.count; i++) {
       const r = rnd();
       if (r < 0.6 || !bases.length) {
-        const side = def.harbor || rnd() < 0.5 ? 1 : -1;
+        const side = def.harbor || def.terrain || rnd() < 0.5 ? 1 : -1;
         const edge = side > 0 ? MAP.maxZ - SIDEWALK - 0.2 : MAP.minZ + SIDEWALK + 0.2;
         p.set(MAP.minX + rnd() * (MAP.maxX - MAP.minX), 0, edge - side * rnd() ** 2 * 2.5);
       } else {
@@ -551,6 +620,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
         const near = rnd() < 0.5 ? 1 : -1, off = 0.15 + rnd() ** 2 * 1.5;
         if (rnd() < 0.5) p.set(b.x + (rnd() - 0.5) * b.w, 0, b.z + near * (b.d / 2 + off));
         else p.set(b.x + near * (b.w / 2 + off), 0, b.z + (rnd() - 0.5) * b.d);
+        p.y = floorAt(p.x, p.z);
       }
       const s = 0.012 + rnd() ** 5 * 0.06;
       sc.set(s, s * 0.6, s);
@@ -567,14 +637,14 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
 
   // ---- site markings sprayed on the ground: the same worn mark as on the walls round the site
   for (const site of SITES) {
-    const g = toCell(new THREE.PlaneGeometry(3.4, 3.4), site.id === 'A' ? D.siteA : D.siteB).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2).translate(site.x, 0.018, site.z);
+    const g = toCell(new THREE.PlaneGeometry(3.4, 3.4), site.id === 'A' ? D.siteA : D.siteB).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2).translate(site.x, floorAt(site.x, site.z) + 0.034, site.z);
     const p = new THREE.Mesh(g, mats.mark);
     p.receiveShadow = true;
     p.renderOrder = 2;
     root.add(p);
   }
 
-  placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP, layout: def.props });
+  placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP, layout: def.props, floorAt, park: !!def.terrain });
   root.add(buildSkyline(def, mats));
   mattTown(root, used);
   // rooftops are scenery: nobody climbs onto them, however good the crouch-jump
@@ -594,6 +664,55 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     if (best) [p[0], p[1]] = best;
   }
   return { group: root, world: phys, nav, materials: used, tick, facades };
+}
+
+/** Ground on two levels: streets, towpaths, the canal bed and its water, stairs, and the walls between. */
+function buildTerrain(t: Terrain, phys: World, ground: Kit['ground'], box: Kit['box']) {
+  const deep = -t.depth - 0.35, under = deep - 2;
+  phys.bottom = deep;
+  const solid = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, stair = false) => {
+    phys.add(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
+    if (stair) phys.boxes.at(-1)!.stair = true;
+  };
+  for (const [list, y, m] of [[t.high, 0, 'floor'], [t.low, -t.depth, 'floor'], [t.wet, deep, 'bed']] as const) for (const r of list) {
+    ground(m, r, y);
+    solid(r.x0, under, r.z0, r.x1, y, r.z1);
+  }
+  for (const r of t.wet) ground('water', r, t.water, 330, 150);
+  // the lip where the towpath meets the water
+  for (const r of t.wet) for (const [x0, z0, x1, z1, dx, dz] of [[r.x0, r.z1, r.x1, r.z1, 0, 0.1], [r.x0, r.z0, r.x1, r.z0, 0, -0.1], [r.x0, r.z0, r.x0, r.z1, -0.1, 0], [r.x1, r.z0, r.x1, r.z1, 0.1, 0]]) {
+    const alongX = z0 === z1, n = Math.round((alongX ? x1 - x0 : z1 - z0) / 4);
+    for (let i = 0; i < n; i++) {
+      const x = alongX ? x0 + i * 4 : x0, z = alongX ? z0 : z0 + i * 4;
+      if (Math.abs(t.floorAt((alongX ? x + 2 : x) + dx, (alongX ? z : z + 2) + dz) + t.depth) > 0.01) continue;
+      if (alongX) { box('ashlar', x, deep, dz > 0 ? z : z - 0.5, 4, -deep - t.depth + 0.035, 0.5); } else box('ashlar', dx > 0 ? x : x - 0.5, deep, z, 0.5, -deep - t.depth + 0.035, 4);
+    }
+  }
+  const N = Math.round(t.depth / 0.29);
+  for (const s of t.stairs) {
+    const len = s.dx ? s.x1 - s.x0 : s.z1 - s.z0, tread = len / N;
+    for (let i = 0; i < N; i++) {
+      const top = -t.depth * (i + 0.5) / N, a = i * tread;
+      const [x0, x1] = s.dx ? (s.dx > 0 ? [s.x0 + a, s.x0 + a + tread] : [s.x1 - a - tread, s.x1 - a]) : [s.x0, s.x1];
+      const [z0, z1] = s.dz ? (s.dz > 0 ? [s.z0 + a, s.z0 + a + tread] : [s.z1 - a - tread, s.z1 - a]) : [s.z0, s.z1];
+      solid(x0, under, z0, x1, top, z1, true);
+      box('ashlar', x0, -t.depth, z0, x1 - x0, top + t.depth, z1 - z0);
+    }
+  }
+  for (const b of t.banks) {
+    const L = b.a1 - b.a0, lo = b.wet ? deep : -t.depth;
+    // facing of cut stone, a worn coping along the top, and a parapet where people walk above
+    const put = (m: MatKey, from: number, thick: number, y: number, h: number) => {
+      const p = b.out > 0 ? b.at + from : b.at - from - thick;
+      if (b.axis === 'x') box(m, p, y, b.a0, thick, h, L); else box(m, b.a0, y, p, L, h, thick);
+    };
+    put('ashlar', -0.3, 0.32, lo, -lo);
+    put('sandDark', -0.4, 0.5, -0.16, 0.2);
+    if (!b.street) continue;
+    put('ashlar', -0.4, 0.36, 0, 1.0); put('sandDark', -0.45, 0.46, 1.0, 0.12);
+    const [p0, p1] = b.out > 0 ? [b.at - 0.4, b.at - 0.04] : [b.at + 0.04, b.at + 0.4];
+    if (b.axis === 'x') solid(p0, 0, b.a0, p1, 1.12, b.a1); else solid(b.a0, 0, p0, b.a1, 1.12, p1);
+  }
 }
 
 /** Everything but glass and water becomes matt, and everything reads the baked light. */
@@ -637,7 +756,7 @@ function buildSkyline(def: MapDef, mats: Record<MatKey, THREE.MeshStandardMateri
     if (!buckets.has(to)) buckets.set(to, []);
     buckets.get(to)!.push(paintGeo(m, b.toNonIndexed()));
   };
-  const ms: MatKey[] = def.harbor ? ['white', 'ochre', 'grey', 'cream'] : ['grey', 'cream', 'mud', 'grey'];
+  const ms: MatKey[] = def.terrain ? ['bricks', 'ashlar', 'bricks', 'cream'] : def.harbor ? ['white', 'ochre', 'grey', 'cream'] : ['grey', 'cream', 'mud', 'grey'];
   let k = 0;
   const row = (axis: 'x' | 'z', fixed: number, from: number, to: number) => {
     for (let t = from; t < to; t += 8 + (k % 3) * 2) {
@@ -686,18 +805,25 @@ export class NavGrid {
   readonly w: number;
   readonly h: number;
   blocked: Uint8Array;
+  /** Height of the ground under each cell, and whether it is part of a staircase. */
+  private floor: Float32Array;
+  private stair: Uint8Array;
 
   constructor(world: World) {
     this.w = Math.round((MAP.maxX - MAP.minX) / this.cell);
     this.h = Math.round((MAP.maxZ - MAP.minZ) / this.cell);
     this.blocked = new Uint8Array(this.w * this.h);
+    this.floor = new Float32Array(this.w * this.h);
+    this.stair = new Uint8Array(this.w * this.h);
     const pad = 0.5;
     for (let j = 0; j < this.h; j++) {
       for (let i = 0; i < this.w; i++) {
         const x = MAP.minX + (i + 0.5) * this.cell;
         const z = MAP.minZ + (j + 0.5) * this.cell;
+        const y = this.floor[j * this.w + i] = floorAt(x, z);
+        this.stair[j * this.w + i] = CURRENT.terrain?.stairs.some((s) => x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1) ? 1 : 0;
         for (const b of world.boxes) {
-          if (b.max.y <= 0.5 || b.min.y > 1.8) continue; // floor, or overhead
+          if (b.stair || b.max.y <= y + 0.5 || b.min.y > y + 1.8) continue; // floor, or overhead
           if (x > b.min.x - pad && x < b.max.x + pad && z > b.min.z - pad && z < b.max.z + pad) {
             this.blocked[j * this.w + i] = 1;
             break;
@@ -715,11 +841,17 @@ export class NavGrid {
   }
 
   center(i: number, j: number): THREE.Vector3 {
-    return new THREE.Vector3(MAP.minX + (i + 0.5) * this.cell, 0, MAP.minZ + (j + 0.5) * this.cell);
+    return new THREE.Vector3(MAP.minX + (i + 0.5) * this.cell, this.floor[j * this.w + i], MAP.minZ + (j + 0.5) * this.cell);
   }
 
   free(i: number, j: number) {
     return i >= 0 && j >= 0 && i < this.w && j < this.h && !this.blocked[j * this.w + i];
+  }
+
+  /** Can a body walk between two neighbouring cells: about level, or both on the same stairs. */
+  private link(a: number, b: number) {
+    const d = Math.abs(this.floor[a] - this.floor[b]);
+    return d <= 0.6 || (d <= 1.25 && this.stair[a] === 1 && this.stair[b] === 1);
   }
 
   freeAt(x: number, z: number) { return this.free(Math.floor((x - MAP.minX) / this.cell), Math.floor((z - MAP.minZ) / this.cell)); }
@@ -758,6 +890,7 @@ export class NavGrid {
       if (s < steps && !this.free(i, j)) return false;
       // two blocks that touch corner to corner leave no gap a body fits through
       if (i !== pi && j !== pj && (!this.free(pi, j) || !this.free(i, pj))) return false;
+      if ((i !== pi || j !== pj) && !this.link(pj * this.w + pi, j * this.w + i)) return false;
       pi = i; pj = j;
     }
     return true;
@@ -792,6 +925,7 @@ export class NavGrid {
           if (!this.free(ni, nj)) continue;
           if (di && dj && (!this.free(ci + di, cj) || !this.free(ci, cj + dj))) continue; // no corner cutting
           const n = nj * W + ni;
+          if (!this.link(cur, n)) continue;
           const ng = g[cur] + (di && dj ? 1.414 : 1);
           if (ng < g[n]) { g[n] = ng; came[n] = cur; heap.push(n, ng + hf(n)); }
         }
@@ -801,7 +935,7 @@ export class NavGrid {
     const raw: THREE.Vector3[] = [];
     for (let n = goal; n !== -1; n = came[n]) raw.push(this.center(n % W, Math.floor(n / W)));
     raw.reverse();
-    raw[raw.length - 1] = new THREE.Vector3(to.x, 0, to.z);
+    raw[raw.length - 1] = new THREE.Vector3(to.x, floorAt(to.x, to.z), to.z);
     // string pulling
     const out: THREE.Vector3[] = [];
     let anchor = new THREE.Vector3(from.x, 0, from.z);

@@ -1,18 +1,18 @@
 import * as THREE from 'three';
-import { Agent, CROUCH_DROP, EYE_DROP, HEAD_R, STAND_H, Team } from './agent';
+import { Agent, CROUCH_DROP, EYE_DROP, HEAD_R, RADIUS, STAND_H, Team } from './agent';
 import { MAX_SPEED, U } from './movement';
 import { Tactics } from './tactics';
 import { angleDiff, Bot, BotCtx, DIFFICULTY, type Objective } from './bot';
 import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
-import { BuiltMap, HOLDS, LANES, SITES, SPAWNS, type Site } from './map';
+import { BuiltMap, floorAt, HOLDS, LANES, SITES, SPAWNS, type Site } from './map';
 import { available, LOSS_CAP, botBuy, buy, canBuy, teamPlan, CATS, earn, ITEMS, ItemId, type ItemCat, KILL_REWARD, lossBonus, NADE_NAME, NADES, type NadeId, REWARD } from './economy';
 import type { Ambient } from './ambient';
 import { Grenades, GRAV, predictNade, type Thrown } from './grenades';
 import { GUNS, throughWall, type GunId } from './weapons';
 import { Drops, type Drop } from './drops';
-import { rayBox, rayExit, raySphere } from './physics';
+import { rayBox, rayExit, raySphere, STEP_HEIGHT } from './physics';
 import { Player, RUN_SPEED, VIEW_PUNCH } from './player';
 import { Sfx } from './audio';
 import { agentDef } from './agents';
@@ -428,7 +428,7 @@ export class Match {
   }
 
   private inSite(a: Agent): Site | null {
-    for (const s of SITES) if (Math.hypot(a.pos.x - s.x, a.pos.z - s.z) < s.r) return s;
+    for (const s of SITES) if (Math.hypot(a.pos.x - s.x, a.pos.z - s.z) < s.r && Math.abs(a.pos.y - floorAt(s.x, s.z)) < 2.8) return s;
     return null;
   }
 
@@ -438,7 +438,7 @@ export class Match {
     const holdE = input.down('KeyE');
     if (c.state === 'carried' && c.carrier && !c.carrier.alive) {
       c.carrier.carrying = false;
-      c.pos.set(c.carrier.pos.x, 0, c.carrier.pos.z);
+      c.pos.set(c.carrier.pos.x, floorAt(c.carrier.pos.x, c.carrier.pos.z), c.carrier.pos.z);
       c.carrier = null;
       c.state = 'dropped';
       if (p.team === 'attack') this.hud.notice('The charge was dropped');
@@ -462,7 +462,8 @@ export class Match {
         c.progress += dt;
         if (c.progress >= PLANT_TIME) {
           c.state = 'planted'; c.carrier = null; a.carrying = false;
-          c.pos.set(a.pos.x, a.pos.y < 0.2 ? 0 : a.pos.y, a.pos.z); // on top of a crate, not inside it
+          const g = floorAt(a.pos.x, a.pos.z);
+          c.pos.set(a.pos.x, a.pos.y < g + 0.2 ? g : a.pos.y, a.pos.z); // on top of a crate, not inside it
           c.timer = CHARGE_TIME; c.progress = 0; c.worker = null; c.beepT = 0;
           earn(a, REWARD.plant);
           this.planter = a;
@@ -798,7 +799,7 @@ export class Match {
         this.shotWall = through;
       } else if (tMap !== Infinity) {
         this.fx.impact(_p, _n);
-        if (k === 0 && _p.distanceToSquared(this.player.camera.position) < 28 * 28) this.sfx.impact(_n.y > 0.6 ? this.ambient?.surface(_p) ?? 'sand' : 'stone', this.player.camera, _p);
+        if (k === 0 && _p.distanceToSquared(this.player.camera.position) < 28 * 28) this.sfx.impact(_n.y > 0.6 ? this.groundHit(_p) : 'stone', this.player.camera, _p);
         if (!(a instanceof Player)) this.ambient?.disturb(_p, 8);
       }
     }
@@ -834,7 +835,7 @@ export class Match {
         if (t === Infinity) continue;
         _p.copy(o).addScaledVector(_d, t);
         this.fx.impact(_p, _n);
-        if (i === 0 && _p.distanceToSquared(this.player.camera.position) < 28 * 28) this.sfx.impact(_n.y > 0.6 ? this.ambient?.surface(_p) ?? 'sand' : 'stone', this.player.camera, _p);
+        if (i === 0 && _p.distanceToSquared(this.player.camera.position) < 28 * 28) this.sfx.impact(_n.y > 0.6 ? this.groundHit(_p) : 'stone', this.player.camera, _p);
       }
     }
   }
@@ -1262,6 +1263,7 @@ export class Match {
   private placeDummy(b: Bot, i: number) {
     const h = HOLDS[i % HOLDS.length];
     b.respawn(h.p[0], h.p[1], Math.atan2(-h.look[0], -h.look[1]));
+    this.stand(b);
     b.plan(i);
     b.model.root.visible = true;
     if (!this.dummiesOn) { b.alive = false; b.model.root.visible = false; }
@@ -1344,7 +1346,7 @@ export class Match {
     for (let k = 0; k < 14; k++) {
       const c = cands[Math.floor(Math.random() * cands.length)];
       let near = Infinity, seen = false;
-      _o.set(c[0], 1.9, c[1]);
+      _o.set(c[0], floorAt(c[0], c[1]) + 1.9, c[1]);
       for (const e of this.agents) {
         if (e === a || !e.alive || e.team === a.team) continue;
         const d = Math.hypot(e.pos.x - c[0], e.pos.z - c[1]);
@@ -1354,13 +1356,26 @@ export class Match {
       const score = Math.min(near, 40) - (seen ? 60 : 0) + Math.random() * 5;
       if (score > bestScore) { bestScore = score; best = c; }
     }
-    const jx = (Math.random() - 0.5) * 1.2, jz = (Math.random() - 0.5) * 1.2;
+    let jx = (Math.random() - 0.5) * 1.2, jz = (Math.random() - 0.5) * 1.2;
+    if (!this.map.nav.freeAt(best[0] + jx, best[1] + jz)) jx = jz = 0;
     return [best[0] + jx, best[1] + jz, Math.atan2(best[0], best[1])];
+  }
+
+  /** Feet on whatever the ground is where someone appears: the street, a towpath, a low platform. */
+  stand(a: Agent) {
+    const p = a.pos, w = this.map.world;
+    p.y = floorAt(p.x, p.z) + 0.01;
+    for (let i = 0; i < 4; i++) {
+      const b = w.overlap(p.x, p.y, p.z, RADIUS, STAND_H);
+      if (!b || b.max.y - p.y > STEP_HEIGHT) return;
+      p.y = b.max.y + 0.01;
+    }
   }
 
   private respawnAgent(a: Agent) {
     const [x, z, yaw] = this.respawnSpot(a);
     a.respawn(x, z, yaw);
+    this.stand(a);
     if (a instanceof Bot) a.plan(Math.floor(Math.random() * 10));
     a.shield = SHIELD_TIME;
     a.armor = 100;
@@ -1646,6 +1661,8 @@ export class Match {
    * Running is loud, walking (Shift) and crouching are silent, like CS. Enemies' steps are
    * placed in the world so you can hear where they are; bots hear running players nearby.
    */
+  private groundHit(p: THREE.Vector3) { const s = this.ambient?.surface(p) ?? 'sand'; return s === 'water' ? 'stone' : s; }
+
   private footsteps(dt: number) {
     const cam = this.player.camera;
     for (const a of this.agents) {
@@ -1715,7 +1732,7 @@ export class Match {
     } else {
       // molotov: burn on the floor below where it broke
       const t = this.map.world.ray(at, _d.set(0, -1, 0), 12);
-      const floorY = Math.max(0, t === Infinity ? 0 : at.y - t);
+      const floorY = Math.max(this.map.world.bottom, t === Infinity ? this.map.world.bottom : at.y - t);
       const f = this.nades.addFire(_p.set(at.x, floorY, at.z), n.owner, this.map.world);
       if (f) { this.sfx.ignite(cam, _p); this.fx.flash(_p.setY(floorY + 0.4)); }
       else { this.sfx.extinguish(cam, _p); this.fx.puff(_p, false); }

@@ -298,13 +298,13 @@ export class Graphics {
   }
 
   /** Aim the sun's shadow map at the whole map, no more and no less, so every texel counts. */
-  fitSun(b: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+  fitSun(b: { minX: number; maxX: number; minZ: number; maxZ: number }, low = 0) {
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     this.sun.target.position.set(cx, 0, cz);
     this.sun.position.copy(SUN_DIR).multiplyScalar(110).add(this.sun.target.position);
     const m = new THREE.Matrix4().lookAt(this.sun.position, this.sun.target.position, new THREE.Vector3(0, 1, 0)).setPosition(this.sun.position).invert();
     const box = new THREE.Box3(), p = new THREE.Vector3();
-    for (const x of [b.minX - 1, b.maxX + 1]) for (const z of [b.minZ - 1, b.maxZ + 1]) for (const y of [-0.5, 7]) box.expandByPoint(p.set(x, y, z).applyMatrix4(m));
+    for (const x of [b.minX - 1, b.maxX + 1]) for (const z of [b.minZ - 1, b.maxZ + 1]) for (const y of [low - 0.5, 7]) box.expandByPoint(p.set(x, y, z).applyMatrix4(m));
     const c = this.sun.shadow.camera;
     c.left = box.min.x; c.right = box.max.x; c.bottom = box.min.y; c.top = box.max.y;
     c.near = Math.max(1, -box.max.z - 30); c.far = -box.min.z + 5;

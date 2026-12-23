@@ -17,7 +17,7 @@ import { GUNS, type GunId } from './weapons';
  */
 
 /** Bumped when the messages change, so mismatched builds refuse to play together. */
-export const MP_VERSION = 5;
+export const MP_VERSION = 6;
 export const MP_MODES: ModeId[] = ['classic', 'wingman', 'deathmatch'];
 
 export interface RosterEntry { nid: number; name: string; team: Team; bot: boolean; peer?: string; agent?: string }
@@ -430,6 +430,7 @@ export class NetSync {
     if (me.q !== this.mySeq) {
       this.mySeq = me.q;
       p.respawn(me.s[0], me.s[1], me.s[2]);
+      m.stand(p);
       m.hud.damageReport(null);
       m.hud.spectate(null);
       m.specIdx = 0;

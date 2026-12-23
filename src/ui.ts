@@ -55,6 +55,17 @@ export function drawPlan(cv: HTMLCanvasElement, def: MapDef, t = 1) {
       g.stroke();
     }
   }
+  if (def.terrain) {
+    const t = def.terrain;
+    const area = (list: { x0: number; z0: number; x1: number; z1: number }[], c: string) => { g.fillStyle = c; for (const r of list) g.fillRect(X(Math.max(r.x0, minX)), Y(Math.min(r.z1, maxZ)), (Math.min(r.x1, maxX) - Math.max(r.x0, minX)) * s, (Math.min(r.z1, maxZ) - Math.max(r.z0, minZ)) * s); };
+    area(t.low, 'rgba(0,0,0,0.22)'); area(t.wet, COL.water);
+    // steps drawn as treads
+    g.fillStyle = 'rgba(244,239,230,0.2)';
+    for (const r of t.stairs) for (let i = 0; i < 6; i += 2) {
+      const f = (r.dx ? r.x1 - r.x0 : r.z1 - r.z0) / 6;
+      if (r.dx) g.fillRect(X(r.x0 + i * f), Y(r.z1), f * s, (r.z1 - r.z0) * s); else g.fillRect(X(r.x0), Y(r.z1 - i * f), (r.x1 - r.x0) * s, f * s);
+    }
+  }
   // blocks, biggest first so crates sit on top
   const blocks = def.defs.filter((b) => b.m !== 'quay').slice().sort((a, b) => b.w * b.d - a.w * a.d);
   const shown = Math.floor(blocks.length * k(0.1, 0.6));
@@ -63,6 +74,7 @@ export function drawPlan(cv: HTMLCanvasElement, def: MapDef, t = 1) {
     const b = blocks[i];
     const tall = b.m === 'outer' || b.m === 'house' || b.h >= 4;
     g.fillStyle = tall ? COL.house : b.h >= 2.5 ? COL.wall : COL.low;
+    g.globalAlpha = (def.terrain?.floorAt(b.x, b.z) ?? 0) < (b.y ?? 0) - 1 ? 0.45 : 1; // built over the water
     let x0 = b.x - b.w / 2, z1 = b.z + b.d / 2, w = b.w, d = b.d;
     if (b.m === 'outer') { // draw the house rows as a thick band inside the edge
       const long = b.w > b.d;
@@ -70,6 +82,7 @@ export function drawPlan(cv: HTMLCanvasElement, def: MapDef, t = 1) {
     }
     g.fillRect(X(x0), Y(z1), w * s, d * s);
   }
+  g.globalAlpha = 1;
   // routes
   const rt = k(0.55, 0.85);
   if (rt > 0) {

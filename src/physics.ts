@@ -6,6 +6,8 @@ export interface Box {
   max: THREE.Vector3;
   /** How easily bullets go through: 0 or missing never, 1 sheet metal, 3 wood. */
   pen?: number;
+  /** Part of a staircase: walked up, not round. */
+  stair?: boolean;
 }
 
 /** 18 units on a 72-unit body, like Counter-Strike's stairs. */
@@ -14,6 +16,8 @@ const EPS = 0.001;
 
 export class World {
   boxes: Box[] = [];
+  /** The lowest ground anywhere on the map. */
+  bottom = 0;
   /** Invisible: stops bodies (no walking on rooftops), not bullets or eyes. */
   clips: Box[] = [];
 

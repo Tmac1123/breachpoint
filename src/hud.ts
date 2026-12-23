@@ -6,7 +6,7 @@ import { GUNS, type GunId } from './weapons';
 import { itemThumbs } from './thumbs';
 
 const NADE_SHORT: Record<NadeId, string> = { flash: 'Flash', smoke: 'Smoke', he: 'HE', molotov: 'Molotov' };
-import { CURRENT, MAP, SITES, SPAWNS } from './map';
+import { CURRENT, floorAt, MAP, SITES, SPAWNS } from './map';
 import { Box } from './physics';
 
 // HUD writes only when a value changes: rewriting the same text, width or markup every frame
@@ -97,12 +97,19 @@ export class Hud {
     g.fillStyle = 'rgba(150,148,138,0.82)';
     g.fillRect(0, 0, W, H);
     const rect = (b: Box, grow: number) => g.fillRect((b.min.x - MAP.minX) * this.scale - grow, (b.min.z - MAP.minZ) * this.scale - grow, (b.max.x - b.min.x) * this.scale + grow * 2, (b.max.z - b.min.z) * this.scale + grow * 2);
-    const solid = boxes.filter((b) => b.max.y > 0.01 && b.min.y <= 1);
+    const t = CURRENT.terrain;
+    if (t) for (const [list, c] of [[t.low, 'rgba(112,116,112,0.9)'], [t.wet, 'rgba(66,104,112,0.92)'], [t.stairs, 'rgba(190,186,170,0.9)']] as const) {
+      g.fillStyle = c;
+      for (const r of list) g.fillRect((r.x0 - MAP.minX) * this.scale, (r.z0 - MAP.minZ) * this.scale, (r.x1 - r.x0) * this.scale, (r.z1 - r.z0) * this.scale);
+    }
+    // heights above the ground each block stands on; what hangs overhead isn't in the way
+    const foot = (b: Box) => floorAt((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2), top = (b: Box) => b.max.y - foot(b);
+    const solid = boxes.filter((b) => !b.stair && top(b) > 0.01 && b.min.y - foot(b) <= 1);
     g.fillStyle = 'rgba(20,22,24,0.55)';
-    for (const b of solid) if (b.max.y > 1.6) rect(b, 1.5);
+    for (const b of solid) if (top(b) > 1.6) rect(b, 1.5);
     for (const b of solid) {
       // low cover (crates, walls under head height) reads lighter than buildings
-      g.fillStyle = b.max.y > 1.6 ? 'rgba(14,16,18,0.92)' : 'rgba(70,70,66,0.9)';
+      g.fillStyle = top(b) > 1.6 ? 'rgba(14,16,18,0.92)' : 'rgba(70,70,66,0.9)';
       rect(b, 0);
     }
     this.mapImg = c;

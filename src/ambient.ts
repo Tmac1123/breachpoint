@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { World } from './physics';
 import type { Facade, MapDef } from './maps/types';
+import { floorAt } from './map';
 import type { Sfx, Surface } from './audio';
 import { FRAME, type Particles } from './particles';
 
@@ -158,7 +159,7 @@ export class Ambient {
     for (const ch of def.id) seed = (seed * 31 + ch.charCodeAt(0)) % 2147483647;
     seed = seed || 11;
     this.rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    this.ground = def.harbor ? 'stone' : 'sand';
+    this.ground = def.harbor || def.terrain ? 'stone' : 'sand';
     this.root.name = 'ambient';
     scene.add(this.root);
 
@@ -244,7 +245,7 @@ if (aWing != 0.0) {
     while (made < 7 && tries++ < 300) {
       const x = b.minX + 6 + r() * (b.maxX - b.minX - 12), z = b.minZ + 4 + r() * (b.maxZ - b.minZ - 8);
       if (this.world.overlap(x, 0.05, z, 2.2, 1)) continue;
-      if (this.topAt(x, z) > 0.05) continue;
+      if (Math.abs(this.topAt(x, z)) > 0.05) continue;
       if (this.def.spawns.attack.concat(this.def.spawns.defend).some(([sx, sz]) => Math.hypot(sx - x, sz - z) < 10)) continue;
       if (this.sites.some((s) => s.ground && s.c.distanceTo(this.v.set(x, 0, z)) < 12)) continue;
       const slots: Slot[] = [];
@@ -528,7 +529,8 @@ if (aWing != 0.0) {
 
   /** What's underfoot at p (for footsteps). */
   surface(p: THREE.Vector3): Surface {
-    if (p.y < 0.08) return this.ground;
+    const t = this.def.terrain;
+    if (p.y < floorAt(p.x, p.z) + 0.08) return t?.isWet(p.x, p.z) ? 'water' : this.ground;
     for (const b of this.def.defs) {
       if (Math.abs(p.x - b.x) > b.w / 2 + 0.3 || Math.abs(p.z - b.z) > b.d / 2 + 0.3) continue;
       if (Math.abs((b.y ?? 0) + b.h - p.y) > 0.3) continue;
@@ -736,7 +738,7 @@ if (aWing != 0.0) {
   /** Sand and litter blowing along the ground near the camera. */
   private dustT = 0;
   private drift(dt: number, cam: THREE.Vector3) {
-    const harbor = !!this.def.harbor;
+    const harbor = !!(this.def.harbor || this.def.terrain);
     const rate = (harbor ? 2 : 6) * (0.3 + this.wind * 1.4);
     this.dustT -= dt * rate;
     const wx = 0.9, wz = 0.45; // prevailing wind direction

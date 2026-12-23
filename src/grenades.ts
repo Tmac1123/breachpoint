@@ -316,13 +316,13 @@ export class Grenades {
         if (world.overlap(p.x, p.y - NR, p.z, NR, NR * 2)) { p.z -= v.z * h; v.z *= -0.45; v.x *= 0.85; v.y *= 0.85; hit = true; }
         p.y += v.y * h;
         let floor = false;
-        if (p.y < NR || world.overlap(p.x, p.y - NR, p.z, NR, NR * 2)) {
+        if (p.y < world.bottom + NR || world.overlap(p.x, p.y - NR, p.z, NR, NR * 2)) {
           p.y -= v.y * h;
           if (v.y < 0) { floor = true; v.y = Math.abs(v.y) < 1.2 ? 0 : -v.y * 0.32; v.x *= 0.62; v.z *= 0.62; }
           else v.y *= -0.3;
           hit = true;
         }
-        if (p.y < NR) p.y = NR;
+        if (p.y < world.bottom + NR) p.y = world.bottom + NR;
         if (hit && sp > 2.5) this.onBounce(n);
         // molotovs break on the first floor they touch
         if (floor && n.type === 'molotov') { n.done = true; break; }
@@ -445,12 +445,12 @@ export function predictNade(world: World, type: NadeId, pos: THREE.Vector3, vel:
       if (world.overlap(p.x, p.y - NR, p.z, NR, NR * 2)) { p.z -= v.z * h; v.z *= -0.45; v.x *= 0.85; v.y *= 0.85; }
       p.y += v.y * h;
       let floor = false;
-      if (p.y < NR || world.overlap(p.x, p.y - NR, p.z, NR, NR * 2)) {
+      if (p.y < world.bottom + NR || world.overlap(p.x, p.y - NR, p.z, NR, NR * 2)) {
         p.y -= v.y * h;
         if (v.y < 0) { floor = true; v.y = Math.abs(v.y) < 1.2 ? 0 : -v.y * 0.32; v.x *= 0.62; v.z *= 0.62; }
         else v.y *= -0.3;
       }
-      if (p.y < NR) p.y = NR;
+      if (p.y < world.bottom + NR) p.y = world.bottom + NR;
       if (floor && type === 'molotov') done = true;
     }
     if (v.y === 0) { const k = Math.max(0, 1 - dt * 3.5); v.x *= k; v.z *= k; }

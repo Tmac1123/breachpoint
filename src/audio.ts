@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GunId } from './weapons';
 
-export type Surface = 'sand' | 'stone' | 'wood' | 'metal';
+export type Surface = 'sand' | 'stone' | 'wood' | 'metal' | 'water';
 const _rel = new THREE.Vector3(), _lp = new THREE.Vector3(), _ap = new THREE.Vector3();
 
 /** Per-gun shot voice: noise cutoff (Hz), crack length (s), thump pitch (Hz), loudness. */
@@ -470,7 +470,10 @@ export class Sfx {
     }
     const g = (self ? 0.16 : 0.75) * loud * (0.85 + Math.random() * 0.3);
     const j = 0.9 + Math.random() * 0.2;
-    if (surface === 'sand') {
+    if (surface === 'water') { // a slosh, then drops falling back
+      this.noise({ gain: g * 1.1, freq: 700 * j, to: 1700, q: 0.8, dur: 0.16, attack: 0.03, listener, at });
+      this.noise({ gain: g * 0.5, freq: 2600 * j, q: 1.6, dur: 0.2, attack: 0.07, listener, at });
+    } else if (surface === 'sand') {
       this.noise({ gain: g * 0.9, freq: 2300 * j, q: 0.7, dur: 0.07, attack: 0.012, listener, at });
       this.noise({ gain: g * 0.7, freq: 380 * j, type: 'lowpass', q: 0.6, dur: 0.05, listener, at });
     } else if (surface === 'stone') {
