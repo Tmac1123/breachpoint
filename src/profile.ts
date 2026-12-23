@@ -130,7 +130,7 @@ export interface Profile {
   opened: number; // cases opened
 }
 
-export interface HistoryEntry { at: number; mode: string; map: string; won: boolean; score: string; k: number; a: number; d: number; adr: number; hs: number; mvps: number; xp: number }
+export interface HistoryEntry { at: number; mode: string; map: string; won: boolean; draw?: boolean; score: string; k: number; a: number; d: number; adr: number; hs: number; mvps: number; xp: number }
 
 const KEY = 'breachpoint.profile.v1';
 export const XP_PER_LEVEL = 1000;
@@ -275,7 +275,7 @@ export function scrapeSticker(p: Profile, skinUid: string, slot: number) {
 
 // ------------------------------------------------------------------ after a match
 
-export interface MatchResult { won: boolean; kills: number; deaths: number; assists: number; mvps: number; damage: number; rounds: number; headshots: number; mode: string; map: string; score: string; bestRound: number; events: string[]; flawless: boolean }
+export interface MatchResult { won: boolean; draw?: boolean; kills: number; deaths: number; assists: number; mvps: number; damage: number; rounds: number; headshots: number; mode: string; map: string; score: string; bestRound: number; events: string[]; flawless: boolean }
 export interface Reward { xp: number; points: number; levelBefore: number; levelAfter: number; drop: Item | null; lines: [string, number][] }
 
 /** XP and points for a finished match, a level-up case, and a weekly-style drop. */
@@ -288,6 +288,7 @@ export function awardMatch(p: Profile, r: MatchResult): Reward {
     ['Damage dealt', Math.round(r.damage / 10)],
   ];
   if (r.won) lines.push(['Match win', 300]);
+  else if (r.draw) lines.push(['Match draw', 150]);
   const xp = lines.reduce((s, [, v]) => s + v, 0);
   const levelBefore = levelOf(p.xp).level;
   p.xp += xp;
@@ -296,7 +297,7 @@ export function awardMatch(p: Profile, r: MatchResult): Reward {
   p.points += points;
   p.matches++; if (r.won) p.wins++;
   p.kills += r.kills; p.deaths += r.deaths; p.mvps += r.mvps;
-  p.history.unshift({ at: Date.now(), mode: r.mode, map: r.map, won: r.won, score: r.score, k: r.kills, a: r.assists, d: r.deaths, adr: Math.round(r.damage / Math.max(1, r.rounds)), hs: r.kills ? Math.round((r.headshots / r.kills) * 100) : 0, mvps: r.mvps, xp });
+  p.history.unshift({ at: Date.now(), mode: r.mode, map: r.map, won: r.won, draw: r.draw || undefined, score: r.score, k: r.kills, a: r.assists, d: r.deaths, adr: Math.round(r.damage / Math.max(1, r.rounds)), hs: r.kills ? Math.round((r.headshots / r.kills) * 100) : 0, mvps: r.mvps, xp });
   p.history = p.history.slice(0, 40);
   // a drop after most matches: usually a case, sometimes a skin straight away
   let drop: Item | null = null;

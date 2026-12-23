@@ -1,6 +1,7 @@
 import type { Team } from './agent';
 import type { DifficultyId } from './bot';
 import { MAPS } from './map';
+import type { HalfCarry } from './match';
 import { modeInfo } from './modes';
 import { MP_MODES, MP_VERSION, type MpSetup, type NetSync, type RosterEntry } from './mp';
 import { NetClient, NetHost, type Msg, PLAY_URL, canNet } from './net';
@@ -18,6 +19,8 @@ interface Cfg { mode: ModeId; map: string; teamSize: number; difficulty: Difficu
 export interface LobbyHooks {
   /** Load the map and start a match from this setup. */
   start(setup: MpSetup): void;
+  /** The host changed the sides: carry on from this score with the new teams. */
+  half(setup: MpSetup, carry: HalfCarry): void;
   /** The match ended under us (the host quit or vanished): back to the menu, with why. */
   endMatch(why: string): void;
   inMatch(): boolean;
@@ -171,7 +174,7 @@ export class Lobby {
   }
 
   /** A setup without the connection objects, to send over the wire. */
-  private wire(s: MpSetup) { return { role: 'client', you: s.you, roster: s.roster, mode: s.mode, map: s.map, difficulty: s.difficulty }; }
+  private wire(s: MpSetup) { return { role: 'client', you: s.you, roster: s.roster, mode: s.mode, map: s.map, difficulty: s.difficulty, epoch: s.epoch }; }
 
   private startMatch() {
     const net = this.hostNet;
@@ -192,6 +195,21 @@ export class Lobby {
     this.pushLobby();
     this.render();
     this.hooks.start({ ...base, role: 'host', you: roster.find((r) => !r.bot && !r.peer)!.nid, host: net });
+  }
+
+  /** Host, half time: the same people on the other sides. Tells every friend and returns our own setup. */
+  nextHalf(sync: NetSync, carry: HalfCarry): MpSetup {
+    const flip = (t: Team): Team => (t === 'attack' ? 'defend' : 'attack');
+    for (const p of this.players) p.team = flip(p.team);
+    const roster: RosterEntry[] = sync.setup.roster.map((r) => {
+      const team = flip(r.team), who = r.bot ? undefined : this.players.find((p) => p.id === (r.peer ?? 'host'));
+      return { ...r, team, agent: who && (team === 'attack' ? who.aA : who.aD) };
+    });
+    const setup: MpSetup = { ...sync.setup, roster, epoch: (sync.setup.epoch ?? 0) + 1 };
+    const { events: _mine, ...rest } = carry; // achievements stay on each person's own machine
+    for (const r of roster) if (r.peer) this.hostNet!.send(r.peer, { t: 'half', setup: this.wire({ ...setup, you: r.nid }), carry: rest });
+    this.pushLobby();
+    return setup;
   }
 
   // ------------------------------------------------------------------ friend
@@ -247,6 +265,7 @@ export class Lobby {
         this.hooks.start({ ...s, role: 'client', client: this.clientNet! });
         return;
       }
+      case 'half': this.hooks.half({ ...(m.setup as MpSetup), role: 'client', client: this.clientNet! }, m.carry as HalfCarry); return;
       case 'ended':
         this.inMatch = false;
         if (this.hooks.inMatch()) this.hooks.endMatch('The host ended the match.');

@@ -3,7 +3,7 @@ import type { Agent, Team } from './agent';
 import { angleDiff, Bot, type DifficultyId } from './bot';
 import { buy, NADES, type ItemId, type NadeId } from './economy';
 import type { Input } from './input';
-import type { KillFlags, Match } from './match';
+import { FREEZE_TIME, type KillFlags, type Match } from './match';
 import { SITES } from './map';
 import type { NetClient, NetHost, Msg } from './net';
 import type { ModeId } from './settings';
@@ -17,7 +17,7 @@ import { GUNS, type GunId } from './weapons';
  */
 
 /** Bumped when the messages change, so mismatched builds refuse to play together. */
-export const MP_VERSION = 4;
+export const MP_VERSION = 5;
 export const MP_MODES: ModeId[] = ['classic', 'wingman', 'deathmatch'];
 
 export interface RosterEntry { nid: number; name: string; team: Team; bot: boolean; peer?: string; agent?: string }
@@ -28,6 +28,8 @@ export interface MpSetup {
   mode: ModeId;
   map: string;
   difficulty: DifficultyId;
+  /** Counts the side changes: each half is a new match object, and late messages from the last one are ignored. */
+  epoch?: number;
   host?: NetHost;
   client?: NetClient;
 }
@@ -134,6 +136,7 @@ export class Puppet {
 /** The network side of one match, on the host or on a friend's machine. */
 export class NetSync {
   readonly isClient: boolean;
+  private epoch: number;
   private host: NetHost | null;
   private client: NetClient | null;
   private byNid = new Map<number, Agent>();
@@ -156,6 +159,8 @@ export class NetSync {
 
   constructor(private m: Match, public setup: MpSetup) {
     this.isClient = setup.role === 'client';
+    this.epoch = setup.epoch ?? 0;
+    for (const b of m.bots) b.spawnSeq = this.epoch * 1000;
     this.host = setup.host ?? null;
     this.client = setup.client ?? null;
     for (const a of m.agents) this.byNid.set(a.nid, a);
@@ -222,12 +227,12 @@ export class NetSync {
   matchOver(reason: string) {
     if (!this.host) return;
     this.sendStats();
-    const m = this.m;
+    const m = this.m, draw = m.result.draw ? 1 : 0;
     const key = (a: Agent) => a.score;
     const best = m.agents.reduce((x, a) => (key(a) > key(x) ? a : x), m.agents[0]);
     for (const b of this.puppets()) {
       const won = m.mode.respawn ? key(b) >= key(best) : m.score[b.team] > m.score[b.team === 'attack' ? 'defend' : 'attack'];
-      this.host.send(b.peer, { t: 'over', won, r: reason });
+      this.host.send(b.peer, { t: 'over', won, r: reason, dr: draw });
     }
   }
 
@@ -296,7 +301,7 @@ export class NetSync {
       a.push([x.nid, r2(x.pos.x), r2(x.pos.y), r2(x.pos.z), r3(x.yaw), r3(x.pitch), r2(x.crouch), r2(x.vel.x), r2(x.vel.y), r2(x.vel.z), fl, Math.ceil(Math.max(0, x.health)), GUN_IDS.indexOf(x.weapon.def.gun)]);
     }
     const base = {
-      t: 'sn', ts: r3(now()), k: ++this.snapK, s: STATES.indexOf(m.state), sT: r2(m.stateT), rc: r2(m.roundClock), tl: r2(Math.min(m.timeLeft, 1e6)), sc: [m.score.attack, m.score.defend], rn: m.round,
+      t: 'sn', ep: this.epoch, ts: r3(now()), k: ++this.snapK, s: STATES.indexOf(m.state), sT: r2(m.stateT), rc: r2(m.roundClock), tl: r2(Math.min(m.timeLeft, 1e6)), sc: [m.score.attack, m.score.defend], rn: m.round,
       ch: [CSTATES.indexOf(c.state), c.carrier?.nid ?? -1, r2(c.pos.x), r2(c.pos.z), r2(c.timer), r2(c.progress), c.worker?.nid ?? -1, SITES.indexOf(c.site), r2(c.pos.y)],
       a, dg: m.drops.pack(),
     };
@@ -321,14 +326,14 @@ export class NetSync {
   clientInit() {
     const m = this.m;
     m.state = 'freeze';
-    m.stateT = 12;
-    m.round = 1;
+    m.stateT = FREEZE_TIME;
+    m.round++;
     m.charge.state = 'carried';
     m.charge.carrier = null;
     for (const b of m.bots) b.vanish();
-    m.hud.message('Joining', 'Waiting for the host');
+    m.hud.message(m.round > 1 ? m.roundTitle() : 'Joining', 'Waiting for the host');
     m.hud.clearFeed();
-    this.client!.send({ t: 'ready' });
+    this.client!.send({ t: 'ready', ep: this.epoch });
   }
 
   /** Friend: what the round clock does between snapshots. */
@@ -336,7 +341,7 @@ export class NetSync {
     const m = this.m;
     if (m.state === 'freeze') {
       m.stateT -= dt;
-      if (this.lastK >= 0) m.hud.message(m.mode.respawn ? m.mode.name : `Round ${m.round}`, `Starts in ${Math.max(1, Math.ceil(m.stateT))}${m.mode.respawn ? '' : '. Press B to buy'}`);
+      if (this.lastK >= 0) m.hud.message(m.mode.respawn ? m.mode.name : m.roundTitle(), `Starts in ${Math.max(1, Math.ceil(m.stateT))}${m.mode.respawn ? '' : '. Press B to buy'}`);
     } else if (m.state === 'live') {
       m.roundClock += dt;
       m.timeLeft -= dt;
@@ -356,6 +361,7 @@ export class NetSync {
 
   private applySnapshot(s: Msg) {
     const m = this.m, p = m.player;
+    if ((s.ep ?? 0) !== this.epoch) return; // from before the sides changed (or just after, and we haven't yet)
     const k = s.k as number;
     if (k <= this.lastK) return; // late, out of order
     const first = this.lastK < 0;
@@ -522,7 +528,7 @@ export class NetSync {
       case 'round': {
         m.round = msg.n as number;
         m.state = 'freeze';
-        m.stateT = 12;
+        m.stateT = FREEZE_TIME;
         m.endKillcam();
         m.hud.damageReport(null);
         for (const a of m.agents) { a.roundDmg.clear(); a.roundKills = 0; }
@@ -531,8 +537,9 @@ export class NetSync {
         m.nades.clear();
         m.fx.setFire(null);
         m.hud.clearFeed();
-        m.openBuy(m.round === 1);
-        m.hud.message(`Round ${m.round}`, 'Buy time');
+        m.openBuy(m.freshRound());
+        m.hud.message(m.roundTitle(), 'Buy time');
+        if (m.freshRound() && m.round > 1 && m.mode.rounds) m.freshNotice();
         m.hud.spectate(null);
         break;
       }
@@ -546,7 +553,7 @@ export class NetSync {
         m.roundBanner(msg.w as Team, msg.r as string, mvp, msg.why as string);
         break;
       }
-      case 'over': m.finish(!!msg.won, msg.r as string); break;
+      case 'over': m.finish(!!msg.won, msg.r as string, !!msg.dr); break;
       case 'chat': {
         const a = this.agent(msg.n as number);
         if (a) m.hud.chat(a.name, a.team, msg.x as string, a.alive);
@@ -560,12 +567,12 @@ export class NetSync {
   private hostMsg(from: string, msg: Msg) {
     const m = this.m;
     const b = this.byPeer(from);
-    if (msg.t === 'ready') { this.ready.add(from); return; }
+    if (msg.t === 'ready') { if ((msg.ep ?? 0) === this.epoch) this.ready.add(from); return; }
     if (!b) return;
     switch (msg.t) {
       case 'st': {
-        this.ready.add(from);
         if (msg.q !== b.spawnSeq || !b.alive) break; // from before a respawn: ignore
+        this.ready.add(from);
         const pp = msg.p as number[], v = msg.v as number[];
         const ts = Number(msg.ts) || 0;
         (b.puppet as Puppet).clock.got(ts);

@@ -47,7 +47,7 @@ function hudEl(id: string, tag = 'div') {
   return e;
 }
 export interface DamageReport { killer: string | null; team: string | null; weapon: string; hp: number; rows: { name: string; team: string; given: number; givenHits: number; taken: number; takenHits: number }[] }
-export interface BoardInfo { mode: string; rounds: number; score: { attack: number; defend: number }; map: string }
+export interface BoardInfo { mode: string; rounds: number; score: { attack: number; defend: number }; map: string; /** Replaces the heading (half time). */ title?: string }
 /** Kill-feed picture for a weapon's display name. */
 function weaponIcon(name: string): string | undefined {
   if (name === 'Knife') return ICON.knife;
@@ -407,7 +407,7 @@ export class Hud {
     const t = (team: 'attack' | 'defend') => `<table class="${team === 'defend' ? 'def' : 'att'}">${head(team, team === 'attack' ? 'Breach' : 'Hold', info.score[team])}<tbody>${rows(team)}</tbody></table>`;
     const order: ('attack' | 'defend')[] = me.team === 'attack' ? ['attack', 'defend'] : ['defend', 'attack'];
     const title = { classic: 'Classic', wingman: 'Wingman', deathmatch: 'Deathmatch', armsrace: 'Arms Race', practice: 'Practice' }[info.mode] ?? '';
-    html(this.board, `<p class="bt">${title}${respawn ? '' : ` \u2014 round ${info.rounds}`}</p>` + order.map(t).join(''));
+    html(this.board, `<p class="bt${info.title ? ' big' : ''}">${info.title ?? title + (respawn ? '' : `, round ${info.rounds}`)}</p>` + order.map(t).join(''));
   }
 
   /** Damage given and taken this round, shown when you die (like CS's damage report). */

@@ -2,23 +2,27 @@ import type { Agent } from './agent';
 import { GUNS, type GunId } from './weapons';
 
 /**
- * Prices and rewards follow competitive CS2 (MR12 rules):
+ * Prices and rewards follow competitive CS2:
  * - round win $3,250, or $3,500 when the charge detonates or is defused
  * - losing pays a streak bonus: $1,400, then +$500 per further loss, capped at $3,400.
  *   Both teams start one step up (a pistol-round loss pays $1,900). A win steps the
  *   streak down by one rather than wiping it, so a team that trades rounds stays poor.
  * - attackers who lose on time without planting and are still alive get nothing
- * - attackers who plant but lose get $800 each on top of the loss bonus
+ * - attackers who plant but lose get $600 each on top of the loss bonus ($800 before May 2024)
+ * - in Classic, defenders get $50 each for every attacker eliminated, win or lose (since July 2025)
+ * - each half starts over at $800 (overtime halves at $10,000), see rounds.ts
  * - kill rewards depend on the weapon: rifles and pistols $300, SMGs $600,
  *   shotguns $900, the AWM $100, grenades $300, the knife $1,500
  */
 export const START_MONEY = 800;
 export const MAX_MONEY = 16000;
 export const REWARD = {
-  plant: 300, defuse: 300, win: 3250, objectiveWin: 3500, plantedLoss: 800,
+  plant: 300, defuse: 300, win: 3250, objectiveWin: 3500, plantedLoss: 600, teamKill: 50,
   loss: 1400, lossStep: 500, lossMax: 3400,
 };
 export const KILL_REWARD: Record<string, number> = { rifle: 300, pistol: 300, smg: 600, shotgun: 900, sniper: 100, knife: 1500, grenade: 300 };
+/** Losses in a row stop counting here, so one win always lowers the next loss's pay. */
+export const LOSS_CAP = 5;
 /** Loss-streak pay for a team that has lost `streak` rounds in a row (streak >= 1). */
 export const lossBonus = (streak: number) => Math.min(REWARD.lossMax, REWARD.loss + REWARD.lossStep * Math.max(0, streak - 1));
 

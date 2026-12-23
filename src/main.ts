@@ -12,7 +12,7 @@ import { applySurfaces, buildMap, BuiltMap, MAPS } from './map';
 import { drawPlan, nextTip } from './ui';
 import { loadSurfaces, type SurfaceSet } from './textures';
 import { loadModels } from './assets';
-import { Match } from './match';
+import { Match, type HalfCarry } from './match';
 import { loadSettings, saveSettings, keyLabel, setPointer, ACTIONS, type Settings } from './settings';
 import { SettingsUI, type ChangeKind } from './settingsui';
 import { setPlayerContrast } from './models';
@@ -395,6 +395,7 @@ function setUp(m: Match) {
   gfx.warmup(p.camera, p.vmScene, p.vmCamera);
   m.onHalf = (carry) => {
     // half time: same people, other sides
+    if (m.net) { changeSides(m, lobby.nextHalf(m.net, carry), carry); return; }
     const side = p.team === 'attack' ? 'defend' : 'attack';
     m.dispose();
     setUp(new Match(scene, map!, hud!, fx!, sfx, { ...settings, side }, innerWidth / innerHeight, undefined, carry));
@@ -407,6 +408,13 @@ function setUp(m: Match) {
     show('over', true);
     hud?.show(false);
   };
+}
+
+/** Friends' matches: everyone's game sets up the next half from the host's new teams. */
+function changeSides(m: Match, mp: MpSetup, carry: HalfCarry) {
+  mpNow = mp;
+  m.dispose();
+  setUp(new Match(scene, map!, hud!, fx!, sfx, { ...settings, mode: mp.mode, difficulty: mp.difficulty, killcam: false }, innerWidth / innerHeight, mp, carry));
 }
 
 async function startMatch(mp?: MpSetup) {
@@ -454,7 +462,8 @@ function showResults(m: Match, won: boolean) {
     const rank = 1 + m.agents.filter((a) => a.score > p.score).length;
     score = `#${rank} of ${m.agents.length}, ${p.score} points`;
   } else if (mode.id === 'armsrace') score = `Level ${Math.min(p.level + 1, 11)} of 11`;
-  $('overTitle').textContent = won ? 'Victory' : 'Defeat';
+  const draw = m.result.draw;
+  $('overTitle').textContent = draw ? 'Draw' : won ? 'Victory' : 'Defeat';
   $('overScore').innerHTML = mode.respawn ? score : `<span class="${p.team === 'attack' ? 'a' : 'd'}">${mine}</span> to <span class="${p.team === 'attack' ? 'd' : 'a'}">${theirs}</span>`;
   $('overMap').textContent = `${mode.name} on ${mapDef().name}. ${m.result.reason}.`;
   const rounds = mode.respawn ? Math.max(1, Math.round(m.roundClock / 30)) : Math.max(1, m.round);
@@ -462,7 +471,7 @@ function showResults(m: Match, won: boolean) {
   const hs = p.kills ? Math.round((p.headKills / p.kills) * 100) : 0;
   $('overStats').innerHTML = `<dl class="mystats"><div><dt>Kills</dt><dd>${p.kills}</dd></div><div><dt>Assists</dt><dd>${p.assists}</dd></div><div><dt>Deaths</dt><dd>${p.deaths}</dd></div><div><dt>${mode.respawn ? 'Damage' : 'ADR'}</dt><dd>${adr}</dd></div><div><dt>HS%</dt><dd>${hs}</dd></div><div><dt>MVPs</dt><dd>${p.mvps}</dd></div></dl>`;
   const r: MatchResult = {
-    won, kills: p.kills, deaths: p.deaths, assists: p.assists, mvps: p.mvps, damage: p.damageDealt, rounds, headshots: p.headKills,
+    won, draw, kills: p.kills, deaths: p.deaths, assists: p.assists, mvps: p.mvps, damage: p.damageDealt, rounds, headshots: p.headKills,
     mode: mode.id, map: mapDef().id, score: mode.respawn ? score : `${mine}-${theirs}`, bestRound: p.bestRound, events: [...m.events], flawless: !mode.respawn && theirs === 0,
   };
   const lvl0 = levelOf(profile.xp);
@@ -576,6 +585,10 @@ addEventListener('resize', () => {
 // ---- friends: the room, and keeping a multiplayer match running in a background tab
 const lobby = new Lobby($('tab-friends'), settings, {
   start: (setup) => { startMatch(setup); },
+  half: (setup, carry) => {
+    if (match) changeSides(match, setup, { ...carry, events: match.events });
+    else startMatch(setup); // still loading the map: go straight into the new half
+  },
   endMatch: (why) => {
     mpNow = null;
     closeMatch();

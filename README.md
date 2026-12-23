@@ -1,7 +1,7 @@
 # Breachpoint
 
 An original, lightweight browser tactical team shooter built to run well on laptops.
-Two teams (Breach vs Hold), rounds, first to 7. Three.js + TypeScript + Vite, $0 to host on GitHub Pages.
+Two teams (Breach vs Hold), first to 13 with a side swap after 12 rounds. Three.js + TypeScript + Vite, $0 to host on GitHub Pages.
 
 ## Play
 - Live build: https://tmac1123.github.io/breachpoint/
@@ -14,7 +14,7 @@ WASD move · mouse aim/shoot · Shift walk · C crouch · Space jump · R reload
 - Map "Sunhold": sunny sandstone town, three lanes, arches, 2-3 storey houses with shutters, sidewalks, cables; box-based collision
 - Rifle and pistol: hitscan, headshots x4, movement/jump inaccuracy, spray recoil you pull down against
 - Bots: A* navigation, field of view + line of sight, reaction time, aim error, burst fire; Easy/Normal/Hard
-- Rounds: 4s freeze, 1:45 timer, elimination or time-out (Hold wins), first to 7
+- Rounds (`src/rounds.ts`): 15 s freeze, 1:55 timer, halves of 12, first to 13, one 3 + 3 overtime at 12-12; Wingman halves of 8, first to 9
 - HUD: health, ammo, score, alive players, kill feed, radar, scoreboard, fps counter
 - Sounds are synthesized with WebAudio; textures are drawn in code. No third-party assets yet.
 

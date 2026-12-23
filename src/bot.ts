@@ -56,6 +56,8 @@ export interface BotCtx {
   agents: Agent[];
   roundClock: number; // seconds since round went live
   live: boolean;
+  /** Shooting allowed: the round is on, or just decided and the next one has not started. */
+  hot: boolean;
   fire(a: Agent): void;
   /** Line of sight (walls and smoke). */
   clear(a: THREE.Vector3, b: THREE.Vector3): boolean;
@@ -257,7 +259,7 @@ export class Bot extends Agent {
 
     // perception, a few times a second
     this.perceive -= dt;
-    if (this.perceive <= 0 && ctx.live) {
+    if (this.perceive <= 0 && ctx.hot) {
       this.perceive = 0.12;
       if (this.target && !this.canSee(this.target, ctx, true)) {
         this.lastSeen = this.target.pos.clone();
@@ -306,7 +308,7 @@ export class Bot extends Agent {
     const og = ctx.live ? ctx.objective(this) : null;
     if (og?.retake) this.pushed = true;
     if (this.target && !og?.commit) this.onObjective = false;
-    if (this.target && ctx.live && !og?.commit) {
+    if (this.target && ctx.hot && !og?.commit) {
       // aim
       const t = this.target;
       (this.aimHead ? t.head(_b) : t.chest(_b));

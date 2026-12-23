@@ -7,7 +7,7 @@ import { Effects } from './effects';
 import { Hud } from './hud';
 import { Input } from './input';
 import { BuiltMap, HOLDS, LANES, SITES, SPAWNS, type Site } from './map';
-import { available, botBuy, buy, canBuy, teamPlan, CATS, earn, ITEMS, ItemId, type ItemCat, KILL_REWARD, lossBonus, NADE_NAME, NADES, type NadeId, REWARD } from './economy';
+import { available, LOSS_CAP, botBuy, buy, canBuy, teamPlan, CATS, earn, ITEMS, ItemId, type ItemCat, KILL_REWARD, lossBonus, NADE_NAME, NADES, type NadeId, REWARD } from './economy';
 import type { Ambient } from './ambient';
 import { Grenades, GRAV, predictNade, type Thrown } from './grenades';
 import { GUNS, throughWall, type GunId } from './weapons';
@@ -18,13 +18,13 @@ import { Sfx } from './audio';
 import { agentDef } from './agents';
 import { chatLine, type ChatEvent } from './chat';
 import { DM_POINTS, LADDER, modeInfo, type ModeInfo } from './modes';
+import { matchPoint, periodOf, target, verdict } from './rounds';
 import { buildSoldier, type SoldierModel } from './models';
 import { NetSync, Puppet, type MpSetup } from './mp';
 
 import type { Settings } from './settings';
 export type { Settings };
 
-export const WIN_ROUNDS = 7;
 const ROUND_TIME = 115; // CS2: 1:55
 const WINGMAN_TIME = 90;
 const RESPAWN_TIME = 2.6;
@@ -33,7 +33,7 @@ const KILLCAM_LEN = 3.2; // seconds of replay before the kill
 const KILLCAM_HOLD = 1.0; // then a moment on the kill
 const SNAP_HZ = 30;
 const SNAP_N = 5 * SNAP_HZ;
-const FREEZE_TIME = 12;
+export const FREEZE_TIME = 15; // CS2: 15
 const BUY_WINDOW = 20; // seconds into the live round you can still buy in spawn (CS2: 20)
 const BUY_RADIUS = 11;
 const PLANT_TIME = 3.2;
@@ -42,7 +42,8 @@ const KIT_DEFUSE_TIME = 5;
 const DEFUSE_REACH = 1.7;
 const BLAST_RADIUS = 14;
 const CHARGE_TIME = 40;
-const END_TIME = 4.5;
+const END_TIME = 7; // CS2: 7
+const BREAK_TIME = 8; // half time: this much more, with the scoreboard up (CS2: 15 in all)
 
 const NAMES_A = ['Rook', 'Vega', 'Kilo', 'Juno', 'Mako', 'Tarn'];
 const NAMES_D = ['Brask', 'Ozzy', 'Nyx', 'Dune', 'Hale', 'Quill', 'Rho'];
@@ -99,11 +100,11 @@ function shuffle<T>(a: T[]): T[] {
   return a;
 }
 
-/** What survives the change of sides at half time, by name. */
+/** What survives the change of sides at half time. Your team first in `mates`; friends' matches go by nid. */
 export interface HalfCarry { score: { attack: number; defend: number }; round: number; events: Set<string>; you: Partial<Agent>; mates: Partial<Agent>[]; foes: Partial<Agent>[] }
 const CARRY = ['kills', 'deaths', 'assists', 'damageDealt', 'headKills', 'mvps', 'score', 'bestRound'] as const;
 
-/** One offline match: you plus bot teammates against bots, first to 7 rounds. */
+/** One match (or, in round modes, the part of it played on one side): you and bots or friends. */
 export class Match {
   player: Player;
   bots: Bot[] = [];
@@ -116,9 +117,9 @@ export class Match {
   round = 0;
   onOver: (won: boolean) => void = () => {};
   mode: ModeInfo;
-  winRounds: number;
-  half = 1;
-  /** Half time: the game sets up a second match with the sides changed (offline round modes). */
+  /** Halves and overtime. Modes without rounds never look at it. */
+  private get fmt() { return this.mode.rounds ?? { half: 12, ot: 0 }; }
+  /** Half time: the game sets up the next part with the sides changed. */
   onHalf: ((c: HalfCarry) => void) | null = null;
   /** Who planted / defused this round (for the MVP). */
   planter: Agent | null = null;
@@ -148,7 +149,7 @@ export class Match {
   /** Deathmatch: the gun you last picked keeps coming back on respawn. */
   dmPick: GunId | null = null;
   /** How the match ended, for the results screen. */
-  result = { won: false, reason: '' };
+  result = { won: false, reason: '', draw: false };
   spotted = new Set<Agent>();
   private spotT = 0;
   specIdx = 0;
@@ -182,7 +183,6 @@ export class Match {
     half?: HalfCarry,
   ) {
     this.mode = modeInfo(settings.mode);
-    this.winRounds = this.mode.win ?? WIN_ROUNDS;
     const me = mp?.roster.find((r) => r.nid === mp.you);
     const side = me ? me.team : this.mode.id === 'practice' ? 'attack' : settings.side;
     const look = agentDef(side === 'attack' ? settings.agentA : settings.agentD, side);
@@ -219,15 +219,19 @@ export class Match {
       for (let i = 0; i < 5; i++) { const b = new Bot(NAMES_D[i], 'defend', diff); b.passive = true; this.addBot(b); }
     } else for (let i = 0; i < n; i++) this.addBot(new Bot(names(other)[i], other, diff));
     if (half) {
-      // second half: everyone keeps their numbers and changes sides
-      this.half = 2;
+      // sides changed: everyone keeps their numbers
       this.score = { ...half.score };
       this.round = half.round;
       this.events = half.events;
-      const mates = this.bots.filter((b) => b.team === side), foes = this.bots.filter((b) => b.team !== side);
-      Object.assign(this.player, half.you);
-      mates.forEach((b, i) => Object.assign(b, half.mates[i]));
-      foes.forEach((b, i) => Object.assign(b, half.foes[i]));
+      if (mp) {
+        const all = [half.you, ...half.mates, ...half.foes];
+        for (const a of this.agents) { const { name: _name, ...stats } = all.find((x) => x.nid === a.nid) ?? {}; Object.assign(a, stats); }
+      } else {
+        const mates = this.bots.filter((b) => b.team === side), foes = this.bots.filter((b) => b.team !== side);
+        Object.assign(this.player, half.you);
+        mates.forEach((b, i) => Object.assign(b, half.mates[i]));
+        foes.forEach((b, i) => Object.assign(b, half.foes[i]));
+      }
     }
     this.hud.notice('');
     this.ghost = buildSoldier(side, look);
@@ -252,6 +256,7 @@ export class Match {
       agents: this.agents,
       get roundClock() { return self.roundClock; },
       get live() { return self.state === 'live'; },
+      get hot() { return self.state === 'live' || self.state === 'end'; },
       fire: (a) => this.fire(a),
       clear: (a, b) => this.sightClear(a, b),
       throwNade: (b, type, at) => this.botThrow(b, type, at),
@@ -275,7 +280,7 @@ export class Match {
     if (mp?.role === 'client') this.net!.clientInit();
     else if (this.mode.respawn || this.mode.id === 'practice') this.startFree();
     else this.startRound();
-    if (this.mode.id !== 'practice') this.sayLater(1.5 + Math.random() * 2, 'matchStart', 0.8);
+    if (this.mode.id !== 'practice' && !half) this.sayLater(1.5 + Math.random() * 2, 'matchStart', 0.8);
   }
 
   private addBot(b: Bot) {
@@ -557,6 +562,12 @@ export class Match {
 
   startRound() {
     this.round++;
+    const part = periodOf(this.fmt, this.round), fresh = this.round === part.start;
+    if (fresh) {
+      // every half starts over: same money for all, nothing kept
+      this.lossStreak = { attack: 1, defend: 1 };
+      for (const a of this.agents) { a.loseLoadout(); a.money = part.money; }
+    }
     this.plantedThisRound = false;
     this.planter = this.defuser = this.defuseBot = null;
     this.endKillcam();
@@ -580,7 +591,7 @@ export class Match {
     for (const team of ['attack', 'defend'] as const) {
       const mates = this.bots.filter((b) => b.team === team && !b.puppet);
       const them = team === 'attack' ? 'defend' : 'attack';
-      const plan = teamPlan(mates, this.round === 1 || (this.half === 2 && this.round === this.winRounds), this.score[them] === this.winRounds - 1);
+      const plan = teamPlan(mates, fresh, matchPoint(this.fmt, this.score, them) || this.round === part.end);
       for (const b of mates) botBuy(b, plan);
     }
     // attackers push one site together, with one player on another route
@@ -615,11 +626,11 @@ export class Match {
     c.state = 'carried'; c.carrier = carrier; c.progress = 0; c.worker = null; c.timer = 0;
     c.site = site;
     // first round: open the shop so new players see where buying happens
-    this.openBuy(this.round === 1 || (this.half === 2 && this.round === this.winRounds));
-    this.hud.message(`Round ${this.round}`, 'Buy time');
-    if (this.half === 2 && this.round === this.winRounds) this.hud.notice(`Second half: you now play ${pt === 'attack' ? 'Breach' : 'Hold'}`);
+    this.openBuy(fresh);
+    this.hud.message(this.roundTitle(), 'Buy time');
     this.hud.spectate(null);
-    if (carrier.isPlayer) this.hud.notice(SITES.length > 1 ? 'You carry the charge: plant it at site A or B' : 'You carry the charge: plant it at the site');
+    if (fresh && this.round > 1) this.freshNotice();
+    else if (carrier.isPlayer) this.hud.notice(SITES.length > 1 ? 'You carry the charge: plant it at site A or B' : 'You carry the charge: plant it at the site');
     this.net?.roundStarted();
   }
 
@@ -954,11 +965,11 @@ export class Match {
 
   private endRound(winner: Team, reason: string) {
     this.state = 'end';
-    this.stateT = END_TIME;
     this.score[winner]++;
+    this.stateT = END_TIME + (this.breakNext() ? BREAK_TIME : 0);
     const loser: Team = winner === 'attack' ? 'defend' : 'attack';
     // CS2 economy (see economy.ts)
-    this.lossStreak[loser]++;
+    this.lossStreak[loser] = Math.min(LOSS_CAP, this.lossStreak[loser] + 1);
     this.lossStreak[winner] = Math.max(0, this.lossStreak[winner] - 1);
     const lossPay = lossBonus(this.lossStreak[loser]);
     const objective = reason === 'Charge detonated' || reason === 'Charge defused';
@@ -967,6 +978,11 @@ export class Match {
       if (a.team === winner) earn(a, objective ? REWARD.objectiveWin : REWARD.win);
       else if (timeout && a.team === 'attack' && a.alive) continue; // saved instead of playing for the plant
       else earn(a, lossPay + (a.team === 'attack' && this.plantedThisRound ? REWARD.plantedLoss : 0));
+    }
+    if (this.mode.id === 'classic') {
+      let down = 0;
+      for (const a of this.agents) if (a.team === 'defend') down += a.roundKills;
+      for (const a of this.agents) if (a.team === 'defend') earn(a, REWARD.teamKill * down);
     }
     const won = winner === this.player.team;
     this.sfx.roundEnd(won);
@@ -985,7 +1001,7 @@ export class Match {
     // last one standing: won a round as the only one alive on your team, with more than one teammate
     const p = this.player;
     if (won && p.alive && this.agents.filter((a) => a.team === p.team).length > 1 && this.aliveCount(p.team) === 1) this.onEvent('clutch');
-    const over = this.score[winner] >= this.winRounds;
+    const end = verdict(this.fmt, this.score), over = !!end;
     this.roundBanner(winner, reason, mvp, why);
     // chat
     const talker = (t: Team) => { const l = this.bots.filter((b) => b.team === t); return l[Math.floor(Math.random() * l.length)]; };
@@ -993,13 +1009,47 @@ export class Match {
       this.sayLater(1 + Math.random(), 'wonRound', 0.25, talker(winner));
       this.sayLater(1.5 + Math.random(), 'lostRound', 0.15, talker(loser));
     }
-    if (over) this.finish(won, reason);
+    if (end) this.finish(end === this.player.team, end === 'draw' ? `Level after ${this.round} rounds` : reason, end === 'draw');
   }
 
-  private halfDue() { return this.half === 1 && this.round === this.winRounds - 1 && !!this.onHalf && !this.net && !this.mode.respawn && this.mode.id !== 'practice'; }
+  /** The half that starts after this round, if this was the last one of its half. */
+  private breakNext() {
+    if (!this.mode.rounds || this.round !== periodOf(this.fmt, this.round).end || verdict(this.fmt, this.score)) return null;
+    return periodOf(this.fmt, this.round + 1);
+  }
+
+  /** The end of a half: once the round banner has been up, the score and what comes next. Null while it isn't showing. */
+  private halfBreak(): string | null {
+    if (this.state !== 'end' || this.stateT > BREAK_TIME) return null;
+    const next = this.breakNext();
+    if (!next) return null;
+    const p = this.player.team, side = (p === 'attack') === next.swap ? 'Hold' : 'Breach';
+    this.hud.message('', '');
+    return `${next.kind === 'ot1' ? 'Overtime' : 'Half time'}. ${next.swap ? `Sides swap: you play ${side} next` : `First to ${target(this.fmt, this.round)}, you stay on ${side}`}`;
+  }
+
+  /** First round of a half. */
+  freshRound() { return !this.mode.rounds || this.round === periodOf(this.fmt, this.round).start; }
+
+  /** A new half: which side you are on now, and that the money started over. */
+  freshNotice() {
+    const p = this.player;
+    this.hud.notice(`You play ${p.team === 'attack' ? 'Breach' : 'Hold'}${p.carrying ? ' and carry the charge' : ''}. Everyone starts over with $${periodOf(this.fmt, this.round).money.toLocaleString('en-US')}`);
+  }
+
+  /** Heading while everyone buys: which round it is, and what hangs on it. */
+  roundTitle() {
+    if (!this.mode.rounds) return `Round ${this.round}`;
+    const part = periodOf(this.fmt, this.round), a = matchPoint(this.fmt, this.score, 'attack'), d = matchPoint(this.fmt, this.score, 'defend');
+    if (a || d) return `Match point for ${a ? 'Breach' : 'Hold'}`;
+    if (this.round === part.end) return 'Last round of the half';
+    if (this.round === part.start && this.round > 1) return `${part.kind === 'second' ? 'Second half' : part.kind === 'ot1' ? 'Overtime' : 'Overtime, second half'}: you play ${this.player.team === 'attack' ? 'Breach' : 'Hold'}`;
+    return `Round ${this.round}`;
+  }
+
 
   private carryOver(): HalfCarry {
-    const pick = (a: Agent) => ({ ...Object.fromEntries(CARRY.map((k) => [k, a[k]])), ...(a.isPlayer ? {} : { name: a.name }) }) as Partial<Agent>;
+    const pick = (a: Agent) => ({ ...Object.fromEntries(CARRY.map((k) => [k, a[k]])), ...(a.isPlayer ? {} : { name: a.name }), nid: a.nid }) as Partial<Agent>;
     return {
       score: { attack: this.score.defend, defend: this.score.attack }, round: this.round, events: this.events, you: pick(this.player),
       mates: this.bots.filter((b) => b.team === this.player.team).map(pick), foes: this.bots.filter((b) => b.team !== this.player.team).map(pick),
@@ -1045,7 +1095,7 @@ export class Match {
     else if (this.mode.id === 'practice') this.updatePractice(dt, input);
     else if (this.state === 'freeze') {
       this.stateT -= dt;
-      this.hud.message(this.half === 2 && this.round === this.winRounds ? 'Second half' : this.round === this.winRounds - 1 && this.half === 1 && this.onHalf ? 'Last round of the half' : `Round ${this.round}`, `Starts in ${Math.ceil(this.stateT)}. Press B to buy`);
+      this.hud.message(this.roundTitle(), `Starts in ${Math.ceil(this.stateT)}. Press B to buy`);
       if (this.stateT <= 0) {
         this.state = 'live';
         this.hud.message('', '');
@@ -1061,7 +1111,7 @@ export class Match {
     } else if (this.state === 'end') {
       this.stateT -= dt;
       if (this.stateT <= 0) {
-        if (this.halfDue()) { this.onHalf!(this.carryOver()); return; }
+        if (this.breakNext()?.swap && this.onHalf) { this.onHalf(this.carryOver()); return; }
         this.startRound();
       }
     }
@@ -1072,8 +1122,9 @@ export class Match {
       p.update(dt, input, this.map.world, frozen, () => this.sfx.reload(p.weapon.def.gun, p.weapon.def.reloadTime));
       if (p.hand === 'knife' && hand0 !== 'knife') this.sfx.knifeDraw();
       if (this.mode.id === 'armsrace') this.arHold(p);
-      // nobody can hurt anyone during freeze time (CS rule): no shots, swings or throws until the round is live
-      const armed = this.state === 'live' || this.mode.respawn || this.mode.id === 'practice';
+      // nobody can hurt anyone during freeze time (CS rule): no shots, swings or throws until the round is live.
+      // Once it is decided the shooting goes on until the next one starts: survivors can still lose their guns
+      const armed = this.state === 'live' || this.state === 'end' || this.mode.respawn || this.mode.id === 'practice';
       if (p.fireRequest && armed) this.fire(p);
       if (p.knifeRequest && armed) this.knife(p, p.knifeRequest === 'heavy');
       if (p.throwRequest && armed) {
@@ -1146,7 +1197,8 @@ export class Match {
       this.settings.xRecoil ? -Math.tan(p.recoilYaw * (1 - VIEW_PUNCH)) * this.pxPerTan() : 0,
       this.settings.xRecoil ? -Math.tan(p.recoilPitch * (1 - VIEW_PUNCH)) * this.pxPerTan() : 0);
     this.hud.drawRadar(viewer.pos.x, viewer.pos.z, viewer.yaw, this.agents, this.spotted, p.team);
-    this.hud.scoreboard(input.down('Tab'), this.agents, { mode: this.mode.id, rounds: Math.max(1, this.round - (this.state === 'live' || this.state === 'freeze' ? 1 : 0)), score: this.score, map: '' });
+    const brk = this.halfBreak();
+    this.hud.scoreboard(!!brk || input.down('Tab'), this.agents, { mode: this.mode.id, rounds: Math.max(1, this.round - (this.state === 'live' || this.state === 'freeze' ? 1 : 0)), score: this.score, map: '', title: brk ?? undefined });
     this.net?.post(dt, input);
   }
 
@@ -1159,14 +1211,14 @@ export class Match {
   private lastGun: GunId = 'glock';
   onEvent(id: string) { this.events.add(id); }
 
-  finish(won: boolean, reason: string) {
+  finish(won: boolean, reason: string, draw = false) {
     if (this.state === 'over') return;
     this.state = 'over';
-    this.result = { won, reason };
+    this.result = { won, reason, draw };
     this.net?.matchOver(reason);
     this.endKillcam();
     this.hud.practice(null);
-    for (const b of this.bots) this.sayLater(0.6 + Math.random() * 2, b.team === this.player.team ? (won ? 'matchWon' : 'matchLost') : (won ? 'matchLost' : 'matchWon'), 0.35, b);
+    if (!draw) for (const b of this.bots) this.sayLater(0.6 + Math.random() * 2, b.team === this.player.team ? (won ? 'matchWon' : 'matchLost') : (won ? 'matchLost' : 'matchWon'), 0.35, b);
     setTimeout(() => this.onOver(won), 2500);
   }
 
