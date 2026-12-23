@@ -108,9 +108,10 @@ const crate: Gen = (u, v, o) => {
   const board = Math.max(frame, diag);
   const s = (0.8 + 0.25 * id) * (0.8 + 0.35 * grain);
   const sb = (0.75 + 0.3 * grain);
-  o.r = board ? 0.55 * sb : 0.70 * s * gap + 0.2 * (1 - gap);
-  o.g = board ? 0.38 * sb : 0.50 * s * gap + 0.13 * (1 - gap);
-  o.b = board ? 0.22 * sb : 0.30 * s * gap + 0.08 * (1 - gap);
+  // old pine, gone grey-tan in the sun
+  o.r = board ? 0.66 * sb : 0.62 * s * gap + 0.16 * (1 - gap);
+  o.g = board ? 0.56 * sb : 0.52 * s * gap + 0.13 * (1 - gap);
+  o.b = board ? 0.42 * sb : 0.38 * s * gap + 0.10 * (1 - gap);
   o.h = board ? 0.9 : 0.55 * gap + grain * 0.06;
   o.ro = 0.8;
 };
@@ -122,9 +123,9 @@ const slats = (c: [number, number, number]): Gen => (u, v, o) => {
   const grain = fbm(u, v, 40, 3, 3, 61);
   const gap = sstep(0.0, 0.08, Math.min(f, 1 - f));
   const s = 0.85 + 0.2 * grain;
-  o.r = mix(c[0] * s, 0.45 * s, peel) * (0.5 + 0.5 * gap);
-  o.g = mix(c[1] * s, 0.33 * s, peel) * (0.5 + 0.5 * gap);
-  o.b = mix(c[2] * s, 0.2 * s, peel) * (0.5 + 0.5 * gap);
+  o.r = mix(c[0] * s, 0.50 * s, peel) * (0.5 + 0.5 * gap);
+  o.g = mix(c[1] * s, 0.42 * s, peel) * (0.5 + 0.5 * gap);
+  o.b = mix(c[2] * s, 0.33 * s, peel) * (0.5 + 0.5 * gap);
   o.h = 0.6 * gap - peel * 0.1;
   o.ro = mix(0.55, 0.85, peel);
 };
@@ -158,8 +159,8 @@ export const SURFACES: Record<SurfaceKey, { gen: () => Gen; normal: number; max?
   red: { gen: () => plaster([0.78, 0.30, 0.22], 20), normal: 2 },
   floor: { gen: () => slabs, normal: 3 },
   crate: { gen: () => crate, normal: 3, max: 1024 },
-  shutter: { gen: () => slats([0.16, 0.42, 0.42]), normal: 2, max: 512 },
-  door: { gen: () => slats([0.42, 0.24, 0.13]), normal: 2, max: 512 },
+  shutter: { gen: () => slats([0.70, 0.69, 0.63]), normal: 2, max: 512 },
+  door: { gen: () => slats([0.50, 0.37, 0.26]), normal: 2, max: 512 },
   metal: { gen: () => metal, normal: 1, max: 512 },
   awning: { gen: () => canvasStripes, normal: 1, max: 512 },
 };

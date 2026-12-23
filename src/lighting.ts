@@ -95,10 +95,12 @@ export function bakedLight(mat: THREE.Material) {
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         {
           vec2 vl = texture( uVol, vVol ).rg;
-          float sky = mix( 0.22, 1., vl.r );
+          float sky = mix( 0.36, 1., vl.r );
           reflectedLight.indirectDiffuse *= sky;
           reflectedLight.indirectSpecular *= sky;
           reflectedLight.indirectDiffuse += material.diffuseColor * uBounce * vl.g;
+          // roofed passages are lit by their lamps
+          reflectedLight.indirectDiffuse += material.diffuseColor * vec3( .17, .145, .115 ) * ( 1. - vl.r ) * ( 1. - vl.r );
         }`);
   };
   const key = mat.customProgramCacheKey.bind(mat);

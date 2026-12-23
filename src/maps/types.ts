@@ -21,7 +21,7 @@ export interface PropLayout {
 
 export type MatKey = 'sand' | 'sandDark' | 'cream' | 'red' | 'floor' | 'crate' | 'shutter' | 'door' | 'metal' | 'awning'
   | 'glass' | 'window' | 'iron' | 'beam' | 'lamp' | 'pot' | 'leaf' | 'bulb' | 'awningB' | 'awningG' | 'water' | 'white' | 'blueDoor' | 'tile'
-  | 'asphalt' | 'paintRed' | 'paintWhite';
+  | 'asphalt' | 'paintRed' | 'paintWhite' | 'grey' | 'ochre' | 'band' | 'mud' | 'kit' | 'mark';
 
 export interface Facade { axis: 'x' | 'z'; face: number; out: 1 | -1; a0: number; a1: number; base: number; h: number; m: MatKey; floors: number }
 

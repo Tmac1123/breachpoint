@@ -102,8 +102,8 @@ attribute float aDrop; attribute vec3 aNrm; attribute float aPh;`)
   };
 }
 
-const LAUNDRY = [0xf2efe8, 0xe9e4d6, 0x9fb7d6, 0xd77a5e, 0xf0d58a, 0x7f9c78, 0xffffff, 0xc9d7e6, 0xb84a3e];
-const BUNTING = [0xb5523b, 0xd19a3c, 0x3f7f7a, 0xe8dcc0, 0x3b4f80, 0xc76b4a];
+const LAUNDRY = [0xd8d4c8, 0xcfc8b8, 0x8496a8, 0xa8705c, 0xc4b080, 0x77866f, 0xdedcd4, 0xa9b2ba, 0x8a4c40];
+const BUNTING = [0x96503f, 0xae8848, 0x4a706c, 0xcfc6b0, 0x46506c, 0xa06a50];
 
 // --------------------------------------------------------------------------- breakables
 
@@ -376,7 +376,7 @@ if (aWing != 0.0) {
     ];
     const mats = [
       new THREE.MeshStandardMaterial({ color: 0x2c5a2e, roughness: 0.12, metalness: 0.1 }),
-      new THREE.MeshStandardMaterial({ color: 0xb3653f, roughness: 0.9 }),
+      new THREE.MeshStandardMaterial({ color: 0x94684e, roughness: 0.9 }),
       new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.35, metalness: 0.75 }),
     ];
     const spots: { x: number; y: number; z: number; w: number; d: number }[] = [];

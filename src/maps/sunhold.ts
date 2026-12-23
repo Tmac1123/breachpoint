@@ -59,7 +59,8 @@ export const SUNHOLD: MapDef = {
   accent: '#e2b567',
   ambience: { bell: [X(3), 22, Z(1) + 18] },
   bounds: MAP,
-  houseMats: ['sand', 'cream', 'red', 'sand', 'cream'],
+  dust: 0.82,
+  houseMats: ['grey', 'band', 'mud', 'cream', 'grey', 'band', 'cream'],
   defs: [
     ...gridBlocks(G, { heights: [7.5, 9, 6.5, 8, 10, 7, 8.5, 6, 9.5] }),
 
@@ -196,7 +197,7 @@ export const SUNHOLD: MapDef = {
   skyline: { tower: [X(4), MAP.maxZ + 14] },
   decor: (k: Kit) => {
     // vaulted arches under every doorway
-    for (const d of doorways(G)) k.push('sand', archGeometry(THREE, d.x, d.z, d.alongX, TEX_SAND));
+    for (const d of doorways(G)) k.push('grey', archGeometry(THREE, d.x, d.z, d.alongX, TEX_SAND));
     // balcony on a long-street house
     const f = k.facades.find((q) => q.axis === 'z' && q.out < 0 && q.floors >= 2 && q.a1 - q.a0 > 8 && q.face > 15);
     if (f) {
@@ -215,7 +216,7 @@ export const SUNHOLD: MapDef = {
     for (const y of [2.6, 5.2, 7.9]) {
       k.cyl('metal', (xs + xe) / 2, y, zf - 1.4, 0.035, xe - xs + 0.2, 8, 'x');
       k.cyl('metal', (xs + xe) / 2, y, zf - 0.25, 0.035, xe - xs + 0.2, 8, 'x');
-      k.box('crate', xs - 0.05, y - 0.08, zf - 1.45, xe - xs + 0.1, 0.05, 1.25);
+      k.box('beam', xs - 0.05, y - 0.08, zf - 1.45, xe - xs + 0.1, 0.05, 1.25);
     }
     for (let x = xs; x < xe; x += 4) {
       const g = new THREE.CylinderGeometry(0.03, 0.03, 3.4, 8);

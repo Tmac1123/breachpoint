@@ -117,10 +117,10 @@ export interface Look {
 export const LOOK: Look = {
   // a dusty, sun-bleached noon: pale hazy sky, soft bright shade, muted plaster, nothing glossy
   zen: [0.13, 0.27, 0.5], hor: [0.62, 0.72, 0.8], cloud: 0.5,
-  sun: [1, 0.93, 0.82], sunI: 3.8,
-  hemiSky: [0.8, 0.86, 0.96], hemiGround: [0.62, 0.55, 0.46], hemiI: 1.7,
+  sun: [1, 0.92, 0.79], sunI: 4.0,
+  hemiSky: [0.76, 0.84, 1.0], hemiGround: [0.58, 0.54, 0.5], hemiI: 1.6,
   envI: 0.6, fog: [0.68, 0.73, 0.76],
-  sat: 0.92, curve: 0.2, lift: 0.015, shadowTint: [0, 0.002, 0.006], lightTint: [0.006, 0.003, -0.006], vig: 0.95,
+  sat: 0.94, curve: 0.3, lift: 0.01, shadowTint: [0, 0.002, 0.006], lightTint: [0.006, 0.003, -0.006], vig: 0.95,
 };
 
 function skyDome(desat = 0): THREE.Mesh {

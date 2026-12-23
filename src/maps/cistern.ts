@@ -40,7 +40,7 @@ export const CISTERN: MapDef = {
   wingman: true,
   ambience: { fountain: P(9, 6.5) },
   bounds: MAP,
-  houseMats: ['cream', 'sand', 'cream', 'red'],
+  houseMats: ['grey', 'mud', 'grey', 'band'],
   defs: [
     ...gridBlocks(G, { heights: [7, 8.5, 6.5, 8, 7.5, 9, 6, 9.5] }),
     // ---- upper lane: a cart and crates to hop between, the balcony nook
@@ -104,7 +104,7 @@ export const CISTERN: MapDef = {
   },
   skyline: { tower: [X(3), MAP.maxZ + 10] },
   decor: (k: Kit) => {
-    for (const d of doorways(G)) k.push('sand', archGeometry(THREE, d.x, d.z, d.alongX, 4));
+    for (const d of doorways(G)) k.push('grey', archGeometry(THREE, d.x, d.z, d.alongX, 4));
     // the square's well
     const [wx, wz] = P(9, 6.5, 0, 0);
     k.cyl('sandDark', wx, 0, wz, 0.9, 0.85, 20);

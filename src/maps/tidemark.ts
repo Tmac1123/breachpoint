@@ -51,8 +51,9 @@ export const TIDEMARK: MapDef = {
   bounds: MAP,
   harbor: true,
   ambience: { fountain: [fx, fz], horn: [48, 17, -60] },
-  houseMats: ['white', 'cream', 'white', 'sand', 'white', 'cream'],
-  tint: { shutter: 0x8fb4ff, door: 0xa8c6ff, floor: 0xe8e4dc, sandDark: 0xf2efe8 },
+  houseMats: ['ochre', 'white', 'grey', 'ochre', 'cream', 'white'],
+  dust: 0.22,
+  tint: { shutter: 0x86b0a0, door: 0xb9c4c0, floor: 0xdce4f0 },
   defs: [
     ...gridBlocks(G, { harbor: true, heights: [7, 8.5, 6.5, 9.5, 7.5, 6, 8, 10, 7] }),
 

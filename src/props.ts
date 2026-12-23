@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { models, type PropId } from './assets';
 import type { World } from './physics';
+import { weather } from './weather';
 import type { PropLayout } from './maps/types';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -21,11 +22,16 @@ export interface PropCtx {
 interface Place { x: number; y: number; z: number; ry?: number; s?: number }
 
 const instMats = new WeakMap<THREE.Material, THREE.Material>();
-function instMat(m: THREE.Material) {
+function instMat(m: THREE.Material, plant: boolean) {
   let c = instMats.get(m);
-  if (!c) instMats.set(m, (c = m.clone()));
+  if (!c) {
+    instMats.set(m, (c = m.clone()));
+    // leaves and bark dusty and sun-dried, not garden green
+    if (plant) weather(c as THREE.MeshStandardMaterial, { base: 0, streaks: 0, blotch: 0.3, mute: 0.5 });
+  }
   return c;
 }
+const PLANTS = new Set<PropId>(['tree', 'bush', 'grass', 'palm']);
 
 /** One InstancedMesh per sub-mesh of the prop: a whole row of AC units is a couple of draw calls. */
 function instanced(id: PropId, places: Place[], root: THREE.Object3D, shadow = true) {
@@ -48,7 +54,7 @@ function instanced(id: PropId, places: Place[], root: THREE.Object3D, shadow = t
     geo.applyMatrix4(mesh.matrixWorld);
     // its own copy of the material: sharing one between instanced and plain meshes makes three
     // rebuild the shader parameters every frame as it flips between the two program variants
-    const inst = new THREE.InstancedMesh(geo, Array.isArray(mesh.material) ? mesh.material.map(instMat) : instMat(mesh.material), places.length);
+    const inst = new THREE.InstancedMesh(geo, Array.isArray(mesh.material) ? mesh.material.map((o) => instMat(o, PLANTS.has(id))) : instMat(mesh.material, PLANTS.has(id)), places.length);
     places.forEach((pl, i) => {
       q.setFromAxisAngle(up, pl.ry ?? 0);
       m.compose(p.set(pl.x, pl.y, pl.z), q, s.setScalar(pl.s ?? 1));
