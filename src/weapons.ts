@@ -23,11 +23,25 @@ export interface WeaponDef {
   airSpread: number;
   recoil: number[]; // vertical kick per shot index (radians)
   recoilYaw: number; // horizontal wobble amplitude
+  /** Automatic guns: where the spray points after each shot, in degrees [right, up]. Fixed, so it can be learned. */
+  spray?: [number, number][];
   range: number;
   cls: GunClass;
   pellets?: number; // shotguns: rays per shot (damage is per pellet)
-  scope?: number; // snipers: zoomed vertical FOV (degrees); unscoped they are very inaccurate
+  scope?: [number, number]; // snipers: vertical FOV (degrees) of the two zoom steps; unscoped they are very inaccurate
   speed?: number; // movement speed while held, as a share of the knife's 250 units/s (CS2 values)
+}
+
+/** A spray pattern from a few key shots [shot, right, up] (degrees), smoothed in between. */
+function spray(...keys: [number, number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (let k = 0; k < keys.length - 1; k++) {
+    const [s0, x0, y0] = keys[k], [s1, x1, y1] = keys[k + 1];
+    for (let s = s0; s < s1; s++) { const t = (s - s0) / (s1 - s0), e = t * t * (3 - 2 * t); out.push([x0 + (x1 - x0) * e, y0 + (y1 - y0) * t]); }
+  }
+  const l = keys[keys.length - 1];
+  out.push([l[1], l[2]]);
+  return out;
 }
 
 /** Guns (models: RETROFLESHED Arsenal 128, see CREDITS.md). Damage, armour penetration, range falloff, fire rate and movement speed follow the CS2 gun each one stands in for
@@ -38,6 +52,7 @@ export const GUNS: Record<GunId, WeaponDef> = {
     mag: 30, reserve: 90, reloadTime: 2.5,
     baseSpread: 0.0025, moveSpread: 0.08, airSpread: 0.16,
     recoil: [0.014, 0.018, 0.023, 0.026, 0.028, 0.026, 0.022, 0.018, 0.014, 0.012],
+    spray: spray([0, 0, 0], [2, 0.05, 1.2], [5, -0.25, 3.9], [9, 0.8, 7.4], [14, -2.3, 8.5], [17, -2.7, 8.2], [22, 2.8, 8.9], [25, 3.1, 8.6], [30, -1.6, 9.1]),
     recoilYaw: 0.015, range: 200,
   },
   scar: {
@@ -45,6 +60,7 @@ export const GUNS: Record<GunId, WeaponDef> = {
     mag: 30, reserve: 90, reloadTime: 2.2,
     baseSpread: 0.0018, moveSpread: 0.07, airSpread: 0.15,
     recoil: [0.011, 0.014, 0.017, 0.019, 0.02, 0.019, 0.017, 0.014, 0.011, 0.009],
+    spray: spray([0, 0, 0], [3, 0.1, 1.5], [8, -0.7, 4.6], [13, 1.7, 5.7], [18, 2.0, 5.5], [24, -1.8, 6.0], [30, -0.6, 6.2]),
     recoilYaw: 0.01, range: 200,
   },
   m4: {
@@ -52,10 +68,11 @@ export const GUNS: Record<GunId, WeaponDef> = {
     mag: 30, reserve: 90, reloadTime: 2.1,
     baseSpread: 0.0017, moveSpread: 0.068, airSpread: 0.15,
     recoil: [0.01, 0.013, 0.016, 0.018, 0.019, 0.018, 0.016, 0.013, 0.01, 0.009],
+    spray: spray([0, 0, 0], [3, -0.1, 1.5], [8, 0.6, 4.9], [12, -1.4, 6.0], [16, -1.8, 5.8], [21, 1.8, 6.2], [25, 2.1, 6.0], [30, -0.4, 6.4]),
     recoilYaw: 0.009, range: 200,
   },
   awm: {
-    id: 'rifle', gun: 'awm', cls: 'sniper', speed: 0.8, scope: 22, name: 'AWM', damage: 115, headMult: 4, armorPen: 0.975, rangeMod: 0.99, interval: 1.455, auto: false,
+    id: 'rifle', gun: 'awm', cls: 'sniper', speed: 0.8, scope: [30.5, 9], name: 'AWM', damage: 115, headMult: 4, armorPen: 0.975, rangeMod: 0.99, interval: 1.455, auto: false,
     mag: 5, reserve: 20, reloadTime: 3.4,
     baseSpread: 0.0004, moveSpread: 0.12, airSpread: 0.25,
     recoil: [0.05], recoilYaw: 0.01, range: 220,
@@ -65,6 +82,7 @@ export const GUNS: Record<GunId, WeaponDef> = {
     mag: 30, reserve: 120, reloadTime: 2.0,
     baseSpread: 0.004, moveSpread: 0.035, airSpread: 0.1,
     recoil: [0.008, 0.01, 0.012, 0.013, 0.013, 0.012, 0.011, 0.01],
+    spray: spray([0, 0, 0], [4, 0.3, 1.6], [9, -1.0, 3.6], [15, 1.9, 4.3], [21, -1.6, 4.5], [30, 1.2, 4.8]),
     recoilYaw: 0.012, range: 110,
   },
   mp5: {
@@ -72,6 +90,7 @@ export const GUNS: Record<GunId, WeaponDef> = {
     mag: 30, reserve: 120, reloadTime: 2.4,
     baseSpread: 0.0035, moveSpread: 0.032, airSpread: 0.1,
     recoil: [0.007, 0.009, 0.011, 0.012, 0.012, 0.011, 0.01, 0.009],
+    spray: spray([0, 0, 0], [4, -0.2, 1.3], [10, 0.8, 3.0], [16, -1.2, 3.5], [23, 1.3, 3.7], [30, 0.0, 3.9]),
     recoilYaw: 0.009, range: 110,
   },
   m870: {
@@ -99,6 +118,14 @@ export const GUNS: Record<GunId, WeaponDef> = {
     recoil: [0.06], recoilYaw: 0.012, range: 150,
   },
 };
+
+/** Bullet power against wood and sheet metal, by class (the Desert Eagle hits like a rifle). */
+export const wallPower = (d: WeaponDef) => (d.gun === 'deagle' ? 2 : { sniper: 2.5, rifle: 2, smg: 1, pistol: 1, shotgun: 1 }[d.cls]);
+/** What's left of `dmg` after going through `depth` metres of something with this `pen` (Source's penetration formula). */
+export function throughWall(d: WeaponDef, dmg: number, depth: number, pen: number) {
+  const units = depth / 0.0354, m = 1 / pen;
+  return dmg - (dmg * 0.16 + (3.75 / wallPower(d)) * 3 * m * 0.5 + (units * units * m) / 24);
+}
 
 /** Free sidearm each team spawns with. */
 export const DEFAULT_PISTOL = { attack: 'glock', defend: 'beretta' } as const satisfies Record<string, GunId>;

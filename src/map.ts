@@ -356,7 +356,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   const houseMats = def.houseMats;
   for (const b of def.defs) {
     const y0 = b.y ?? 0;
-    phys.add(new THREE.Vector3(b.x - b.w / 2, y0, b.z - b.d / 2), new THREE.Vector3(b.x + b.w / 2, y0 + b.h, b.z + b.d / 2));
+    phys.add(new THREE.Vector3(b.x - b.w / 2, y0, b.z - b.d / 2), new THREE.Vector3(b.x + b.w / 2, y0 + b.h, b.z + b.d / 2), b.m === 'wood' || b.m === 'stall' ? 3 : 0);
     if (b.m === 'outer') {
       // a row of 2-3 storey houses forming the yard's edge
       const long = b.w > b.d;
@@ -472,7 +472,7 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
     cyl('metal', x, 0, z, 0.32, 0.95, extra ? 28 : 12);
     cyl('iron', x, 0.2, z, 0.335, 0.05, extra ? 28 : 12);
     cyl('iron', x, 0.8, z, 0.335, 0.05, extra ? 28 : 12);
-    phys.add(new THREE.Vector3(x - 0.32, 0, z - 0.32), new THREE.Vector3(x + 0.32, 0.95, z + 0.32));
+    phys.add(new THREE.Vector3(x - 0.32, 0, z - 0.32), new THREE.Vector3(x + 0.32, 0.95, z + 0.32), 1);
   }
 
   // ---- awnings over some ground-floor doors on the north and south rows
@@ -488,7 +488,8 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   // ---- the map's own set pieces
   const kit: Kit = {
     root, phys, extra, facades, box, boxC, cyl, push, windowAt, dressFacade,
-    block: (x0, y0, z0, x1, y1, z1) => phys.add(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)),
+    // thin things a map puts up itself (door leaves, sheets, boards) let bullets through
+    block: (x0, y0, z0, x1, y1, z1, pen) => phys.add(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1), pen ?? (Math.min(x1 - x0, z1 - z0) < 0.35 ? 3 : 0)),
   };
   def.decor?.(kit);
 
@@ -608,6 +609,10 @@ export function buildMap(def: MapDef, S: SurfaceSet, extra = true): BuiltMap {
   placeProps({ root, phys, facades, extra, curbH: CURB_H, sidewalk: SIDEWALK, map: MAP, layout: def.props });
   root.add(buildSkyline(def, mats));
   mattTown(root, used);
+  // rooftops are scenery: nobody climbs onto them, however good the crouch-jump
+  for (const b of phys.boxes) {
+    if (b.max.y > 3.3 && (b.max.x - b.min.x) * (b.max.z - b.min.z) > 9) phys.clips.push({ min: new THREE.Vector3(b.min.x, b.max.y - 0.3, b.min.z), max: new THREE.Vector3(b.max.x, 60, b.max.z) });
+  }
   bakeLight(phys, MAP, SUN_DIR, new THREE.Color(0.62, 0.47, 0.31));
   return { group: root, world: phys, nav: new NavGrid(phys), materials: used, tick, facades };
 }

@@ -4,16 +4,21 @@ import * as THREE from 'three';
 export interface Box {
   min: THREE.Vector3;
   max: THREE.Vector3;
+  /** How easily bullets go through: 0 or missing never, 1 sheet metal, 3 wood. */
+  pen?: number;
 }
 
-export const STEP_HEIGHT = 0.45;
+/** 18 units on a 72-unit body, like Counter-Strike's stairs. */
+export const STEP_HEIGHT = 0.62;
 const EPS = 0.001;
 
 export class World {
   boxes: Box[] = [];
+  /** Invisible: stops bodies (no walking on rooftops), not bullets or eyes. */
+  clips: Box[] = [];
 
-  add(min: THREE.Vector3, max: THREE.Vector3) {
-    this.boxes.push({ min, max });
+  add(min: THREE.Vector3, max: THREE.Vector3, pen = 0) {
+    this.boxes.push({ min, max, pen });
   }
 
   /** Returns first box overlapping a character cylinder approximated as an AABB. */
@@ -24,6 +29,9 @@ export class World {
         y + h > b.min.y && y < b.max.y &&
         z + r > b.min.z && z - r < b.max.z
       ) return b;
+    }
+    if (y + h > 3.2) for (const b of this.clips) {
+      if (x + r > b.min.x && x - r < b.max.x && y + h > b.min.y && z + r > b.min.z && z - r < b.max.z) return b;
     }
     return null;
   }
@@ -71,15 +79,30 @@ export class World {
     return { grounded, hitCeil };
   }
 
+  /** How far below the feet the ground is, up to `max` (Infinity if further). */
+  drop(p: THREE.Vector3, r: number, max: number): number {
+    let top = -Infinity;
+    for (const b of this.boxes) {
+      if (b.max.y <= p.y + EPS && b.max.y > top && p.x + r > b.min.x && p.x - r < b.max.x && p.z + r > b.min.z && p.z - r < b.max.z) top = b.max.y;
+    }
+    const d = p.y - top;
+    return d <= max ? d : Infinity;
+  }
+
+  /** The box the last ray() ended on. */
+  hitBox: Box | null = null;
+
   /** Distance along a normalized ray to the nearest box, or Infinity. Writes hit normal if given. */
   ray(o: THREE.Vector3, dir: THREE.Vector3, maxDist: number, normal?: THREE.Vector3): number {
     let best = maxDist;
     let bestAxis = -1;
     let bestSign = 0;
+    this.hitBox = null;
     for (const b of this.boxes) {
       const r = rayBox(o, dir, b.min, b.max, best);
       if (r.t < best) {
         best = r.t;
+        this.hitBox = b;
         bestAxis = r.axis;
         bestSign = r.sign;
       }
@@ -104,6 +127,17 @@ export class World {
 
 const _d = new THREE.Vector3();
 const _res = { t: Infinity, axis: -1, sign: 0 };
+
+/** How far along the ray it leaves a box it goes through. */
+export function rayExit(o: THREE.Vector3, d: THREE.Vector3, b: Box) {
+  let t = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const di = d.getComponent(i);
+    if (Math.abs(di) < 1e-9) continue;
+    t = Math.min(t, ((di > 0 ? b.max : b.min).getComponent(i) - o.getComponent(i)) / di);
+  }
+  return t;
+}
 
 /** Slab test. Returns entry distance (or Infinity) plus entry face axis/sign. */
 export function rayBox(o: THREE.Vector3, d: THREE.Vector3, min: THREE.Vector3, max: THREE.Vector3, maxT: number) {

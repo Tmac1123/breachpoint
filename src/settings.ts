@@ -10,7 +10,7 @@ import type { KnifeSkin } from './skins';
 export type XStyle = 'static' | 'dynamic' | 'dot' | 'circle';
 export type ActionId =
   | 'forward' | 'back' | 'left' | 'right' | 'jump' | 'crouch' | 'walk'
-  | 'fire' | 'alt' | 'reload' | 'inspect' | 'use'
+  | 'fire' | 'alt' | 'reload' | 'inspect' | 'use' | 'drop'
   | 'primary' | 'secondary' | 'knife' | 'grenade' | 'lastinv' | 'invnext' | 'invprev'
   | 'buy' | 'scores' | 'rethrow' | 'dummies';
 
@@ -27,7 +27,8 @@ export const ACTIONS: { id: ActionId; name: string; canon: string; cs: string; d
   { id: 'alt', name: 'Scope / heavy stab', canon: 'Mouse2', cs: '+attack2', def: ['Mouse2'] },
   { id: 'reload', name: 'Reload', canon: 'KeyR', cs: '+reload', def: ['KeyR'] },
   { id: 'inspect', name: 'Inspect weapon', canon: 'KeyF', cs: '+lookatweapon', def: ['KeyF'] },
-  { id: 'use', name: 'Plant / defuse', canon: 'KeyE', cs: '+use', def: ['KeyE'] },
+  { id: 'use', name: 'Plant / defuse / swap gun', canon: 'KeyE', cs: '+use', def: ['KeyE'] },
+  { id: 'drop', name: 'Drop gun', canon: 'KeyG', cs: 'drop', def: ['KeyG'] },
   { id: 'primary', name: 'Main gun', canon: 'Digit1', cs: 'slot1', def: ['Digit1'] },
   { id: 'secondary', name: 'Pistol', canon: 'Digit2', cs: 'slot2', def: ['Digit2'] },
   { id: 'knife', name: 'Knife', canon: 'Digit3', cs: 'slot3', def: ['Digit3'] },

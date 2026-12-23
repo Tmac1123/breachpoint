@@ -34,6 +34,7 @@ const ICON = {
   // kill feed extras (our own simple marks)
   blind: '<svg viewBox="0 0 24 20" aria-hidden="true"><path d="M2 10c3-5 7-7 10-7s7 2 10 7c-3 5-7 7-10 7S5 15 2 10z" fill="none" stroke="#ffe680" stroke-width="2"/><circle cx="12" cy="10" r="3" fill="#ffe680"/><path d="M3 2l18 16" stroke="#ffe680" stroke-width="2.2"/></svg>',
   smoke: '<svg viewBox="0 0 24 20" aria-hidden="true"><path d="M6 16a4 4 0 0 1 0-8 5 5 0 0 1 9-2 4 4 0 0 1 4 4 3 3 0 0 1-1 6z" fill="#cfd6dc"/></svg>',
+  wall: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 2h5v16H8z" fill="none" stroke="#f2f2f2" stroke-width="1.8"/><path d="M1 10h5M15 10h2" stroke="#f2f2f2" stroke-width="2"/><path d="M15 6.5l4 3.5-4 3.5z" fill="#f2f2f2"/></svg>',
   noscope: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="#f2f2f2" stroke-width="2"/><path d="M10 3v14M3 10h14" stroke="#f2f2f2" stroke-width="1.4"/><path d="M2 2l16 16" stroke="#ff7a6a" stroke-width="2.4"/></svg>',
   air: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l6 7h-4v5H8V9H4z" fill="#9fe2ff"/><path d="M5 18h10" stroke="#9fe2ff" stroke-width="2"/></svg>',
   flashAssist: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 1L4 11h5l-1 8 8-11h-5z" fill="#ffe680"/></svg>',
@@ -338,7 +339,7 @@ export class Hud {
     }
   }
 
-  kill(killer: Agent, victim: Agent, weapon: string, f: { head: boolean; blind: boolean; smoke: boolean; noscope: boolean; air: boolean; assister: Agent | null; flashAssist: boolean }) {
+  kill(killer: Agent, victim: Agent, weapon: string, f: { head: boolean; blind: boolean; smoke: boolean; noscope: boolean; air: boolean; wall: boolean; assister: Agent | null; flashAssist: boolean }) {
     const row = document.createElement('div');
     const name = (a: Agent) => { const e = document.createElement('span'); e.className = a.team; e.textContent = a.isPlayer ? 'You' : a.name; return e; };
     const mark = (svg: string, title: string) => { const h = document.createElement('span'); h.className = 'mk'; h.innerHTML = svg; h.title = title; return h; };
@@ -362,6 +363,7 @@ export class Hud {
       if (f.noscope) parts.push(mark(ICON.noscope, 'No scope'));
       if (f.air) parts.push(mark(ICON.air, 'In the air'));
       if (f.smoke) parts.push(mark(ICON.smoke, 'Through smoke'));
+      if (f.wall) parts.push(mark(ICON.wall, 'Through a wall'));
       if (f.head) parts.push(mark(ICON.headshot, 'Headshot'));
       parts.push(name(victim));
     }

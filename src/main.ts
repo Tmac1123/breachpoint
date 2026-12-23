@@ -368,6 +368,37 @@ function show(id: string, on: boolean) { $(id).classList.toggle('on', on); }
 /** The multiplayer setup of the match being played (null offline). */
 let mpNow: MpSetup | null = null;
 
+/** Dress and connect a match that was just made (a new one, or the second half of one). */
+function setUp(m: Match) {
+  match = m;
+  lobby.sync = m.net;
+  m.ambient = ambient;
+  ambient?.reset();
+  sfx.startAmbience();
+  const p = m.player;
+  const eqd = equippedItems();
+  p.setSkins(eqd, settings.knifeSkin);
+  for (const [g, it] of Object.entries(eqd)) m.skinLabels[g] = inspectLabel(it!);
+  p.vmScene.environment = gfx.vmEnv;
+  p.vmScene.environmentIntensity = scene.environmentIntensity;
+  gfx.onEnv = (t) => { if (match) match.player.vmScene.environment = t; };
+  gfx.warmup(p.camera, p.vmScene, p.vmCamera);
+  m.onHalf = (carry) => {
+    // half time: same people, other sides
+    const side = p.team === 'attack' ? 'defend' : 'attack';
+    m.dispose();
+    setUp(new Match(scene, map!, hud!, fx!, sfx, { ...settings, side }, innerWidth / innerHeight, undefined, carry));
+    match!.settings = settings;
+  };
+  m.onOver = (won) => {
+    input.unlock();
+    $('again').textContent = mpNow ? 'Back to the room' : 'Play again';
+    showResults(m, won);
+    show('over', true);
+    hud?.show(false);
+  };
+}
+
 async function startMatch(mp?: MpSetup) {
   if (mp) {
     // the host decides the map; load it if it isn't the one on screen
@@ -390,26 +421,7 @@ async function startMatch(mp?: MpSetup) {
   sfx.setAmbience(settings.ambience);
   match?.dispose();
   const h = hud;
-  match = new Match(scene, map, h, fx, sfx, mp ? { ...settings, mode: mp.mode, difficulty: mp.difficulty, killcam: false } : settings, innerWidth / innerHeight, mp);
-  lobby.sync = match.net;
-  match.ambient = ambient;
-  ambient?.reset();
-  sfx.startAmbience();
-  const p = match.player;
-  const eqd = equippedItems();
-  p.setSkins(eqd, settings.knifeSkin);
-  for (const [g, it] of Object.entries(eqd)) match.skinLabels[g] = inspectLabel(it!);
-  p.vmScene.environment = gfx.vmEnv;
-  p.vmScene.environmentIntensity = scene.environmentIntensity;
-  gfx.onEnv = (t) => { if (match) match.player.vmScene.environment = t; };
-  gfx.warmup(p.camera, p.vmScene, p.vmCamera);
-  match.onOver = (won) => {
-    input.unlock();
-    $('again').textContent = mpNow ? 'Back to the room' : 'Play again';
-    showResults(match!, won);
-    show('over', true);
-    h.show(false);
-  };
+  setUp(new Match(scene, map, h, fx, sfx, mp ? { ...settings, mode: mp.mode, difficulty: mp.difficulty, killcam: false } : settings, innerWidth / innerHeight, mp));
   show('menu', false);
   show('over', false);
   show('pause', false);

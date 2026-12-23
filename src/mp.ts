@@ -17,7 +17,7 @@ import { GUNS, type GunId } from './weapons';
  */
 
 /** Bumped when the messages change, so mismatched builds refuse to play together. */
-export const MP_VERSION = 3;
+export const MP_VERSION = 4;
 export const MP_MODES: ModeId[] = ['classic', 'wingman', 'deathmatch'];
 
 export interface RosterEntry { nid: number; name: string; team: Team; bot: boolean; peer?: string; agent?: string }
@@ -198,7 +198,7 @@ export class NetSync {
 
   killed(from: Agent, to: Agent, weapon: string, f: KillFlags) {
     if (!this.host) return;
-    const bits = (f.head ? 1 : 0) | (f.blind ? 2 : 0) | (f.smoke ? 4 : 0) | (f.noscope ? 8 : 0) | (f.air ? 16 : 0) | (f.flashAssist ? 32 : 0);
+    const bits = (f.head ? 1 : 0) | (f.blind ? 2 : 0) | (f.smoke ? 4 : 0) | (f.noscope ? 8 : 0) | (f.air ? 16 : 0) | (f.flashAssist ? 32 : 0) | (f.wall ? 64 : 0);
     this.host.broadcast({ t: 'kill', k: from.nid, v: to.nid, w: weapon, f: bits, as: f.assister?.nid ?? -1 });
   }
 
@@ -243,6 +243,10 @@ export class NetSync {
     if (this.isClient) { if (a.isPlayer) { this.client!.send(msg); this.lockLoadout = 0.8; } }
     else this.host!.broadcast(msg, false, (a as Bot).peer || undefined);
   }
+
+  /** Friend: my gun goes on the ground / I want the one at my feet. */
+  dropGun() { const w = this.m.player.weapons.rifle; this.client?.send({ t: 'dr', am: [w.ammo, w.reserve] }); this.lockLoadout = 0.8; }
+  swap() { this.client?.send({ t: 'sw' }); }
 
   buy(id: ItemId) {
     if (!this.isClient) return;
@@ -294,13 +298,13 @@ export class NetSync {
     const base = {
       t: 'sn', ts: r3(now()), k: ++this.snapK, s: STATES.indexOf(m.state), sT: r2(m.stateT), rc: r2(m.roundClock), tl: r2(Math.min(m.timeLeft, 1e6)), sc: [m.score.attack, m.score.defend], rn: m.round,
       ch: [CSTATES.indexOf(c.state), c.carrier?.nid ?? -1, r2(c.pos.x), r2(c.pos.z), r2(c.timer), r2(c.progress), c.worker?.nid ?? -1, SITES.indexOf(c.site), r2(c.pos.y)],
-      a,
+      a, dg: m.drops.pack(),
     };
     for (const b of this.puppets()) {
       const me = {
         q: b.spawnSeq, s: this.spawnAt.get(b) ?? [r2(b.pos.x), r2(b.pos.z), r3(b.yaw)], hp: Math.ceil(Math.max(0, b.health)), al: b.alive ? 1 : 0,
         mo: b.money, ar: Math.round(b.armor), hm: b.helmet ? 1 : 0, kt: b.kit ? 1 : 0,
-        r: b.hasRifle ? b.weapons.rifle.def.gun : '', pi: b.weapons.pistol.def.gun, n: NADES.map((k) => b.nades[k]),
+        r: b.hasRifle ? b.weapons.rifle.def.gun : '', pi: b.weapons.pistol.def.gun, n: NADES.map((k) => b.nades[k]), am: [b.weapons.rifle.ammo, b.weapons.rifle.reserve],
       };
       this.host!.send(b.peer, { ...base, me }, true);
     }
@@ -391,6 +395,7 @@ export class NetSync {
       if (prevC === 'carried' && c.state === 'dropped' && p.team === 'attack') m.hud.notice('The charge was dropped');
       if (c.state === 'carried' && c.carrier === p && prevCarrier !== p && prevC === 'dropped') m.hud.notice('You picked up the charge');
     }
+    m.drops.unpack((s.dg as number[][]) ?? []);
     // everyone else
     const t = Number(s.ts) || 0;
     this.hostClock.got(t);
@@ -414,7 +419,7 @@ export class NetSync {
       }
     }
     // us
-    const me = s.me as { q: number; s: [number, number, number]; hp: number; al: number; mo: number; ar: number; hm: number; kt: number; r: string; pi: GunId; n: number[] };
+    const me = s.me as { q: number; s: [number, number, number]; hp: number; al: number; mo: number; ar: number; hm: number; kt: number; r: string; pi: GunId; n: number[]; am: number[] };
     if (!me) return;
     if (me.q !== this.mySeq) {
       this.mySeq = me.q;
@@ -432,7 +437,7 @@ export class NetSync {
     if (this.lockLoadout <= 0) {
       p.armor = me.ar; p.helmet = !!me.hm; p.kit = !!me.kt;
       NADES.forEach((n, i) => (p.nades[n] = me.n[i]));
-      if (me.r && (!p.hasRifle || p.weapons.rifle.def.gun !== me.r)) { p.give(me.r as GunId); if (p.alive && p.hand === 'gun') p.switchTo('rifle', true); }
+      if (me.r && (!p.hasRifle || p.weapons.rifle.def.gun !== me.r)) { p.give(me.r as GunId); [p.weapons.rifle.ammo, p.weapons.rifle.reserve] = me.am; if (p.alive && p.hand === 'gun') p.switchTo('rifle', true); }
       if (!me.r && p.hasRifle) { p.hasRifle = false; if (p.current === 'rifle') p.switchTo('pistol', true); }
       if (p.weapons.pistol.def.gun !== me.pi) { p.give(me.pi); if (p.alive && p.hand === 'gun' && p.current === 'pistol') p.switchTo('pistol', true); }
     }
@@ -484,7 +489,7 @@ export class NetSync {
         const k = this.agent(msg.k as number), v = this.agent(msg.v as number);
         if (!k || !v) break;
         const f = msg.f as number;
-        const flags: KillFlags = { head: !!(f & 1), blind: !!(f & 2), smoke: !!(f & 4), noscope: !!(f & 8), air: !!(f & 16), assister: this.agent(msg.as as number), flashAssist: !!(f & 32) };
+        const flags: KillFlags = { head: !!(f & 1), blind: !!(f & 2), smoke: !!(f & 4), noscope: !!(f & 8), air: !!(f & 16), wall: !!(f & 64), assister: this.agent(msg.as as number), flashAssist: !!(f & 32) };
         const w = msg.w as string;
         if (v !== p) { v.alive = false; v.health = 0; }
         m.hud.kill(k, v, w, flags);
@@ -509,6 +514,7 @@ export class NetSync {
           const r = f.roundDmg.get(p) ?? { dmg: 0, hits: 0 };
           r.dmg += msg.d as number; r.hits++;
           f.roundDmg.set(p, r);
+          m.flinch(f, p, false, f.weapon.def.name);
         } else m.hud.hurt();
         m.sfx.hurt();
         break;
@@ -603,6 +609,14 @@ export class NetSync {
         this.host!.broadcast({ t: 'nade', n: b.nid, k, p: pp, v }, false, from);
         break;
       }
+      case 'dr': {
+        if (!b.alive || !b.hasRifle || m.mode.respawn) break;
+        const am = (msg.am as number[]) ?? [], w = b.weapons.rifle;
+        w.ammo = Math.min(w.def.mag, Math.max(0, Number(am[0]) || 0)); w.reserve = Math.min(w.def.reserve, Math.max(0, Number(am[1]) || 0));
+        m.drops.drop(b, true);
+        break;
+      }
+      case 'sw': if (b.alive && b.hasRifle && !m.mode.respawn) m.swapGun(b); break;
       case 'buy': {
         const id = msg.i as ItemId;
         if (m.canShopFor(b)) buy(b, id);

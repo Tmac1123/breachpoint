@@ -4,7 +4,7 @@ import { HOLDS, LANES, NavGrid } from './map';
 import { World } from './physics';
 import { buildSoldier, SoldierModel, type SoldierState } from './models';
 import type { NadeId } from './economy';
-import { ACCEL, accelerate, CROUCH_K, friction, GRAVITY, MAX_SPEED, WALK_K } from './movement';
+import { ACCEL, accelerate, CROUCH_K, friction, GRAVITY, legSpeed, MAX_SPEED, restLegs, TICK, WALK_K } from './movement';
 
 export type DifficultyId = 'easy' | 'normal' | 'hard' | 'expert';
 
@@ -115,6 +115,7 @@ export class Bot extends Agent {
    * friend's screen). No AI runs: the puppet moves it to where the network says it is.
    */
   puppet: { step(b: Bot, dt: number): void } | null = null;
+  override get puppetDriven() { return this.puppet !== null; }
   /** Host: the friend's connection id (empty for real bots). */
   peer = '';
   /** Host: bumped on every respawn so stale position updates from before it are ignored. */
@@ -487,9 +488,13 @@ export class Bot extends Agent {
     if (this.crouch > 0.5) speed = Math.min(speed, RUN * CROUCH_K);
     const ml = move.length();
     // same ground movement as the player: friction, then acceleration toward the wished direction
+    restLegs(this, dt);
     if (this.grounded) {
-      friction(this.vel, dt);
-      if (ml > 0.05) accelerate(this.vel, move.x / ml, move.z / ml, speed * Math.min(1, ml), ACCEL, dt);
+      const n = Math.max(1, Math.ceil(dt / TICK - 1e-6)), h = dt / n, top = speed * Math.min(1, ml) * legSpeed(this);
+      for (let i = 0; i < n; i++) {
+        friction(this.vel, h);
+        if (ml > 0.05) accelerate(this.vel, move.x / ml, move.z / ml, top, ACCEL, h);
+      }
     }
     this.vel.y -= GRAVITY * dt;
     const res = ctx.world.move(this.pos, _a.set(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt), RADIUS, this.height, this.grounded);

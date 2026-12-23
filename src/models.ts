@@ -29,6 +29,14 @@ export function gunModel(id: GunId, near = false): THREE.Group {
   return (near ? g.near : g.far).clone(true);
 }
 
+/** A gun lying in the street, the same size it has in a soldier's hands. */
+export function worldGun(id: GunId): THREE.Group {
+  const g = gunModel(id);
+  g.scale.multiplyScalar(SOLDIER_SCALE);
+  g.traverse((o) => { o.castShadow = true; });
+  return g;
+}
+
 const GUN_IDS = Object.keys(GUN_FILES) as GunId[];
 
 // ---------------------------------------------------------------------------

@@ -72,6 +72,14 @@ export class Agent {
   /** Distance since the last footstep, and time off the ground (for landing sounds). */
   stepDist = 0;
   airT = 0;
+  // movement state (see movement.ts)
+  stamina = 0;
+  duckSpeed = 8;
+  tag = 1;
+  /** Multiplayer: the body is moved by another machine, which handles its own flinching. */
+  get puppetDriven() { return false; }
+  /** Seconds since touching down, for the shaky shots right after a landing. */
+  landedT = 9;
 
   constructor(public name: string, public team: Team, public isPlayer = false) {
     this.weapons = { rifle: new WeaponState(GUNS.ak47), pistol: new WeaponState(GUNS[DEFAULT_PISTOL[team]]) };
@@ -123,6 +131,7 @@ export class Agent {
     this.blind = 0;
     this.carrying = false;
     this.shotIndex = 0;
+    this.stamina = 0; this.duckSpeed = 8; this.tag = 1; this.landedT = 9;
     this.weapons.rifle.reset();
     this.weapons.pistol.reset();
   }

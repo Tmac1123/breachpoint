@@ -35,7 +35,7 @@ export interface Kit {
   boxC(m: MatKey, cx: number, cy: number, cz: number, w: number, h: number, d: number, rotY?: number): void;
   cyl(m: MatKey, x: number, y0: number, z: number, r: number, h: number, seg: number, dir?: 'y' | 'x' | 'z'): void;
   push(m: MatKey, g: THREE.BufferGeometry): void;
-  block(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void;
+  block(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, pen?: number): void;
   windowAt(f: Facade, s: number, y: number, w?: number, h?: number, isDoor?: boolean): void;
   dressFacade(f: Facade, k: number): void;
 }

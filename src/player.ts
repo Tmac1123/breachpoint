@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { skyAt } from './lighting';
-import { Agent, RADIUS, STAND_H, type Team } from './agent';
+import { Agent, RADIUS, type Team } from './agent';
 import { Input } from './input';
-import { World } from './physics';
+import { STEP_HEIGHT, World } from './physics';
 import { GUNS, type GunId, type WeaponId } from './weapons';
 import type { Item } from './profile';
 import { knifeFinishTexture } from './skinart';
@@ -13,7 +13,7 @@ import { ViewArms } from './viewarms';
 import type { GloveLook } from './gloves';
 import { spriteTex } from './textures';
 import { SUN_DIR } from './graphics';
-import { ACCEL as ACCEL_G, accelerate, airAccelerate, CROUCH_K, friction, GRAVITY, JUMP_VEL, MAX_SPEED, WALK_K } from './movement';
+import { ACCEL as ACCEL_G, accelerate, airAccelerate, CROUCH_K, DUCK_LIFT, friction, GRAVITY, jumpFrom, landAt, legSpeed, MAX_SPEED, restLegs, TICK, U, WALK_K } from './movement';
 
 /** Knife-out speed, CS2's 250 units/s. Guns slow you down by their own factor. */
 export const RUN_SPEED = MAX_SPEED;
@@ -37,6 +37,9 @@ function buildViewmodels(look: GloveLook) {
   return { arms, flash, light, knifeMats };
 }
 
+/** Share of the recoil the view shows; the rest is only where the bullets go (you pull down against both). */
+export const VIEW_PUNCH = 0.5;
+const _md = new THREE.Vector3();
 const _vq = new THREE.Quaternion(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
 const isRifleNow = (p: Player) => p.current === 'rifle' && p.hand === 'gun';
@@ -56,6 +59,14 @@ export class Player extends Agent {
   private sunSeen = true;
   recoilPitch = 0;
   recoilYaw = 0;
+  /** The part of the recoil you see, eased so a spray climbs smoothly instead of ticking. */
+  private viewP = 0;
+  private viewY = 0;
+  /** Eye height still to catch up after a step up or down (stairs glide instead of jolting). */
+  private stepSmooth = 0;
+  /** A jump pressed just before touching down still counts (one slow frame's worth). */
+  private jumpBuf = 0;
+  private ducking = false;
   private bob = 0;
   private bobK = 0;
   private idleT = Math.random() * 9;
@@ -68,6 +79,9 @@ export class Player extends Agent {
   /** Sniper scope: wanted by the player / actually zoomed right now. */
   wantScope = false;
   scoped = false;
+  /** Zoom step (0 or 1) and how long the scope has been up: the first moment isn't accurate yet. */
+  zoomStep = 0;
+  scopedT = 0;
   private flashT = 0;
   private switchT = 0;
   sensitivity = 1.25;
@@ -96,6 +110,8 @@ export class Player extends Agent {
   /** Knife swing / grenade throw wanted this frame (the match resolves them). */
   knifeRequest: 'light' | 'heavy' | null = null;
   throwRequest: 'far' | 'near' | null = null;
+  /** The scope moved this frame (for the click). */
+  zoomClick = false;
   private actCD = 0; // knife / throw cooldown
   private swingT = 0; // knife swing animation, 1 → 0
   private swingHeavy = false;
@@ -207,7 +223,7 @@ export class Player extends Agent {
 
   override respawn(x: number, z: number, yaw: number) {
     super.respawn(x, z, yaw);
-    this.recoilPitch = this.recoilYaw = 0;
+    this.recoilPitch = this.recoilYaw = this.viewP = this.viewY = this.stepSmooth = this.jumpBuf = 0;
     this.wantScope = this.scoped = false;
     this.setWeaponModel();
   }
@@ -257,9 +273,16 @@ export class Player extends Agent {
     this.throwT = Math.max(0, this.throwT - dt / 0.45);
     if (gun && (input.pressed.has('KeyR') || (w.ammo === 0 && input.mouseClicked)) && w.startReload()) { onReload(); this.wantScope = false; this.vm.arms.playReload(w.def.reloadTime); }
     // sniper scope: right click toggles; firing drops the scope until the bolt is cycled
+    // (first click zooms, the second zooms closer, the third puts it down)
     if (!gun || !w.def.scope) this.wantScope = false;
-    else if (input.pressed.has('Mouse2') && w.reloading <= 0) this.wantScope = !this.wantScope;
+    else if (input.pressed.has('Mouse2') && w.reloading <= 0) {
+      if (!this.wantScope) { this.wantScope = true; this.zoomStep = 0; }
+      else if (this.zoomStep === 0) this.zoomStep = 1;
+      else this.wantScope = false;
+      this.zoomClick = true;
+    }
     this.scoped = this.wantScope && w.cooldown <= 0.05 && w.reloading <= 0 && this.switchT <= 0;
+    this.scopedT = this.scoped ? this.scopedT + dt : 0;
 
     // fire, swing or throw
     this.fireRequest = false;
@@ -286,13 +309,13 @@ export class Player extends Agent {
     }
     const trigger = w.def.auto ? input.mouseDown : input.mouseClicked;
     if (gun && trigger && w.canFire() && this.switchT <= 0) this.fireRequest = true;
-    if (!input.mouseDown && this.sinceShot > w.def.interval * 1.5) this.shotIndex = 0;
-
     // recoil recovery
-    if (this.sinceShot > w.def.interval * 1.2) {
-      const k = Math.min(1, dt * 7);
-      this.recoilPitch -= this.recoilPitch * k;
-      this.recoilYaw -= this.recoilYaw * k;
+    // (the spray pattern rewinds at the same pace: a short pause gives back part of it, half a second all of it)
+    if (this.sinceShot > w.def.interval * 1.25) {
+      const k = Math.exp(-dt * 8.5);
+      this.recoilPitch *= k;
+      this.recoilYaw *= k;
+      this.shotIndex = this.shotIndex < 0.6 ? 0 : this.shotIndex * k;
     }
 
     // movement
@@ -303,17 +326,8 @@ export class Player extends Agent {
       if (input.down('KeyA')) fx -= 1;
       if (input.down('KeyD')) fx += 1;
     }
-    const crouching = input.down('KeyC');
-    const target = crouching ? 1 : 0;
-    // uncrouch only if there's headroom
-    if (target < this.crouch && world.overlap(this.pos.x, this.pos.y, this.pos.z, RADIUS * 0.95, STAND_H)) {
-      // stay crouched
-    } else {
-      this.crouch += (target - this.crouch) * Math.min(1, dt * 12);
-    }
     const walking = input.down('ShiftLeft');
     const handSpeed = this.hand === 'knife' ? KNIFE_SPRINT : this.hand === 'nade' ? 0.98 : w.def.speed ?? 1;
-    const max = RUN_SPEED * handSpeed * (this.crouch > 0.5 ? CROUCH_K : walking ? WALK_K : 1) * (this.scoped ? 0.5 : 1);
     const len = Math.hypot(fx, fz);
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     let wx = 0, wz = 0;
@@ -322,20 +336,13 @@ export class Player extends Agent {
       wx = lx * cos + lz * sin;
       wz = -lx * sin + lz * cos;
     }
-    // Source/CS2 movement: friction, then accelerate toward the keys; a tiny wished speed in the air
-    const jump = this.grounded && !frozen && input.pressed.has('Space');
-    if (this.grounded && !jump) {
-      friction(this.vel, dt);
-      if (len > 0) accelerate(this.vel, wx, wz, max, ACCEL_G, dt);
-    } else {
-      if (jump) { this.vel.y = JUMP_VEL; this.grounded = false; }
-      if (len > 0) airAccelerate(this.vel, wx, wz, max, dt);
-    }
-    this.vel.y -= GRAVITY * dt;
-    const d = new THREE.Vector3(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt);
-    const res = world.move(this.pos, d, RADIUS, this.height, this.grounded);
-    this.grounded = res.grounded;
-    if (res.grounded || res.hitCeil) this.vel.y = 0;
+    const duck = input.down('KeyC');
+    if (duck && !this.ducking) this.duckSpeed = Math.max(1.5, this.duckSpeed - 2); // each crouch in a row is slower
+    this.ducking = duck;
+    this.jumpBuf = !frozen && input.pressed.has('Space') ? 0.05 : this.jumpBuf - dt;
+    // short fixed-size steps, so a jump or a strafe comes out the same at 40 fps as at 240
+    const n = Math.max(1, Math.ceil(dt / TICK - 1e-6)), h = dt / n;
+    for (let i = 0; i < n; i++) this.moveStep(h, world, duck, wx, wz, len > 0, RUN_SPEED * handSpeed * (this.scoped ? 0.5 : 1), walking);
 
     if ((this.sunT -= dt) <= 0) {
       this.sunT = 0.12;
@@ -345,12 +352,69 @@ export class Player extends Agent {
     this.updateCamera(dt);
   }
 
+  /** One movement step the way Counter-Strike does it: crouch, jump, friction, acceleration, half the gravity on each side of the move. */
+  private moveStep(h: number, world: World, duck: boolean, wx: number, wz: number, keys: boolean, top: number, walking: boolean) {
+    restLegs(this, h);
+    this.landedT += h;
+    // crouching takes about 0.15 s; in the air it tucks the feet up, so a crouch-jump clears more
+    const c0 = this.crouch, c1 = THREE.MathUtils.clamp(c0 + (duck ? 1 : -1) * Math.max(1.5, this.duckSpeed) * 0.8 * h, 0, 1);
+    if (c1 !== c0) {
+      const lift = this.grounded ? 0 : (c1 - c0) * DUCK_LIFT;
+      this.crouch = c1;
+      if (c1 > c0) this.pos.y += lift;
+      else {
+        // standing up needs room: below the feet in the air, else overhead
+        if (!world.overlap(this.pos.x, this.pos.y + lift, this.pos.z, RADIUS * 0.98, this.height)) this.pos.y += lift;
+        else if (world.overlap(this.pos.x, this.pos.y + 0.002, this.pos.z, RADIUS * 0.98, this.height)) this.crouch = c0;
+      }
+    }
+    const max = top * (walking && this.crouch < 0.5 ? WALK_K : 1) * (1 - (1 - CROUCH_K) * this.crouch) * (this.grounded ? legSpeed(this) : 1);
+    const jump = this.grounded && this.jumpBuf > 0;
+    if (jump) {
+      this.jumpBuf = 0;
+      this.vel.y = jumpFrom(this);
+      this.grounded = false;
+    }
+    const ground = this.grounded;
+    if (ground) {
+      friction(this.vel, h);
+      if (keys) accelerate(this.vel, wx, wz, max, ACCEL_G, h);
+    } else if (keys) airAccelerate(this.vel, wx, wz, max, h);
+    this.vel.y -= GRAVITY * h * 0.5;
+    const y0 = this.pos.y, fall = -this.vel.y;
+    const x0 = this.pos.x, z0 = this.pos.z;
+    const res = world.move(this.pos, _md.set(this.vel.x * h, this.vel.y * h, this.vel.z * h), RADIUS, this.height, ground);
+    // walls take the speed that ran into them, so you slide along instead of sticking and shooting off the edge
+    if (Math.abs(this.pos.x - x0) < Math.abs(this.vel.x * h) * 0.5) this.vel.x = (this.pos.x - x0) / h;
+    if (Math.abs(this.pos.z - z0) < Math.abs(this.vel.z * h) * 0.5) this.vel.z = (this.pos.z - z0) / h;
+    let on = res.grounded;
+    if (ground && !on) {
+      // walking down a kerb or a step keeps the feet on the ground
+      const d = world.drop(this.pos, RADIUS, STEP_HEIGHT);
+      if (d !== Infinity) { this.pos.y -= d - 0.001; on = true; }
+    }
+    if (ground && on && Math.abs(this.pos.y - y0) > 0.02) this.stepSmooth = THREE.MathUtils.clamp(this.stepSmooth + this.pos.y - y0, -0.7, 0.7);
+    if (on && !ground) {
+      landAt(this, fall);
+      if (fall > 3 * U * 10) this.landedT = 0;
+    }
+    this.grounded = on;
+    if (on || res.hitCeil) this.vel.y = 0; else this.vel.y -= GRAVITY * h * 0.5;
+  }
+
   /** Called by the match after a shot was fired. */
   onFired() {
     const w = this.weapon.def;
-    const i = Math.min(this.shotIndex, w.recoil.length - 1);
-    this.recoilPitch += w.recoil[i];
-    this.recoilYaw += (Math.random() * 2 - 1) * w.recoilYaw * (this.shotIndex > 3 ? 1.5 : 0.5);
+    const D = Math.PI / 180, i = Math.floor(this.shotIndex);
+    if (w.spray) {
+      // the gun's own pattern, with a little scatter
+      const n = w.spray.length - 1, a = w.spray[Math.min(i, n)], b = w.spray[Math.min(i + 1, n)];
+      this.recoilPitch += (b[1] - a[1]) * D * (0.94 + Math.random() * 0.12);
+      this.recoilYaw -= (b[0] - a[0]) * D * (0.94 + Math.random() * 0.12) + (Math.random() - 0.5) * 0.1 * D;
+    } else {
+      this.recoilPitch += w.recoil[0];
+      this.recoilYaw += (Math.random() * 2 - 1) * w.recoilYaw * 0.6;
+    }
     this.shotIndex++;
     this.sinceShot = 0;
     // heavier guns punch harder (Deagle ~2.4, rifles ~1.1): straight back, muzzle up, a little to one side
@@ -362,6 +426,12 @@ export class Player extends Agent {
     this.inspectT = 0;
     this.flashT = 0.045;
     this.vm.flash.scale.setScalar((w.id === 'rifle' ? 0.24 : 0.19) * (0.8 + Math.random() * 0.45));
+  }
+
+  /** Aim jolt from being hit. */
+  punch(k: number, from: Agent) {
+    this.recoilPitch += k;
+    this.recoilYaw += (from.pos.x + from.pos.z > this.pos.x + this.pos.z ? 1 : -1) * k * 0.3;
   }
 
   speed() { return Math.hypot(this.vel.x, this.vel.z); }
@@ -377,14 +447,20 @@ export class Player extends Agent {
     this.eye(this.camera.position);
     // sprinting with the knife widens the view a touch so the speed reads
     const sprint = this.hand === 'knife' && this.grounded ? THREE.MathUtils.clamp((Math.hypot(this.vel.x, this.vel.z) - RUN_SPEED) / (RUN_SPEED * (KNIFE_SPRINT - 1)), 0, 1) : 0;
-    const fov = this.scoped ? this.weapon.def.scope ?? this.baseFov : this.baseFov + sprint * 4;
+    const fov = this.scoped ? this.weapon.def.scope?.[this.zoomStep] ?? this.baseFov : this.baseFov + sprint * 4;
     if (Math.abs(this.camera.fov - fov) > 0.01) {
       this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 22);
       this.camera.updateProjectionMatrix();
     }
     this.vmRoot.visible = !this.scoped;
     // the view shows part of the recoil, like most tactical shooters
-    this.camera.rotation.set(this.pitch + this.recoilPitch * 0.6, this.yaw + this.recoilYaw * 0.6, 0, 'YXZ');
+    const ease = 1 - Math.exp(-dt * 32);
+    this.viewP += (this.recoilPitch * VIEW_PUNCH - this.viewP) * ease;
+    this.viewY += (this.recoilYaw * VIEW_PUNCH - this.viewY) * ease;
+    this.camera.rotation.set(this.pitch + this.viewP, this.yaw + this.viewY, 0, 'YXZ');
+    this.stepSmooth *= Math.exp(-dt * 16);
+    if (Math.abs(this.stepSmooth) < 0.001) this.stepSmooth = 0;
+    this.camera.position.y -= this.stepSmooth;
 
     // light the hands and gun the way the world is lit from here: the real sun and sky, turned into view space
     _vq.copy(this.camera.quaternion).invert();
@@ -402,7 +478,7 @@ export class Player extends Agent {
 
     // viewmodel animation
     const spd = this.grounded ? this.speed() : 0;
-    this.bob += dt * spd * 1.45;
+    this.bob += dt * spd * 1.1;
     this.idleT += dt;
     this.flashT -= dt;
     const w = this.weapon;
@@ -410,7 +486,7 @@ export class Player extends Agent {
     const reload = w.reloading > 0 && this.hand === 'gun' ? Math.sin((1 - w.reloading / w.def.reloadTime) * Math.PI) * (isRifleNow(this) ? 0.25 : 1) : 0;
     const sw = this.switchT / 0.35;
     // bob: a lazy figure eight that grows with speed, plus a slow breath when standing still
-    this.bobK += ((this.vmBob ? Math.min(1, spd / 5) : 0) - this.bobK) * Math.min(1, dt * 7);
+    this.bobK += ((this.vmBob ? Math.min(1, spd / (RUN_SPEED * 0.8)) : 0) - this.bobK) * Math.min(1, dt * 7);
     const bobK = this.bobK;
     const bx = Math.sin(this.bob) * 0.0095 * bobK + Math.sin(this.idleT * 0.9) * 0.0009;
     const by = (Math.cos(this.bob * 2) * 0.5 + 0.5) * 0.0085 * bobK + Math.sin(this.idleT * 1.7) * 0.0012;
