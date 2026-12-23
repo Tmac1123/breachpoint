@@ -424,3 +424,14 @@ function addStickers(root: THREE.Object3D, stickers: (string | null)[], st: Dres
 export function knifeFinishTexture(it: Item, bladeBase: CanvasImageSource | null) {
   return finishTexture(`knife|${it.uid}|${bladeBase ? 1 : 0}`, FIN[it.def], it.float ?? 0.1, it.seed ?? 0, bladeBase);
 }
+
+/** A butterfly knife's finish: the pattern on the blade, its darkest colour on the handles. */
+export function dressButterfly(mats: THREE.MeshStandardMaterial[], it: Item) {
+  const f = FIN[it.def];
+  mats[0].map = knifeFinishTexture(it, null);
+  mats[0].color.set(0xffffff);
+  mats[0].metalness = (f.metal ?? 0.8) * 0.75;
+  mats[0].roughness = 1 - (f.gloss ?? 0.7) * 0.8;
+  mats[0].needsUpdate = true;
+  mats[1].color.set(f.colors[0]).lerp(new THREE.Color(0.25, 0.25, 0.27), 0.35);
+}

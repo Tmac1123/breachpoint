@@ -1,12 +1,14 @@
 /**
- * The settings screen, laid out like CS2's: sub-tabs across the top, named rows with a slider and
- * an editable number (or a choice) on the right, a live crosshair preview, key binding capture,
- * and import/export of CS2 console lines.
+ * The settings screen: pages down the left with a search box, named rows in the middle, and next to
+ * the mouse and crosshair pages something to try them on (a small aim range, the crosshair itself).
+ * "Quick setup" holds the few things worth setting before a first match. Numbers use CS2's scales,
+ * and CS2 console lines can be imported.
  */
+import { AimTest } from './aimtest';
 import { paintCrosshair } from './crosshair';
 import type { Input } from './input';
 import {
-  ACTIONS, DEFAULTS, VIDEO_PRESETS, VM_PRESETS, XCOLORS, defaultBinds, exportConsole, importConsole, keyLabel,
+  ACTIONS, DEFAULTS, VIDEO_PRESETS, VM_PRESETS, X_PRESETS, XCOLORS, defaultBinds, exportConsole, importConsole, keyLabel, setPointer,
   type ActionId, type Settings,
 } from './settings';
 
@@ -15,9 +17,9 @@ type Ctl =
   | { k: Key; t: 'range'; min: number; max: number; step: number; dec?: number }
   | { k: Key; t: 'seg'; opts: [string | number | boolean, string][] }
   | { t: 'html'; build: () => HTMLElement };
-interface Row { label: string; note?: string; ctl: Ctl; cs?: string }
+interface Row { label: string; note?: string; ctl: Ctl; cs?: string; /** settings a custom control changes, for the page reset */ keys?: Key[] }
 interface Section { title: string; rows: Row[] }
-interface Page { id: string; name: string; sections: Section[]; preview?: boolean }
+interface Page { id: string; name: string; sections: Section[] }
 
 const yesNo: [boolean, string][] = [[false, 'No'], [true, 'Yes']];
 const offOn: [boolean, string][] = [[false, 'Off'], [true, 'On']];
@@ -31,40 +33,41 @@ const KIND: Partial<Record<Key, ChangeKind>> = {
 };
 
 export class SettingsUI {
-  private page = 'game';
+  private page = 'quick';
   private root: HTMLElement;
   private body: HTMLElement;
+  private side: HTMLElement;
+  private nav: HTMLElement;
+  private find: HTMLInputElement;
   private preview: HTMLCanvasElement | null = null;
   private refreshers: (() => void)[] = [];
+  private aim: AimTest;
 
   constructor(host: HTMLElement, private s: Settings, private input: Input, private onChange: (kind: ChangeKind, key: Key) => void) {
     this.root = host;
-    host.innerHTML = '';
+    host.innerHTML = `<div class="setnav"><h2>Settings</h2><input type="search" class="setfind" placeholder="Find a setting" aria-label="Find a setting"><nav role="tablist" aria-orientation="vertical"></nav></div><div class="setbody"></div><aside class="setside"></aside>`;
     host.classList.add('settings');
-    const head = document.createElement('div');
-    head.className = 'sethead';
-    head.innerHTML = `<h2>Settings</h2><nav class="subtabs" role="tablist"></nav>`;
-    host.append(head);
-    this.body = document.createElement('div');
-    this.body.className = 'setbody';
-    host.append(this.body);
-    const nav = head.querySelector('nav')!;
+    this.body = host.querySelector('.setbody')!;
+    this.side = host.querySelector('.setside')!;
+    this.nav = host.querySelector('nav')!;
+    this.find = host.querySelector('.setfind')!;
+    this.aim = new AimTest(s);
     for (const p of this.pages()) {
       const b = document.createElement('button');
       b.className = 'subtab';
       b.setAttribute('role', 'tab');
       b.dataset.page = p.id;
       b.textContent = p.name;
-      b.addEventListener('click', () => this.show(p.id));
-      nav.append(b);
+      b.addEventListener('click', () => { this.find.value = ''; this.show(p.id); });
+      this.nav.append(b);
     }
+    this.find.addEventListener('input', () => this.render());
     this.show(this.page);
     addEventListener('resize', () => this.paintPreview());
   }
 
   show(id: string) {
     this.page = id;
-    this.root.querySelectorAll<HTMLButtonElement>('.subtab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.page === id)));
     this.render();
     this.body.scrollTop = 0;
   }
@@ -74,40 +77,65 @@ export class SettingsUI {
 
   private set<K extends Key>(k: K, v: Settings[K]) {
     this.s[k] = v;
-    this.paintPreview();
-    this.onChange(KIND[k] ?? (String(k).startsWith('x') ? 'view' : String(k).startsWith('vm') || k === 'fov' || k === 'sensitivity' || k === 'zoomRatio' || k === 'invertY' || String(k).startsWith('hud') || String(k).startsWith('radar') || k === 'showFps' ? 'view' : 'other'), k);
+    this.changed(k);
   }
 
+  private changed(k: Key) {
+    this.paintPreview();
+    this.marks.forEach((m) => m());
+    this.onChange(KIND[k] ?? (/^(x|vm|hud|radar)/.test(String(k)) || ['fov', 'sensitivity', 'zoomRatio', 'invertY', 'showFps'].includes(String(k)) ? 'view' : 'other'), k);
+  }
+
+  /** Per-row "back to default" buttons, shown only on rows you changed. */
+  private marks: (() => void)[] = [];
+
   private render() {
-    const page = this.pages().find((p) => p.id === this.page)!;
+    const q = this.find.value.trim().toLowerCase();
+    const all = this.pages();
+    // searching looks through every page's names, notes and CS2 command names
+    const sections = q
+      ? all.filter((p) => p.id !== 'quick').flatMap((p) => p.sections.map((x) => ({ title: `${p.name}: ${x.title.toLowerCase()}`, rows: x.rows.filter((r) => r.label && `${r.label} ${r.note ?? ''} ${r.cs ?? ''}`.toLowerCase().includes(q)) }))).filter((x) => x.rows.length)
+      : all.find((p) => p.id === this.page)!.sections;
+    this.nav.querySelectorAll<HTMLButtonElement>('.subtab').forEach((b) => b.setAttribute('aria-selected', String(!q && b.dataset.page === this.page)));
     this.refreshers = [];
+    this.marks = [];
     this.body.innerHTML = '';
-    const cols = document.createElement('div');
-    cols.className = page.preview ? 'setcols withprev' : 'setcols';
     const list = document.createElement('div');
     list.className = 'setlist';
-    for (const sec of page.sections) {
+    for (const sec of sections) {
       const h = document.createElement('h3');
       h.textContent = sec.title;
       list.append(h);
       for (const row of sec.rows) list.append(this.row(row));
     }
-    cols.append(list);
-    if (page.preview) {
+    if (!sections.length) list.innerHTML = `<p class="setnone">Nothing called that. Try \u201csensitivity\u201d, \u201cshadows\u201d or a CS2 command such as cl_crosshairgap.</p>`;
+    const keys = sections.flatMap((x) => x.rows).flatMap((r) => ('k' in r.ctl ? [r.ctl.k] : r.keys ?? []));
+    if (!q && keys.length && this.page !== 'keys') list.append(this.resetBtn(keys, 'Reset this page'));
+    this.body.append(list);
+    this.sidePanel(q ? '' : this.page);
+    this.paintPreview();
+  }
+
+  /** What sits next to the options: the aim test, or the crosshair on a few backgrounds. */
+  private sidePanel(page: string) {
+    this.preview = null;
+    this.side.innerHTML = '';
+    this.root.classList.toggle('hasside', ['quick', 'mouse', 'crosshair'].includes(page));
+    if (page === 'quick' || page === 'mouse') { this.side.append(this.aim.el); this.aim.draw(); }
+    if (page === 'crosshair') {
       const box = document.createElement('div');
       box.className = 'xprev';
       box.innerHTML = `<div class="xbg" data-bg="street"><canvas></canvas></div><div class="seg xbgpick" role="radiogroup" aria-label="Preview background">
         ${['street', 'sky', 'shade'].map((b, i) => `<label><input type="radio" name="xbg" value="${b}" ${i ? '' : 'checked'}><span>${b[0].toUpperCase() + b.slice(1)}</span></label>`).join('')}</div>
-        <p class="xnote">Shown at the size it will have in the game on this screen.</p>`;
+        <p class="aimmsg">The size it will have in the game on this screen.</p>`;
       box.querySelectorAll<HTMLInputElement>('input[name=xbg]').forEach((i) => i.addEventListener('change', () => { (box.querySelector('.xbg') as HTMLElement).dataset.bg = i.value; }));
       this.preview = box.querySelector('canvas');
-      cols.append(box);
-    } else this.preview = null;
-    this.body.append(cols);
-    this.paintPreview();
+      this.side.append(box);
+    }
   }
 
   private paintPreview() {
+    if (this.aim?.el.isConnected) this.aim.draw();
     if (!this.preview) return;
     // a dynamic crosshair shown slightly open, the way it looks while walking
     paintCrosshair(this.preview, this.s, this.s.xStyle === 'dynamic' || this.s.xStyle === 'circle' ? 6 : 0);
@@ -122,6 +150,19 @@ export class SettingsUI {
     if (r.cs) lab.title = `CS2: ${r.cs}`;
     el.append(lab);
     const c = r.ctl;
+    if (c.t !== 'html') {
+      const back = document.createElement('button');
+      back.className = 'undo';
+      back.textContent = 'Undo';
+      back.title = 'Back to the default';
+      back.setAttribute('aria-label', `${r.label}: back to the default`);
+      back.addEventListener('click', () => { this.set(c.k, structuredClone(DEFAULTS[c.k]) as never); this.refresh(); });
+      const mark = () => { back.hidden = this.s[c.k] === DEFAULTS[c.k] || c.k === 'pointer'; };
+      mark();
+      this.marks.push(mark);
+      this.refreshers.push(mark);
+      lab.firstElementChild!.after(back);
+    }
     if (c.t === 'html') { el.append(c.build()); return el; }
     if (c.t === 'range') {
       const wrap = document.createElement('div');
@@ -205,6 +246,54 @@ export class SettingsUI {
     return box;
   }
 
+  private pointerPick(): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'sctl seg';
+    box.setAttribute('role', 'radiogroup');
+    box.setAttribute('aria-label', 'What you aim with');
+    const inputs: HTMLInputElement[] = [];
+    for (const [v, txt] of [['mouse', 'Mouse'], ['trackpad', 'Trackpad']] as const) {
+      const l = document.createElement('label'), i = document.createElement('input'), sp = document.createElement('span');
+      i.type = 'radio'; i.name = 's_pointer'; i.value = v; sp.textContent = txt;
+      i.addEventListener('change', () => { setPointer(this.s, v); this.onChange('binds', 'rawInput'); this.changed('sensitivity'); this.refresh(); });
+      l.append(i, sp); box.append(l); inputs.push(i);
+    }
+    const read = () => inputs.forEach((i) => (i.checked = i.value === (this.s.pointer || 'mouse')));
+    read(); this.refreshers.push(read);
+    return box;
+  }
+
+  /** What the sensitivity number means on the desk. */
+  private turnNote(): HTMLElement {
+    const p = document.createElement('div');
+    p.className = 'sctl turn';
+    const read = () => {
+      const counts = 360 / (0.022 * this.s.sensitivity);
+      p.textContent = this.s.pointer === 'trackpad' ? `${Math.round(counts).toLocaleString()} steps of the pointer` : `${((counts / this.s.dpi) * 2.54).toFixed(0)} cm at ${this.s.dpi} DPI`;
+    };
+    read(); this.refreshers.push(read); this.marks.push(read);
+    return p;
+  }
+
+  private xPresets(): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'sctl xpre';
+    const btns: [HTMLButtonElement, HTMLCanvasElement, Partial<Settings>][] = [];
+    for (const p of X_PRESETS) {
+      const b = document.createElement('button'), cv = document.createElement('canvas'), n = document.createElement('small');
+      n.textContent = p.name;
+      b.append(cv, n);
+      b.addEventListener('click', () => { Object.assign(this.s, p.x); this.changed('xStyle'); this.refresh(); });
+      box.append(b); btns.push([b, cv, p.x]);
+    }
+    const read = () => { for (const [b, cv, x] of btns) {
+      paintCrosshair(cv, { ...this.s, ...x }, 0, 0, 0, 900);
+      b.setAttribute('aria-pressed', String(Object.entries(x).every(([k, v]) => this.s[k as Key] === v)));
+    } };
+    read(); this.refreshers.push(read); this.marks.push(read);
+    return box;
+  }
+
   private vmPresets(): HTMLElement {
     const box = document.createElement('div');
     box.className = 'sctl seg';
@@ -227,14 +316,14 @@ export class SettingsUI {
     box.className = 'sctl seg';
     box.setAttribute('role', 'radiogroup');
     box.setAttribute('aria-label', 'Preset');
-    const names: [Settings['quality'], string][] = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Very high']];
+    const names: [Settings['quality'], string][] = [['low', 'Fastest'], ['medium', 'Balanced'], ['high', 'Sharp'], ['ultra', 'Everything']];
     const inputs: HTMLInputElement[] = [];
     for (const [q, n] of names) {
       const l = document.createElement('label');
       const i = document.createElement('input');
       i.type = 'radio'; i.name = 's_quality'; i.value = q;
       i.addEventListener('change', () => {
-        // a preset sets every advanced option below, like CS2's overall preset
+        // a preset sets every option under Video, like CS2's overall preset
         Object.assign(this.s, VIDEO_PRESETS[q]);
         this.set('quality', q);
         this.refresh();
@@ -329,6 +418,7 @@ export class SettingsUI {
     b.className = 'ghost resetb';
     b.textContent = label;
     b.addEventListener('click', () => {
+      if (keys.includes('quality')) Object.assign(this.s, VIDEO_PRESETS[DEFAULTS.quality]);
       for (const k of keys) (this.s as unknown as Record<string, unknown>)[k] = structuredClone(DEFAULTS[k]);
       this.onChange('video', keys[0]); this.onChange('view', keys[0]); this.onChange('audio', keys[0]);
       this.refresh();
@@ -339,108 +429,110 @@ export class SettingsUI {
   // ------------------------------------------------------------------ the pages
 
   private pages(): Page[] {
-    const sensNote = 'Same scale as CS2: type your CS2 sensitivity here. At the same mouse DPI it turns the same distance.';
+    const sens: Row = { label: 'Sensitivity', note: 'CS2\u2019s scale: your CS2 number turns the same distance here.', cs: 'sensitivity', ctl: { k: 'sensitivity', t: 'range', min: 0.1, max: 12, step: 0.05, dec: 2 } };
+    const device: Row = { label: 'You aim with', ctl: { t: 'html', build: () => this.pointerPick() } };
+    const turn: Row = { label: 'A full turn takes', ctl: { t: 'html', build: () => this.turnNote() } };
+    const preset: Row = { label: 'Graphics', note: 'Sharp suits most laptops. If it stutters, go left.', keys: ['quality'], ctl: { t: 'html', build: () => this.qualityPresets() } };
+    const volume: Row = { label: 'Volume', cs: 'volume', ctl: { k: 'volume', t: 'range', min: 0, max: 1, step: 0.01, dec: 2 } };
+    const full: Row = { label: 'Play in full screen', note: 'Also stops Ctrl+W from closing the tab while you crouch and walk.', ctl: { k: 'fullscreen', t: 'seg', opts: offOn } };
+    const xpre: Row = { label: 'Crosshair', ctl: { t: 'html', build: () => this.xPresets() } };
     return [
-      {
-        id: 'game', name: 'Game', sections: [
-          { title: 'Mouse', rows: [
-            { label: 'Sensitivity', note: sensNote, cs: 'sensitivity', ctl: { k: 'sensitivity', t: 'range', min: 0.05, max: 8, step: 0.01, dec: 2 } },
-            { label: 'Zoom sensitivity ratio', note: 'Scoped sensitivity, as in CS2. 1 keeps the same feel per screen distance.', cs: 'zoom_sensitivity_ratio', ctl: { k: 'zoomRatio', t: 'range', min: 0.1, max: 3, step: 0.01, dec: 2 } },
-            { label: 'Raw input', note: 'Ignores the operating system\u2019s pointer speed and acceleration. Applies the next time the mouse is captured.', cs: 'm_rawinput', ctl: { k: 'rawInput', t: 'seg', opts: offOn } },
-            { label: 'Invert mouse', cs: 'm_pitch', ctl: { k: 'invertY', t: 'seg', opts: yesNo } },
-            { label: 'Reduce input lag', note: 'Stops the graphics card from falling behind your mouse. On a laptop this removes most of the delay between moving and seeing the view turn.', ctl: { k: 'reduceLag', t: 'seg', opts: offOn } },
-            { label: 'Low-latency display', note: 'Shows each frame without waiting for the browser\u2019s compositor: roughly one frame less input lag in Chrome, but the picture can tear. Applies after you reload the page.', ctl: { k: 'lowLatency', t: 'seg', opts: offOn } },
-          ] },
-          { title: 'Hud', rows: [
-            { label: 'HUD scale', cs: 'hud_scaling', ctl: { k: 'hudScale', t: 'range', min: 0.7, max: 1.3, step: 0.05, dec: 2 } },
-            { label: 'HUD colour', note: 'Colour of the health, armour and ammo numbers.', cs: 'cl_hud_color', ctl: { k: 'hudColor', t: 'seg', opts: [['#ffffff', 'White'], ['#e8d3a2', 'Sand'], ['#9fd2ff', 'Light blue'], ['#a6f0a6', 'Green'], ['#ffd27a', 'Yellow']] } },
-            { label: 'Show frame rate', cs: 'cl_showfps', ctl: { k: 'showFps', t: 'seg', opts: yesNo } },
-          ] },
-          { title: 'Radar', rows: [
-            { label: 'Rotate radar', note: 'On: your view always points up. Off: north stays up.', cs: 'cl_radar_rotate', ctl: { k: 'radarRotate', t: 'seg', opts: yesNo } },
-            { label: 'Radar zoom', cs: 'cl_radar_scale', ctl: { k: 'radarZoom', t: 'range', min: 0.5, max: 2, step: 0.05, dec: 2 } },
-          ] },
-          { title: 'Import from CS2', rows: [
-            { label: 'Console lines', note: 'Paste lines from your CS2 config or autoexec: sensitivity, crosshair, viewmodel and binds carry over.', ctl: { t: 'html', build: () => this.consoleBox() } },
-          ] },
-        ],
-      },
-      {
-        id: 'keys', name: 'Keyboard / mouse', sections: [
-          { title: 'Key bindings', rows: [{ label: '', ctl: { t: 'html', build: () => this.binds() } }] },
-        ],
-      },
-      {
-        id: 'crosshair', name: 'Crosshair', preview: true, sections: [
-          { title: 'Crosshair', rows: [
-            { label: 'Style', cs: 'cl_crosshairstyle', ctl: { k: 'xStyle', t: 'seg', opts: [['static', 'Static'], ['dynamic', 'Dynamic'], ['circle', 'Circle'], ['dot', 'Dot only']] } },
-            { label: 'Follow recoil', note: 'The crosshair moves to where your shots will land while spraying.', cs: 'cl_crosshair_recoil', ctl: { k: 'xRecoil', t: 'seg', opts: yesNo } },
-            { label: 'Length', note: 'In pixels on a 1080-pixel-tall screen, scaled to yours, like CS2.', cs: 'cl_crosshair_length', ctl: { k: 'xLength', t: 'range', min: 0, max: 30, step: 0.5, dec: 1 } },
-            { label: 'Thickness', cs: 'cl_crosshair_thickness', ctl: { k: 'xThickness', t: 'range', min: 0.5, max: 10, step: 0.5, dec: 1 } },
-            { label: 'Gap', cs: 'cl_crosshair_gap', ctl: { k: 'xGap', t: 'range', min: 0, max: 20, step: 0.5, dec: 1 } },
-            { label: 'Centre dot', cs: 'cl_crosshairdot', ctl: { k: 'xDot', t: 'seg', opts: yesNo } },
-            { label: 'T style', note: 'Leaves out the top line.', cs: 'cl_crosshair_t', ctl: { k: 'xT', t: 'seg', opts: yesNo } },
-            { label: 'Outline', cs: 'cl_crosshair_drawoutline', ctl: { k: 'xOutline', t: 'seg', opts: [[0, 'Off'], [1, 'Full'], [2, 'Half']] } },
-          ] },
-          { title: 'Colour', rows: [
-            { label: 'Colour', cs: 'cl_crosshaircolor_r/g/b', ctl: { t: 'html', build: () => this.colorPicker() } },
-            { label: 'Red', ctl: { k: 'xR', t: 'range', min: 0, max: 255, step: 1 } },
-            { label: 'Green', ctl: { k: 'xG', t: 'range', min: 0, max: 255, step: 1 } },
-            { label: 'Blue', ctl: { k: 'xB', t: 'range', min: 0, max: 255, step: 1 } },
-            { label: 'Alpha', cs: 'cl_crosshaircolor_a', ctl: { k: 'xA', t: 'range', min: 0, max: 255, step: 1 } },
-          ] },
-          { title: 'Scope', rows: [
-            { label: 'Sniper line width', cs: 'cl_crosshair_sniper_width', ctl: { k: 'xSniperWidth', t: 'range', min: 1, max: 5, step: 1 } },
-            { label: '', ctl: { t: 'html', build: () => this.resetBtn(['xStyle', 'xLength', 'xThickness', 'xGap', 'xOutline', 'xDot', 'xT', 'xR', 'xG', 'xB', 'xA', 'xRecoil', 'xSniperWidth'], 'Reset crosshair') } },
-          ] },
-        ],
-      },
-      {
-        id: 'view', name: 'Viewmodel', sections: [
-          { title: 'View', rows: [
-            { label: 'Field of view', note: 'Horizontal degrees on a 4:3 screen. CS2 is fixed at 90; wider screens see more at the sides.', ctl: { k: 'fov', t: 'range', min: 80, max: 110, step: 1 } },
-          ] },
-          { title: 'Viewmodel', rows: [
-            { label: 'Preset', note: 'The three CS2 viewmodel presets.', cs: 'viewmodel_presetpos', ctl: { t: 'html', build: () => this.vmPresets() } },
-            { label: 'Viewmodel field of view', note: 'Higher shows more of the gun and arms, as in CS2.', cs: 'viewmodel_fov', ctl: { k: 'vmFov', t: 'range', min: 54, max: 68, step: 0.5, dec: 1 } },
-            { label: 'Offset X', note: 'Left and right.', cs: 'viewmodel_offset_x', ctl: { k: 'vmX', t: 'range', min: -2, max: 2.5, step: 0.1, dec: 1 } },
-            { label: 'Offset Y', note: 'Toward and away from you.', cs: 'viewmodel_offset_y', ctl: { k: 'vmY', t: 'range', min: -2, max: 2, step: 0.1, dec: 1 } },
-            { label: 'Offset Z', note: 'Up and down.', cs: 'viewmodel_offset_z', ctl: { k: 'vmZ', t: 'range', min: -2, max: 2, step: 0.1, dec: 1 } },
-            { label: 'Left hand', cs: 'cl_prefer_lefthanded', ctl: { k: 'vmLeft', t: 'seg', opts: yesNo } },
-            { label: 'Weapon bob', note: 'The gun sways with your steps.', ctl: { k: 'vmBob', t: 'seg', opts: offOn } },
-          ] },
-        ],
-      },
-      {
-        id: 'video', name: 'Video', sections: [
-          { title: 'Display', rows: [
-            { label: 'Brightness', ctl: { k: 'brightness', t: 'range', min: 0.7, max: 1.4, step: 0.05, dec: 2 } },
-            { label: 'Frame rate limit', cs: 'fps_max', ctl: { k: 'fpsMax', t: 'seg', opts: [[0, 'None'], [60, '60'], [120, '120'], [144, '144'], [240, '240']] } },
-          ] },
-          { title: 'Quality', rows: [
-            { label: 'Overall preset', note: 'Sets everything below. Texture detail changes after the next map load.', ctl: { t: 'html', build: () => this.qualityPresets() } },
-            { label: 'Boost player contrast', note: 'Players skip the distance haze, so far enemies stay sharp against the walls.', ctl: { k: 'playerContrast', t: 'seg', opts: offOn } },
-            { label: 'Render scale', note: '100% renders at your screen\u2019s full resolution. Lower is faster but softer.', ctl: { k: 'renderScale', t: 'seg', opts: [[1, '100%'], [0.85, '85%'], [0.77, '77%'], [0.67, '67%'], [0.5, '50%']] } },
-            { label: 'Auto quality', note: 'Lowers the resolution step by step when your graphics card can\u2019t keep up, and raises it again when it can. Off keeps the picture exactly as set.', ctl: { k: 'autoRes', t: 'seg', opts: offOn } },
-            { label: 'Sharpening', note: 'Crisper edges. Slower: adds full-screen passes, like the next two.', ctl: { k: 'sharpen', t: 'range', min: 0, max: 1, step: 0.05, dec: 2 } },
-            { label: 'Anti-aliasing', note: 'Smooth edges. Changes after a page reload.', ctl: { k: 'aa', t: 'seg', opts: offOn } },
-            { label: 'Shadow quality', ctl: { k: 'shadows', t: 'seg', opts: [[0, 'Off'], [1, 'Low'], [2, 'Medium'], [3, 'High']] } },
-            { label: 'Texture filtering', note: 'Higher keeps ground and walls sharp at a glancing angle.', ctl: { k: 'aniso', t: 'seg', opts: [[1, 'Bilinear'], [2, '2x'], [4, '4x'], [8, '8x'], [16, '16x']] } },
-            { label: 'Ambient occlusion', note: 'Finer corner shading on top of the baked kind. Slow.', ctl: { k: 'ao', t: 'seg', opts: offOn } },
-            { label: 'Bloom', note: 'Glow on lamps, muzzle flashes and fire. Slow.', ctl: { k: 'bloom', t: 'seg', opts: offOn } },
-            { label: 'Distance haze', ctl: { k: 'haze', t: 'seg', opts: [[0, 'Off'], [1, 'Clear'], [2, 'Atmospheric']] } },
-          ] },
-        ],
-      },
-      {
-        id: 'audio', name: 'Audio', sections: [
-          { title: 'Audio', rows: [
-            { label: 'Master volume', cs: 'volume', ctl: { k: 'volume', t: 'range', min: 0, max: 1, step: 0.01, dec: 2 } },
-            { label: 'Ambience', note: 'Wind, sea, fountain, birds.', ctl: { k: 'ambience', t: 'range', min: 0, max: 1, step: 0.05, dec: 2 } },
-            { label: 'EQ profile', note: 'Crisp lifts footsteps and reloads; Natural leaves the sound as made.', ctl: { k: 'eq', t: 'seg', opts: [['natural', 'Natural'], ['crisp', 'Crisp']] } },
-          ] },
-        ],
-      },
+      { id: 'quick', name: 'Quick setup', sections: [
+        { title: 'Aim', rows: [device, { ...sens, note: 'Try it on the range. In a match, [ and ] change it.' }, turn, xpre] },
+        { title: 'Picture and sound', rows: [preset, full, volume] },
+      ] },
+      { id: 'mouse', name: 'Mouse', sections: [
+        { title: 'Aim', rows: [
+          device, sens,
+          { label: 'Scoped sensitivity', note: '1 keeps the same feel through a scope.', cs: 'zoom_sensitivity_ratio', ctl: { k: 'zoomRatio', t: 'range', min: 0.1, max: 3, step: 0.05, dec: 2 } },
+          { label: 'Mouse DPI', note: 'Only used for the line below.', ctl: { k: 'dpi', t: 'range', min: 200, max: 6400, step: 50 } },
+          turn,
+          { label: 'Raw input', note: 'On ignores the system\u2019s pointer acceleration. Keep it off for a trackpad.', cs: 'm_rawinput', ctl: { k: 'rawInput', t: 'seg', opts: offOn } },
+          { label: 'Invert up and down', cs: 'm_pitch', ctl: { k: 'invertY', t: 'seg', opts: yesNo } },
+        ] },
+        { title: 'Delay', rows: [
+          { label: 'Reduce input lag', note: 'Keeps the graphics card from falling behind your mouse.', ctl: { k: 'reduceLag', t: 'seg', opts: offOn } },
+          { label: 'Low-latency display', note: 'About one frame quicker in Chrome, but the picture can tear. Needs a page reload.', ctl: { k: 'lowLatency', t: 'seg', opts: offOn } },
+        ] },
+      ] },
+      { id: 'keys', name: 'Keys', sections: [{ title: 'Keys', rows: [{ label: '', ctl: { t: 'html', build: () => this.binds() } }] }] },
+      { id: 'crosshair', name: 'Crosshair', sections: [
+        { title: 'Shape', rows: [
+          { ...xpre, label: 'Start from' },
+          { label: 'Style', note: 'Dynamic opens while you move and shoot.', cs: 'cl_crosshairstyle', ctl: { k: 'xStyle', t: 'seg', opts: [['static', 'Static'], ['dynamic', 'Dynamic'], ['circle', 'Circle'], ['dot', 'Dot']] } },
+          { label: 'Length', cs: 'cl_crosshair_length cl_crosshairsize', ctl: { k: 'xLength', t: 'range', min: 0, max: 30, step: 0.5, dec: 1 } },
+          { label: 'Thickness', cs: 'cl_crosshair_thickness', ctl: { k: 'xThickness', t: 'range', min: 0.5, max: 10, step: 0.5, dec: 1 } },
+          { label: 'Gap', cs: 'cl_crosshair_gap cl_crosshairgap', ctl: { k: 'xGap', t: 'range', min: 0, max: 20, step: 0.5, dec: 1 } },
+          { label: 'Centre dot', cs: 'cl_crosshairdot', ctl: { k: 'xDot', t: 'seg', opts: yesNo } },
+          { label: 'Leave out the top line', cs: 'cl_crosshair_t', ctl: { k: 'xT', t: 'seg', opts: yesNo } },
+          { label: 'Outline', cs: 'cl_crosshair_drawoutline', ctl: { k: 'xOutline', t: 'seg', opts: [[0, 'Off'], [1, 'Full'], [2, 'Half']] } },
+          { label: 'Follow recoil', note: 'Moves to where the next shot lands while you spray.', cs: 'cl_crosshair_recoil', ctl: { k: 'xRecoil', t: 'seg', opts: yesNo } },
+          { label: 'Scope line width', cs: 'cl_crosshair_sniper_width', ctl: { k: 'xSniperWidth', t: 'range', min: 1, max: 5, step: 1 } },
+        ] },
+        { title: 'Colour', rows: [
+          { label: 'Colour', cs: 'cl_crosshaircolor', keys: ['xR', 'xG', 'xB'], ctl: { t: 'html', build: () => this.colorPicker() } },
+          { label: 'Strength', note: '255 is solid.', cs: 'cl_crosshaircolor_a cl_crosshairalpha', ctl: { k: 'xA', t: 'range', min: 40, max: 255, step: 5 } },
+        ] },
+      ] },
+      { id: 'view', name: 'View and hands', sections: [
+        { title: 'View', rows: [
+          { label: 'Field of view', note: 'CS2 is fixed at 90. Higher shows more at the sides and makes everyone smaller.', ctl: { k: 'fov', t: 'range', min: 80, max: 110, step: 1 } },
+        ] },
+        { title: 'Hands and gun', rows: [
+          { label: 'Position', cs: 'viewmodel_presetpos', keys: ['vmFov', 'vmX', 'vmY', 'vmZ'], ctl: { t: 'html', build: () => this.vmPresets() } },
+          { label: 'How much you see', cs: 'viewmodel_fov', ctl: { k: 'vmFov', t: 'range', min: 54, max: 68, step: 0.5, dec: 1 } },
+          { label: 'Left and right', cs: 'viewmodel_offset_x', ctl: { k: 'vmX', t: 'range', min: -2, max: 2.5, step: 0.1, dec: 1 } },
+          { label: 'Near and far', cs: 'viewmodel_offset_y', ctl: { k: 'vmY', t: 'range', min: -2, max: 2, step: 0.1, dec: 1 } },
+          { label: 'Up and down', cs: 'viewmodel_offset_z', ctl: { k: 'vmZ', t: 'range', min: -2, max: 2, step: 0.1, dec: 1 } },
+          { label: 'Hold the gun', cs: 'cl_prefer_lefthanded cl_righthand', ctl: { k: 'vmLeft', t: 'seg', opts: [[false, 'Right-handed'], [true, 'Left-handed']] } },
+          { label: 'Sway with your steps', ctl: { k: 'vmBob', t: 'seg', opts: offOn } },
+        ] },
+      ] },
+      { id: 'video', name: 'Video', sections: [
+        { title: 'Display', rows: [
+          full,
+          { label: 'Brightness', ctl: { k: 'brightness', t: 'range', min: 0.7, max: 1.4, step: 0.05, dec: 2 } },
+          { label: 'Frame rate limit', cs: 'fps_max', ctl: { k: 'fpsMax', t: 'seg', opts: [[0, 'None'], [60, '60'], [120, '120'], [144, '144'], [240, '240']] } },
+        ] },
+        { title: 'Quality', rows: [
+          { ...preset, label: 'Preset', note: 'Sets everything below. Texture detail follows at the next map load.' },
+          { label: 'Auto quality', note: 'Drops the resolution in steps when the graphics card can\u2019t keep up, and brings it back.', ctl: { k: 'autoRes', t: 'seg', opts: offOn } },
+          { label: 'Resolution', note: 'Lower is faster and softer.', ctl: { k: 'renderScale', t: 'seg', opts: [[1, '100%'], [0.85, '85%'], [0.77, '77%'], [0.67, '67%'], [0.5, '50%']] } },
+          { label: 'Shadows', ctl: { k: 'shadows', t: 'seg', opts: [[0, 'Off'], [1, 'Low'], [2, 'Medium'], [3, 'High']] } },
+          { label: 'Smooth edges', note: 'Anti-aliasing. Needs a page reload.', ctl: { k: 'aa', t: 'seg', opts: offOn } },
+          { label: 'Texture filtering', note: 'Keeps the ground sharp into the distance.', ctl: { k: 'aniso', t: 'seg', opts: [[1, 'Off'], [2, '2x'], [4, '4x'], [8, '8x'], [16, '16x']] } },
+          { label: 'Clearer players', note: 'Enemies skip the distance haze, so they stay dark and sharp far away.', ctl: { k: 'playerContrast', t: 'seg', opts: offOn } },
+          { label: 'Distance haze', ctl: { k: 'haze', t: 'seg', opts: [[0, 'Off'], [1, 'Light'], [2, 'Heavy']] } },
+        ] },
+        { title: 'Extras for strong graphics cards', rows: [
+          { label: 'Corner shading', note: 'Ambient occlusion. Slow.', ctl: { k: 'ao', t: 'seg', opts: offOn } },
+          { label: 'Glow', note: 'Bloom on lamps, fire and muzzle flashes. Slow.', ctl: { k: 'bloom', t: 'seg', opts: offOn } },
+          { label: 'Sharpening', note: 'Slow.', ctl: { k: 'sharpen', t: 'range', min: 0, max: 1, step: 0.05, dec: 2 } },
+        ] },
+      ] },
+      { id: 'hud', name: 'HUD and radar', sections: [
+        { title: 'HUD', rows: [
+          { label: 'Size', cs: 'hud_scaling', ctl: { k: 'hudScale', t: 'range', min: 0.7, max: 1.3, step: 0.05, dec: 2 } },
+          { label: 'Colour of the numbers', cs: 'cl_hud_color', ctl: { k: 'hudColor', t: 'seg', opts: [['#ffffff', 'White'], ['#e8d3a2', 'Sand'], ['#9fd2ff', 'Blue'], ['#a6f0a6', 'Green'], ['#ffd27a', 'Yellow']] } },
+          { label: 'Show frame rate', cs: 'cl_showfps', ctl: { k: 'showFps', t: 'seg', opts: yesNo } },
+        ] },
+        { title: 'Radar', rows: [
+          { label: 'Turns with you', note: 'Off keeps north at the top.', cs: 'cl_radar_rotate', ctl: { k: 'radarRotate', t: 'seg', opts: yesNo } },
+          { label: 'Zoom', cs: 'cl_radar_scale', ctl: { k: 'radarZoom', t: 'range', min: 0.5, max: 2, step: 0.05, dec: 2 } },
+        ] },
+      ] },
+      { id: 'audio', name: 'Sound', sections: [
+        { title: 'Sound', rows: [
+          volume,
+          { label: 'Surroundings', note: 'Wind, sea, fountain, birds.', ctl: { k: 'ambience', t: 'range', min: 0, max: 1, step: 0.05, dec: 2 } },
+          { label: 'Footsteps', note: 'Louder lifts steps and reloads over gunfire.', cs: 'snd_eq', ctl: { k: 'eq', t: 'seg', opts: [['natural', 'Natural'], ['crisp', 'Louder']] } },
+        ] },
+      ] },
+      { id: 'import', name: 'Copy from CS2', sections: [
+        { title: 'Copy from CS2', rows: [
+          { label: 'Console lines', note: 'Paste lines from your CS2 config: sensitivity, crosshair, viewmodel and binds carry over.', cs: 'autoexec config import', ctl: { t: 'html', build: () => this.consoleBox() } },
+        ] },
+      ] },
     ];
   }
 }

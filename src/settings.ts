@@ -12,7 +12,7 @@ export type ActionId =
   | 'forward' | 'back' | 'left' | 'right' | 'jump' | 'crouch' | 'walk'
   | 'fire' | 'alt' | 'reload' | 'inspect' | 'use' | 'drop'
   | 'primary' | 'secondary' | 'knife' | 'grenade' | 'lastinv' | 'invnext' | 'invprev'
-  | 'buy' | 'scores' | 'rethrow' | 'dummies';
+  | 'buy' | 'scores' | 'sensup' | 'sensdown' | 'rethrow' | 'dummies';
 
 /** Each action has a canonical key: the game code checks that key, the binds decide which keys press it. */
 export const ACTIONS: { id: ActionId; name: string; canon: string; cs: string; def: string[] }[] = [
@@ -38,6 +38,8 @@ export const ACTIONS: { id: ActionId; name: string; canon: string; cs: string; d
   { id: 'invprev', name: 'Previous weapon', canon: 'WheelUp', cs: 'invprev', def: ['WheelUp'] },
   { id: 'buy', name: 'Buy menu', canon: 'KeyB', cs: 'buymenu', def: ['KeyB'] },
   { id: 'scores', name: 'Scoreboard', canon: 'Tab', cs: '+showscores', def: ['Tab'] },
+  { id: 'sensdown', name: 'Aim slower', canon: 'BracketLeft', cs: 'sens_down', def: ['BracketLeft'] },
+  { id: 'sensup', name: 'Aim faster', canon: 'BracketRight', cs: 'sens_up', def: ['BracketRight'] },
   { id: 'rethrow', name: 'Practice: rethrow grenade', canon: 'KeyN', cs: 'sv_rethrow_last_grenade', def: ['KeyN'] },
   { id: 'dummies', name: 'Practice: bots on/off', canon: 'KeyJ', cs: 'bot_kick', def: ['KeyJ'] },
 ];
@@ -48,6 +50,8 @@ export interface Settings {
   difficulty: DifficultyId;
   teamSize: number;
   knifeSkin: KnifeSkin;
+  /** Which knife you carry when no knife from a case is equipped. */
+  knifeType: 'karambit' | 'butterfly';
   map: string;
   mode: ModeId;
   side: 'attack' | 'defend';
@@ -57,6 +61,13 @@ export interface Settings {
   botChat: boolean;
   // mouse (CS2 units: 0.022 degrees per mouse count at sensitivity 1)
   sensitivity: number;
+  /** What you aim with ('' until you've said); a trackpad needs about twice the sensitivity. */
+  pointer: '' | 'mouse' | 'trackpad';
+  /** Mouse DPI, only used to tell you how far a full turn is on the desk. */
+  dpi: number;
+  sensRev: number;
+  /** Go full screen when a match starts (also keeps Ctrl+W from closing the tab). */
+  fullscreen: boolean;
   zoomRatio: number;
   invertY: boolean;
   rawInput: boolean;
@@ -133,12 +144,31 @@ export const VIDEO_PRESETS: Record<Quality, Pick<Settings, 'shadows' | 'aniso' |
   ultra: { shadows: 3, aniso: 16, ao: true, bloom: true, aa: true, renderScale: 1, sharpen: 0.35 },
 };
 
+/** Where to start aiming from: CS's own default is 2.5; without the desk space of a mouse you need about double. */
+export const START_SENS = { mouse: 3, trackpad: 6.5 } as const;
+/** Say what you aim with: moves the sensitivity along unless you had set your own. */
+export function setPointer(s: Settings, p: 'mouse' | 'trackpad') {
+  if (s.sensitivity === START_SENS.mouse || s.sensitivity === START_SENS.trackpad) s.sensitivity = START_SENS[p];
+  s.rawInput = p === 'mouse'; // the system's own acceleration is what makes a trackpad usable
+  s.pointer = p;
+}
+
+/** Ready-made crosshairs for people who don't want to tune one. */
+export const X_PRESETS: { name: string; x: Partial<Settings> }[] = [
+  { name: 'Classic', x: { xStyle: 'dynamic', xLength: 8, xThickness: 2, xGap: 4, xOutline: 1, xDot: false, xT: false } },
+  { name: 'Small', x: { xStyle: 'static', xLength: 5, xThickness: 2, xGap: 2, xOutline: 1, xDot: false, xT: false } },
+  { name: 'Tight', x: { xStyle: 'static', xLength: 4, xThickness: 2, xGap: 0, xOutline: 0, xDot: false, xT: false } },
+  { name: 'Dot', x: { xStyle: 'dot', xLength: 0, xThickness: 4, xGap: 0, xOutline: 1, xDot: true, xT: false } },
+  { name: 'T', x: { xStyle: 'static', xLength: 7, xThickness: 2, xGap: 3, xOutline: 1, xDot: true, xT: true } },
+  { name: 'Circle', x: { xStyle: 'circle', xLength: 6, xThickness: 2, xGap: 7, xOutline: 1, xDot: true, xT: false } },
+];
+
 export const defaultBinds = () => Object.fromEntries(ACTIONS.map((a) => [a.id, [...a.def]])) as Record<ActionId, string[]>;
 
 export const DEFAULTS: Settings = {
-  difficulty: 'normal', teamSize: 5, knifeSkin: 'standard', map: 'sunhold',
+  difficulty: 'normal', teamSize: 5, knifeSkin: 'standard', knifeType: 'butterfly', map: 'sunhold',
   mode: 'classic', side: 'attack', agentA: 'dustline', agentD: 'sentinel', killcam: true, botChat: true,
-  sensitivity: 1.25, zoomRatio: 1, invertY: false, rawInput: true, lowLatency: false, reduceLag: true, binds: defaultBinds(),
+  sensitivity: 3, pointer: '', dpi: 800, sensRev: 2, fullscreen: true, zoomRatio: 1, invertY: false, rawInput: true, lowLatency: false, reduceLag: true, binds: defaultBinds(),
   xStyle: 'dynamic', xLength: 8, xThickness: 2, xGap: 4, xOutline: 1, xDot: false, xT: false,
   xR: 50, xG: 250, xB: 50, xA: 255, xRecoil: false, xSniperWidth: 1,
   fov: 90, vmFov: 60, vmX: 1, vmY: 1, vmZ: -1, vmLeft: false, vmBob: true,
@@ -162,6 +192,10 @@ export function loadSettings(): Settings {
     if (raw) {
       const saved = JSON.parse(raw) as Partial<Settings>;
       Object.assign(s, saved);
+      if (saved.sensRev !== DEFAULTS.sensRev) { // the first default (1.25) was far too slow; a number you picked yourself stays
+        if (s.sensitivity === 1.25) s.sensitivity = DEFAULTS.sensitivity;
+        s.sensRev = DEFAULTS.sensRev;
+      }
       if (saved.videoRev !== DEFAULTS.videoRev) { // saved before the fast renderer: its heavy effects would switch it off
         if (s.quality === 'ultra') s.quality = 'high';
         Object.assign(s, VIDEO_PRESETS[s.quality] ?? {}, { autoRes: true, videoRev: DEFAULTS.videoRev });

@@ -13,7 +13,7 @@ import { drawPlan, nextTip } from './ui';
 import { loadSurfaces, type SurfaceSet } from './textures';
 import { loadModels } from './assets';
 import { Match } from './match';
-import { loadSettings, saveSettings, keyLabel, ACTIONS, type Settings } from './settings';
+import { loadSettings, saveSettings, keyLabel, setPointer, ACTIONS, type Settings } from './settings';
 import { SettingsUI, type ChangeKind } from './settingsui';
 import { setPlayerContrast } from './models';
 import { awardMatch, checkAchievements, FIN, FINISHES, makeSkin, levelOf, loadProfile, RARITY, rarityOf, XP_PER_LEVEL, type Item, type MatchResult } from './profile';
@@ -84,6 +84,7 @@ setRadio('teamSize', String(settings.teamSize));
 setRadio('side', settings.side);
 setRadio('killcam', settings.killcam ? '1' : '0');
 setRadio('botChat', settings.botChat ? '1' : '0');
+setRadio('knifeType', settings.knifeType);
 setRadio('knifeSkin', KNIFE_SKINS.some((k) => k.id === settings.knifeSkin) ? settings.knifeSkin : 'standard');
 
 function readSettings() {
@@ -92,6 +93,7 @@ function readSettings() {
   settings.side = (radio('side') || settings.side) as Settings['side'];
   if (radio('killcam')) settings.killcam = radio('killcam') === '1';
   if (radio('botChat')) settings.botChat = radio('botChat') === '1';
+  settings.knifeType = (radio('knifeType') || settings.knifeType) as Settings['knifeType'];
   settings.knifeSkin = (radio('knifeSkin') || settings.knifeSkin) as KnifeSkin;
   saveSettings(settings);
 }
@@ -274,7 +276,6 @@ const settingsUI = new SettingsUI($('tab-settings'), settings, input, (kind: Cha
   if (kind === 'binds') { input.setBinds(settings.binds); input.rawInput = settings.rawInput; paintControls(); }
   match?.applySettings(settings);
 });
-void settingsUI;
 
 /** The controls list shows the keys as they are bound now. */
 function paintControls() {
@@ -363,6 +364,15 @@ function menuShots(def: MapDef): [[number, number], [number, number]][] {
   return shots;
 }
 
+/** Full screen, and with it the keys browsers otherwise keep for themselves (Ctrl+W closes a tab). */
+function goFull() {
+  if (!settings.fullscreen || document.fullscreenElement || !document.fullscreenEnabled) return;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => {
+    const kb = (navigator as unknown as { keyboard?: { lock?: (k: string[]) => Promise<void> } }).keyboard;
+    kb?.lock?.(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyF', 'KeyG', 'KeyE', 'KeyQ', 'KeyN', 'KeyT', 'Tab', 'Space', 'ControlLeft', 'ShiftLeft']).catch(() => {});
+  }).catch(() => { /* not allowed here (an embedded page): windowed is fine */ });
+}
+
 function show(id: string, on: boolean) { $(id).classList.toggle('on', on); }
 
 /** The multiplayer setup of the match being played (null offline). */
@@ -427,7 +437,8 @@ async function startMatch(mp?: MpSetup) {
   show('pause', false);
   h.show(true);
   paused = false;
-  if (!(await input.lock())) {
+  if (await input.lock()) goFull();
+  else {
     $('hint').textContent = 'Your browser blocked mouse capture. Click the game to try again.';
     pause();
   }
@@ -484,6 +495,7 @@ function pause() {
 async function resume() {
   sfx.unlock();
   if (await input.lock()) {
+    goFull();
     paused = false;
     show('pause', false);
   } else {
@@ -518,7 +530,16 @@ function closeMatch() {
   applyGraphics(); // texture detail picked mid-match applies now
 }
 
-$('play').addEventListener('click', () => startMatch());
+// the first match ever: ask what you aim with, so the first minute isn't spent dragging the view round
+$('play').addEventListener('click', () => { if (settings.pointer) startMatch(); else show('aimask', true); });
+document.querySelectorAll<HTMLButtonElement>('#aimask [data-p]').forEach((b) => b.addEventListener('click', () => {
+  setPointer(settings, b.dataset.p as 'mouse' | 'trackpad');
+  input.rawInput = settings.rawInput;
+  saveSettings(settings);
+  settingsUI.refresh();
+  show('aimask', false);
+  startMatch();
+}));
 $('again').addEventListener('click', () => { if (mpNow) toMenu(); else startMatch(); });
 $('resume').addEventListener('click', resume);
 $('quit').addEventListener('click', toMenu);
@@ -565,7 +586,9 @@ const lobby = new Lobby($('tab-friends'), settings, {
 });
 // opened from a friend's invite link: go straight to the room screen with the code filled in
 if (inviteCode()) openTab('friends');
-addEventListener('beforeunload', () => lobby.leave());
+addEventListener('pagehide', () => lobby.leave());
+// a stray Ctrl+W (crouching while walking) asks first instead of throwing the match away
+addEventListener('beforeunload', (e) => { if (match && match.state !== 'over' && !paused) e.preventDefault(); });
 // browsers stop animation frames in hidden tabs; a worker's timer keeps the match (and the host's
 // snapshots to everyone else) going at 30 Hz until the tab is visible again
 let lastFrameAt = performance.now();
@@ -631,6 +654,15 @@ function frame() {
   if (match) {
     if (host.style.opacity !== '1') host.style.opacity = '1';
     lastFrameAt = performance.now();
+    // aim speed on the fly
+    const turn = (input.pressed.has('BracketRight') ? 1 : 0) - (input.pressed.has('BracketLeft') ? 1 : 0);
+    if (turn) {
+      settings.sensitivity = Math.max(0.1, Math.min(12, +(settings.sensitivity * (turn > 0 ? 1.1 : 1 / 1.1)).toFixed(2)));
+      saveSettings(settings);
+      match.applySettings(settings);
+      settingsUI.refresh();
+      hud?.notice(`Sensitivity ${settings.sensitivity.toFixed(2)}`);
+    }
     if (!paused || match.net) {
       const steps = Math.ceil(dt / MAX_STEP - 1e-6) || 1;
       for (let i = 0; i < steps && match; i++) {

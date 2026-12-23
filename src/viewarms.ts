@@ -8,6 +8,7 @@ import type { NadeId } from './economy';
 import { nadeMesh } from './grenades';
 import { GUNS, type GunId } from './weapons';
 import { buildGloves, type GloveLook } from './gloves';
+import { ButterflyKnife, flipAt, flipTime, type FlipId } from './balisong';
 
 /**
  * First-person arms: the soldier's own skinned arms (Mixamo), cut out of the full body.
@@ -30,6 +31,8 @@ export const HOLD: Record<Stance, { pos: THREE.Vector3; rot: THREE.Euler; twoHan
 };
 /** Knife handle centre and grenade centre in their own model space, so they sit in the fist. */
 const KNIFE_HANDLE = v3(-0.005, 0.07, -0.07);
+/** Butterfly in the fist: where its pins sit above the grip point, and how far the blade leans forward. */
+const BALI_POS = v3(0, 0.052, 0.008), BALI_TILT = -0.35;
 
 /** Finger curl per joint (degrees): index, middle, ring, pinky, thumb. */
 type Curl = [number[], number[], number[], number[], number[]];
@@ -40,6 +43,8 @@ const CURL_TRIGGER: Curl = [[20, 52, 32], [75, 85, 45], [80, 85, 45], [85, 85, 4
 const CURL_NADE: Curl = [[42, 48, 30], [44, 50, 30], [46, 50, 30], [50, 48, 30], [6, 22, 25]];
 /** Closed fist (knife, grenade). */
 const CURL_FIST: Curl = [[75, 85, 50], [80, 85, 50], [85, 85, 50], [88, 85, 50], [15, 35, 30]];
+/** Butterfly knife: closed right round the slim handles, thumb along the spine. */
+const CURL_BALI: Curl = [[62, 88, 48], [70, 92, 52], [76, 92, 52], [80, 90, 52], [8, 24, 18]];
 /** Support hand round a handguard (thicker, so a looser wrap). */
 const CURL_GUARD: Curl = [[45, 55, 30], [50, 55, 30], [55, 55, 30], [60, 55, 30], [5, 15, 10]];
 /** Support hand cupped round the firing hand. */
@@ -218,6 +223,16 @@ export class ViewArms {
   private mags = {} as Partial<Record<GunId, Mag>>;
   private leftGrip = {} as Record<GunId, Grip>;
   knife = new THREE.Group();
+  /** The other knife: a butterfly, with its own grip and flips. */
+  bali = new ButterflyKnife();
+  private baliG = new THREE.Group();
+  private useBali = false;
+  private flip: FlipId | null = null;
+  private flipT = 0;
+  /** Fingers let go this much while the knife spins through them. */
+  private open = 0;
+  private lastEnd = 0;
+  onClack: () => void = () => {};
   nades = {} as Record<NadeId, THREE.Group>;
   stance: Stance = 'pistol';
   private gun: GunId | null = null;
@@ -296,6 +311,12 @@ export class ViewArms {
     this.knife.add(knifeModel);
     this.knife.visible = false;
     this.holder.knife.add(this.knife);
+    // butterfly: both handles in the fist along the grip axis, blade up and forward
+    this.bali.root.position.copy(BALI_POS);
+    this.baliG.rotation.set(BALI_TILT, 0.55, 0.12, 'XYZ');
+    this.baliG.add(this.bali.root);
+    this.baliG.visible = false;
+    this.holder.knife.add(this.baliG);
     for (const id of ['flash', 'smoke', 'he', 'molotov'] as NadeId[]) {
       const g = new THREE.Group();
       const n = nadeMesh(id);
@@ -313,9 +334,11 @@ export class ViewArms {
     const all: { key: string; item: { gun?: GunId; knife?: boolean; nade?: NadeId } }[] = [
       ...(Object.keys(GUNS) as GunId[]).map((g) => ({ key: g, item: { gun: g } })),
       { key: 'knife', item: { knife: true } },
+      { key: 'bali', item: { knife: true } },
       ...(['flash', 'smoke', 'he', 'molotov'] as NadeId[]).map((n) => ({ key: n, item: { nade: n } })),
     ];
-    for (const { key, item } of all) if (!this.fits.has(key)) { this.hold(item); this.update(0); }
+    for (const { key, item } of all) if (!this.fits.has(key)) { this.useBali = key === 'bali'; this.hold(item); this.update(0); }
+    this.useBali = false;
     if (this.shown) this.shown.visible = false;
     this.shown = null;
     this.gripPts.clear();
@@ -378,16 +401,25 @@ export class ViewArms {
 
   /** Show what's in hand. */
   hold(item: { gun?: GunId; knife?: boolean; nade?: NadeId }) {
-    const obj = item.knife ? this.knife : item.nade ? this.nades[item.nade] : this.guns[item.gun!];
+    const obj = item.knife ? (this.useBali ? this.baliG : this.knife) : item.nade ? this.nades[item.nade] : this.guns[item.gun!];
     const stance: Stance = item.knife ? 'knife' : item.nade ? 'nade' : GUNS[item.gun!].id === 'rifle' ? 'rifle' : 'pistol';
     this.gun = item.gun ?? null;
-    this.shownKey = item.knife ? 'knife' : item.nade ?? item.gun!;
+    this.shownKey = item.knife ? (this.useBali ? 'bali' : 'knife') : item.nade ?? item.gun!;
     if (stance !== this.stance) this.setStance(stance);
     if (obj === this.shown) return;
     if (this.shown) this.shown.visible = false;
     obj.visible = true;
     this.shown = obj;
   }
+
+  setKnife(t: 'karambit' | 'butterfly') { this.useBali = t === 'butterfly'; }
+  /** Start a butterfly routine (nothing happens with the other knife). Returns how long it takes. */
+  playFlip(id: FlipId) {
+    if (!this.useBali) return 0;
+    this.flip = id; this.flipT = 0; this.lastEnd = id === 'draw' ? -1 : 1;
+    return flipTime(id);
+  }
+  stopFlip() { this.flip = null; }
 
   private insK = 0;
   private insW = 0;
@@ -407,6 +439,17 @@ export class ViewArms {
     // reset to the rest pose, then solve both arms
     for (const [b, r] of this.rest) { b.position.copy(r.p); b.quaternion.copy(r.q); }
     this.root.updateMatrixWorld(true);
+    // butterfly routine: the blade and handles swing, the wrist turns under them, the fingers let go
+    let fr = 0, fp = 0;
+    this.open = 0;
+    if (this.flip && (this.stance !== 'knife' || (this.flipT += dt / flipTime(this.flip)) >= 1)) this.flip = null;
+    if (this.flip) { const f = flipAt(this.flip, this.flipT); this.bali.pose(f[0], f[1], f[2]);
+      // a click each time the blade lands open or shut
+      const end = f[0] > -7 ? 1 : f[0] < -173 ? -1 : 0;
+      if (end && end !== this.lastEnd) this.onClack();
+      if (end) this.lastEnd = end;
+      fr = f[3]; fp = f[4]; this.open = Math.max(0, f[5]); }
+    else if (this.useBali) this.bali.pose(0, 0, 0);
     const hold = HOLD[this.stance];
     const holder = this.holder[this.stance];
     const k = this.insK, kw = this.insW;
@@ -415,12 +458,12 @@ export class ViewArms {
     const rp = mag && this.reloadT > 0 && hold.twoHand ? reloadPose(mag, 1 - this.reloadT / this.reloadDur) : null;
     if (mag) mag.set(rp ? rp.off : _t2.set(0, 0, 0), rp ? rp.tilt : 0, rp ? rp.magVisible : true);
     const rr = rp?.roll ?? 0, rpi = rp?.pitch ?? 0;
-    holder.position.set(hold.pos.x - k * 0.05 - rr * 0.1, hold.pos.y + k * 0.06 + rr * 0.08, hold.pos.z + k * 0.05);
-    holder.rotation.set(hold.rot.x + k * 0.25 + rpi, hold.rot.y + k * 0.85 + kw, hold.rot.z + k * 0.6 + rr);
+    holder.position.set(hold.pos.x - k * 0.05 - rr * 0.1 - Math.abs(fr) * 0.02, hold.pos.y + k * 0.06 + rr * 0.08, hold.pos.z + k * 0.05);
+    holder.rotation.set(hold.rot.x + k * 0.25 + rpi + fp, hold.rot.y + k * 0.85 + kw + fr * 0.75, hold.rot.z + k * 0.6 + rr + fr * 0.55);
     holder.updateMatrixWorld(true);
     const key = this.shownKey;
     let fit = this.fits.get(key);
-    if (!fit && this.shown && this.reloadT === 0 && k === 0 && kw === 0) {
+    if (!fit && this.shown && this.reloadT === 0 && k === 0 && kw === 0 && !this.flip) {
       fit = this.solve(holder);
       this.fits.set(key, fit);
       saveFits(this.fits);
@@ -436,7 +479,9 @@ export class ViewArms {
       const lg = this.baseLeft();
       this.place(this.rig.Left, holder, fit?.pL ? at(lg, fit.pL) : lg, toward, null);
     }
-    this.curl(this.rig.Right, fit?.cR ?? (melee ? CURL_FIST : CURL_TRIGGER));
+    const cR = this.shownKey === 'bali' ? CURL_BALI : fit?.cR ?? (melee ? CURL_FIST : CURL_TRIGGER);
+    // letting go: index first and widest, the ring finger and pinky keep a hook on the held handle
+    this.curl(this.rig.Right, this.open > 0 ? (cR.map((f, i) => f.map((a) => a * (1 - this.open * [0.78, 0.62, 0.42, 0.3, 0.5][i]))) as Curl) : cR);
     // the support hand opens while it fetches the magazine
     if (hold.twoHand) this.curl(this.rig.Left, this.reloadMix > 0 ? CURL_GUARD : fit?.cL ?? (this.stance === 'rifle' ? CURL_GUARD : CURL_CUP));
     this.rig.Right.hand.updateMatrixWorld(true);

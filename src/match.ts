@@ -186,11 +186,12 @@ export class Match {
     const side = me ? me.team : this.mode.id === 'practice' ? 'attack' : settings.side;
     const look = agentDef(side === 'attack' ? settings.agentA : settings.agentD, side);
     this.player = new Player(aspect, side, look.gloves);
-    this.player.setKnifeSkin(settings.knifeSkin);
+    this.player.setKnifeSkin(settings.knifeSkin, settings.knifeType);
     this.applySettings(settings);
     this.nades = new Grenades(scene, fx.particles);
     this.drops = new Drops(scene, map.world);
     this.nades.onPop = (n) => this.pop(n);
+    this.player.onClack(() => this.sfx.tink());
     fx.onTink = () => this.sfx.tink();
     // sounds behind walls come through muffled
     sfx.occluded = (a, b) => !this.map.world.clear(a, b);

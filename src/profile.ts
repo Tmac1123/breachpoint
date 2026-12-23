@@ -31,6 +31,8 @@ export interface Finish {
   id: string;
   name: string;
   gun: GunId | 'knife';
+  /** Knife finishes: which knife (the karambit unless it says butterfly). */
+  knife?: 'butterfly';
   rarity: Rarity;
   pattern: Pattern;
   colors: string[]; // pattern colours, darkest first
@@ -74,16 +76,20 @@ export const FINISHES: Finish[] = [
   { id: 'mp5_firework', name: 'Festival', gun: 'mp5', rarity: 'classified', pattern: 'circuit', colors: ['#0b0618', '#ff4fd8', '#ffd84f'], gloss: 0.6 },
   { id: 'm4_sandstorm', name: 'Sandstorm', gun: 'm4', rarity: 'covert', pattern: 'tiger', colors: ['#1b0f05', '#c27a2c', '#ffe2a1'], gloss: 0.6 },
   { id: 'ak47_minaret', name: 'Minaret', gun: 'ak47', rarity: 'covert', pattern: 'waves', colors: ['#0a2a3a', '#2fb7a5', '#f5e9c8'], gloss: 0.7 },
-  // ---- rare special: knife finishes (the karambit)
+  // ---- rare special: knife finishes, karambits then butterfly knives
   { id: 'knife_ember', name: 'Ember Fade', gun: 'knife', rarity: 'special', pattern: 'fade', colors: ['#2a0a00', '#ff5a1f', '#ffe27a'], gloss: 0.9, metal: 0.9 },
   { id: 'knife_lagoon', name: 'Lagoon', gun: 'knife', rarity: 'special', pattern: 'marble', colors: ['#021c24', '#0fa3b1', '#c7f9ff'], gloss: 0.9, metal: 0.8 },
   { id: 'knife_nightglass', name: 'Night Glass', gun: 'knife', rarity: 'special', pattern: 'fade', colors: ['#05030f', '#4b2bd6', '#e05cff'], gloss: 0.95, metal: 0.9 },
+  { id: 'bfly_daybreak', name: 'Daybreak', gun: 'knife', knife: 'butterfly', rarity: 'special', pattern: 'fade', colors: ['#7a2ff0', '#ff4f8b', '#ffd45a'], gloss: 0.95, metal: 0.95 },
+  { id: 'bfly_oilslick', name: 'Oil Slick', gun: 'knife', knife: 'butterfly', rarity: 'special', pattern: 'marble', colors: ['#0b1a2e', '#7b2fb5', '#2fd6a8'], gloss: 0.95, metal: 0.95 },
+  { id: 'bfly_redtide', name: 'Red Tide', gun: 'knife', knife: 'butterfly', rarity: 'special', pattern: 'waves', colors: ['#1a0306', '#b3121f', '#ff7a5c'], gloss: 0.85, metal: 0.85 },
+  { id: 'bfly_tarnish', name: 'Tarnish', gun: 'knife', knife: 'butterfly', rarity: 'special', pattern: 'splatter', colors: ['#2a2e33', '#6f7a80', '#b98a4a'], gloss: 0.6, metal: 0.8 },
 ];
 export const FIN = Object.fromEntries(FINISHES.map((f) => [f.id, f])) as Record<string, Finish>;
 
 export const CASES: Collection[] = [
-  { id: 'harbour', name: 'Harbour Case', price: 250, color: '#2a7d9c', finishes: FINISHES.filter((f) => /tidepool|netting|limewash|rust|quay|signal|lantern|bluewater|mosaic|gull|coral|lighthouse|neon|_sunhold|abyss/.test(f.id)).map((f) => f.id).concat(['knife_ember', 'knife_lagoon']) },
-  { id: 'market', name: 'Market Case', price: 250, color: '#c2772b', finishes: FINISHES.filter((f) => /saffron|spice|tilework|dune|awning|brass|kilim|olive|pomegranate|indigo|copper|carpet|firework|sandstorm|minaret/.test(f.id)).map((f) => f.id).concat(['knife_nightglass', 'knife_ember']) },
+  { id: 'harbour', name: 'Harbour Case', price: 250, color: '#2a7d9c', finishes: FINISHES.filter((f) => /tidepool|netting|limewash|rust|quay|signal|lantern|bluewater|mosaic|gull|coral|lighthouse|neon|_sunhold|abyss/.test(f.id)).map((f) => f.id).concat(['knife_ember', 'knife_lagoon', 'bfly_oilslick', 'bfly_tarnish']) },
+  { id: 'market', name: 'Market Case', price: 250, color: '#c2772b', finishes: FINISHES.filter((f) => /saffron|spice|tilework|dune|awning|brass|kilim|olive|pomegranate|indigo|copper|carpet|firework|sandstorm|minaret/.test(f.id)).map((f) => f.id).concat(['knife_nightglass', 'knife_ember', 'bfly_daybreak', 'bfly_redtide']) },
 ];
 
 export interface StickerDef { id: string; name: string; rarity: Rarity; art: string; colors: string[] }
@@ -312,7 +318,7 @@ export function itemName(it: Item, gunName: (g: GunId) => string): string {
   if (it.kind === 'case') return it.def === 'capsule' ? STICKER_CAPSULE.name : CASES.find((c) => c.id === it.def)?.name ?? 'Case';
   if (it.kind === 'sticker') return `Sticker | ${STK[it.def]?.name ?? it.def}`;
   const f = FIN[it.def];
-  const g = f.gun === 'knife' ? 'Karambit' : gunName(f.gun);
+  const g = f.gun === 'knife' ? (f.knife === 'butterfly' ? 'Butterfly Knife' : 'Karambit') : gunName(f.gun);
   return `${f.gun === 'knife' ? '\u2605 ' : ''}${g} | ${f.name}`;
 }
 export const rarityOf = (it: Item): Rarity => it.kind === 'skin' ? FIN[it.def].rarity : it.kind === 'sticker' ? STK[it.def].rarity : 'milspec';

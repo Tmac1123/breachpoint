@@ -23,6 +23,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .overlay.on{display:flex}
 .btns{display:flex;flex-direction:column;gap:10px}
 .btns small{opacity:.6}
+.btns.two{flex-direction:row}.btns.two button{flex:1;background:var(--sun);color:var(--harbour)}
 select,input[type=range]{width:100%;font-size:16px}
 select{background:#1d232c;color:var(--ink);border:1px solid #333c48;border-radius:6px;padding:8px;min-height:40px}
 input[type=range]{accent-color:var(--a)}
@@ -296,26 +297,45 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 #scope i:nth-child(1){height:var(--sniperw,1px)}
 #scope i:nth-child(2){width:var(--sniperw,1px)}
 
-/* ---- settings screen (CS2 layout: sub-tabs, named rows, slider plus number on the right) */
-#tab-settings.pane{width:min(1180px,100%);max-height:calc(100vh - 120px);display:none;flex-direction:column;padding:0}
-#tab-settings.pane.on{display:flex}
-.sethead{display:flex;align-items:flex-end;gap:28px;padding:18px 24px 0;border-bottom:1px solid rgba(255,255,255,.08)}
-.sethead h2{margin:0 0 12px}
-.subtabs{display:flex;gap:2px;flex-wrap:wrap}
-.subtab{background:none;color:#a9b0ba;font:600 14px/1 'Chakra Petch',sans-serif;letter-spacing:.05em;text-transform:uppercase;padding:12px 14px;border-bottom:2px solid transparent;border-radius:0}
-.subtab:hover{color:#fff}
-.subtab[aria-selected=true]{color:#fff;border-bottom-color:var(--sun)}
-.setbody{overflow:auto;padding:4px 24px 24px}
-.setcols{display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
-.setcols.withprev{grid-template-columns:minmax(0,1fr) 340px}
-.setlist h3{font:700 13px 'Chakra Petch',sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--sun);margin:22px 0 6px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08)}
-.srow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:18px;align-items:center;padding:9px 10px;border-radius:2px}
+/* ---- settings screen: pages down the left, rows in the middle, something to try them on at the right */
+#tab-settings.pane{width:min(1240px,100%);height:min(760px,calc(100vh - 120px));display:none;padding:0;background:rgba(12,15,20,.93)}
+#tab-settings.pane.on{display:grid;grid-template-columns:210px minmax(0,1fr)}
+#tab-settings.pane.hasside{grid-template-columns:210px minmax(0,1fr) minmax(280px,380px)}
+.setnav{display:flex;flex-direction:column;padding:22px 0;background:rgba(0,0,0,.28);overflow:auto}
+.setnav h2{margin:0 20px 14px;font-size:24px}
+.setfind{margin:0 16px 12px;background:rgba(255,255,255,.07);border:0;border-radius:3px;color:#fff;font:500 15px Barlow,system-ui;padding:9px 11px}
+.setfind::placeholder{color:#a4acb7}
+.setnav nav{display:flex;flex-direction:column}
+.subtab{background:none;color:#b9c0ca;font:600 16px/1.2 Barlow,system-ui;text-align:left;padding:10px 20px;min-height:0;border-radius:0}
+.subtab:hover{color:#fff;background:rgba(255,255,255,.04)}
+.subtab[aria-selected=true]{color:var(--harbour);background:var(--sun)}
+.setbody{overflow:auto;padding:8px 22px 28px;scrollbar-gutter:stable}
+.setside{display:none;padding:22px 22px 22px 0}
+.hasside .setside{display:block}
+.setlist h3{font:700 19px 'Chakra Petch',sans-serif;color:#fff;margin:20px 10px 4px}
+.setnone{color:#b9c0ca;margin:24px 10px}
+.aim,.xprev{display:grid;gap:12px}
+.aimview{position:relative;aspect-ratio:720/520;border-radius:3px;overflow:hidden;cursor:crosshair}
+.aimview>canvas:first-child{width:100%;height:100%;display:block}
+.aimview .aimx{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}
+.aimview:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.aimmsg{margin:0;color:#c3cad3;font-size:14px;line-height:1.45;min-height:4.4em}
+.turn{font:600 15px Barlow,system-ui;color:#d9dee5}
+.undo{background:none;color:var(--sun);font:600 13px Barlow,system-ui;padding:0 0 0 10px;min-height:0}
+.undo:hover{text-decoration:underline}
+.undo[hidden]{display:none}
+.xpre{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.xpre button{display:grid;place-items:center;grid-template-rows:38px auto;width:46px;padding:3px 0 5px;min-height:0;background:#6f7884;color:#fff}
+.xpre button small{font:600 11.5px Barlow,system-ui}
+.xpre button:hover{background:#818b98}
+.xpre button[aria-pressed=true]{outline:2px solid var(--sun);outline-offset:1px}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:18px;align-items:center;padding:9px 10px;border-radius:2px;min-height:50px}
 .srow:hover{background:rgba(255,255,255,.035)}
 .slab span{font-weight:600}
 .slab small{display:block;color:#98a0ab;font-size:13px;line-height:1.35;margin-top:2px}
 .sctl{justify-self:end}
 .sctl.range{display:flex;align-items:center;gap:12px;width:100%;max-width:400px}
-.sctl.range input[type=range]{flex:1;accent-color:var(--sun)}
+.sctl.range input[type=range]{flex:1;accent-color:var(--sun);min-height:28px}
 .sctl.range input[type=number]{width:74px;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.14);color:#fff;font:600 14px 'Chakra Petch';padding:5px 7px;border-radius:2px;text-align:right}
 .sctl.seg{flex-wrap:wrap;justify-content:flex-end}
 .sctl.seg span{padding:7px 12px;font-size:14px}
@@ -325,13 +345,11 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 .xcol{width:26px;height:26px;padding:0;border:2px solid rgba(0,0,0,.5);border-radius:2px}
 .xcol[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
 .xcols input[type=color]{width:34px;height:28px;padding:0;border:0;background:none}
-.xprev{position:sticky;top:12px;align-self:start;display:grid;gap:10px}
 .xbg{height:260px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.1);border-radius:2px;overflow:hidden}
 .xbg[data-bg=street]{background:linear-gradient(180deg,#9fc3e8 0 34%,#e9dcc2 34% 62%,#c9a77a 62% 100%)}
 .xbg[data-bg=sky]{background:linear-gradient(180deg,#5d8fd1,#bcd3ea)}
 .xbg[data-bg=shade]{background:linear-gradient(180deg,#3b3a37,#6b6152)}
 .xbgpick{justify-self:center}
-.xnote{color:#98a0ab;font-size:13px;margin:0;text-align:center}
 .binds{grid-column:1/-1;display:grid;gap:2px;width:100%}
 .srow:has(.binds),.srow:has(.console){grid-template-columns:1fr}
 .srow:has(.binds) .slab:empty{display:none}
@@ -351,7 +369,7 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 #menu.ingame{background:rgba(5,8,12,.55)}
 #menu.ingame .rail nav,#menu.ingame .rail .foot{display:none}
 #menu.ingame #backgame{display:block}
-@media(max-width:980px){.setcols.withprev{grid-template-columns:1fr}.xprev{position:static}.srow{grid-template-columns:1fr}.sctl{justify-self:stretch}.bindrow{grid-template-columns:1fr 1fr 1fr}}
+@media(max-width:1180px){#tab-settings.pane.hasside{grid-template-columns:180px minmax(0,1fr)}.hasside .setside{display:none}.srow{grid-template-columns:1fr}.sctl{justify-self:stretch}.bindrow{grid-template-columns:1fr 1fr 1fr}}
 
 /* ---- profile badge (top bar) */
 .tab{white-space:nowrap}
@@ -722,27 +740,14 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
       <h2>Equipped finishes</h2>
       <p class="lead">Equip weapon and knife finishes in Inventory. Press F in a match to inspect.</p>
       <div class="eqlist" id="eqlist"></div>
-      <h2>Stock knife look</h2>
-      <p class="lead">Used when no knife finish from a case is equipped.</p>
+      <h2>Stock knife</h2>
+      <p class="lead">Used when no knife from a case is equipped. F in a match shows it off.</p>
+      <div class="seg" id="knifeType" role="radiogroup" aria-label="Knife" style="margin-bottom:12px">
+        <label><input type="radio" name="knifeType" value="butterfly" /><span>Butterfly knife</span></label>
+        <label><input type="radio" name="knifeType" value="karambit" /><span>Karambit</span></label></div>
       <div class="knives" id="knifeSkin" role="radiogroup" aria-label="Knife finish"></div>
     </section>
     <section class="pane" id="tab-settings" role="tabpanel">
-      <h2>Settings</h2>
-      <p class="lead">Saved in this browser.</p>
-      <div class="rows">
-        <div class="row"><span>Graphics</span><div class="seg" id="quality">
-          <label><input type="radio" name="quality" value="low" /><span>Low</span></label>
-          <label><input type="radio" name="quality" value="medium" /><span>Medium</span></label>
-          <label><input type="radio" name="quality" value="high" /><span>High</span></label>
-          <label><input type="radio" name="quality" value="ultra" /><span>Ultra</span></label></div>
-          <small>High suits most laptops. Ultra is for strong graphics cards.</small></div>
-        <div class="row"><span>Auto resolution</span><div class="seg" id="autoRes">
-          <label><input type="radio" name="autoRes" value="1" /><span>On</span></label>
-          <label><input type="radio" name="autoRes" value="0" /><span>Off</span></label></div>
-          <small>Lowers the render scale when frames slow down, so the game stays smooth.</small></div>
-        <div class="row"><span>Mouse sensitivity</span><div class="range"><input type="range" id="sensitivity" min="0.2" max="3" step="0.05" value="1" aria-label="Mouse sensitivity" /><output id="sensOut">1.00</output></div></div>
-        <div class="row"><span>Volume</span><div class="range"><input type="range" id="volume" min="0" max="1" step="0.05" value="0.6" aria-label="Volume" /><output id="volOut">60</output></div></div>
-      </div>
     </section>
     <section class="pane" id="tab-controls" role="tabpanel">
       <h2>Controls</h2>
@@ -762,6 +767,14 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
     <div class="lbar"><b id="loadfill"></b></div>
     <p id="loadtext">Starting up</p>
     <p id="loadtip"></p>
+  </div>
+</div>
+
+<div class="overlay" id="aimask" role="dialog" aria-labelledby="aimaskT">
+  <div class="mini">
+    <h2 id="aimaskT">What are you aiming with?</h2>
+    <p>This sets a starting speed. In the match, press [ to turn slower and ] to turn faster.</p>
+    <div class="btns two"><button data-p="mouse">Mouse</button><button data-p="trackpad">Trackpad</button></div>
   </div>
 </div>
 

@@ -3,7 +3,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { models } from './assets';
 import { karambitModel } from './models';
 import { FIN, type Item } from './profile';
-import { dressGun, knifeFinishTexture } from './skinart';
+import { dressButterfly, dressGun, knifeFinishTexture } from './skinart';
+import { ButterflyKnife } from './balisong';
 import { knifeTex } from './skins';
 import { agentDef } from './agents';
 import { buildSoldier } from './models';
@@ -47,7 +48,13 @@ function itemModel(it: Item): THREE.Object3D | null {
   const key = it.uid;
   let o = gunClones.get(key);
   if (o) return o;
-  if (f.gun === 'knife') {
+  if (f.knife === 'butterfly') {
+    const k = new ButterflyKnife();
+    k.pose(0, -24, 0); // the handles a little apart, so it reads as what it is
+    dressButterfly(k.mats, it);
+    k.root.rotation.y = 0;
+    o = new THREE.Group().add(k.root);
+  } else if (f.gun === 'knife') {
     const k = karambitModel();
     if (!k) return null;
     const mats = k.userData.mats as THREE.MeshStandardMaterial[];
@@ -78,7 +85,7 @@ export function drawItem(c: HTMLCanvasElement, it: Item, spin = 0, tilt = 0.12) 
   o.position.set(0, 0, 0);
   o.rotation.set(0, 0, 0);
   holder.rotation.set(tilt * 0.3, Math.PI / 2 + spin, FIN[it.def].gun === 'knife' ? 0 : 0.06);
-  if (FIN[it.def].gun === 'knife') holder.rotation.set(0.2, Math.PI / 2 + spin, -0.9);
+  if (FIN[it.def].gun === 'knife') holder.rotation.set(0.2, Math.PI / 2 + spin, FIN[it.def].knife === 'butterfly' ? 1.15 : -0.9);
   frame(c, 1.12);
   R!.render(scene, cam);
   g.drawImage(R!.domElement, 0, 0, c.width, c.height);

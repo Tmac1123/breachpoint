@@ -4,10 +4,11 @@ import { Agent, RADIUS, type Team } from './agent';
 import { Input } from './input';
 import { STEP_HEIGHT, World } from './physics';
 import { GUNS, type GunId, type WeaponId } from './weapons';
-import type { Item } from './profile';
-import { knifeFinishTexture } from './skinart';
+import { FIN, type Item } from './profile';
+import { dressButterfly, knifeFinishTexture } from './skinart';
 import { NADES, type NadeId } from './economy';
-import { knifeTex, type KnifeSkin } from './skins';
+import { KNIFE_SKINS, knifeTex, type KnifeSkin } from './skins';
+import type { FlipId } from './balisong';
 import { karambitModel, knifeModel } from './models';
 import { ViewArms } from './viewarms';
 import type { GloveLook } from './gloves';
@@ -19,6 +20,7 @@ import { ACCEL as ACCEL_G, accelerate, airAccelerate, CROUCH_K, DUCK_LIFT, frict
 export const RUN_SPEED = MAX_SPEED;
 /** A little extra on top of CS2's knife speed (Breachpoint's knife sprint). */
 export const KNIFE_SPRINT = 1.1;
+const _white = new THREE.Color(1, 1, 1);
 export const BASE_FOV = 74;
 /** CS2's m_yaw: 0.022 degrees of turn per mouse count at sensitivity 1. */
 export const YAW_PER_COUNT = (0.022 * Math.PI) / 180;
@@ -121,7 +123,11 @@ export class Player extends Agent {
   private lookDX = 0;
   /** Weapon inspect (F), 1 → 0. */
   private inspectT = 0;
-  get inspecting() { return this.inspectT > 0.05 && this.inspectT < 0.95; }
+  get inspecting() { return (this.inspectT > 0.05 && this.inspectT < 0.95) || (this.flipSecs > 0 && this.hand === 'knife' && this.sinceDraw > 1.1); }
+  /** Seconds of a butterfly routine still to go, and which one comes next. */
+  private flipSecs = 0;
+  private flipN = false;
+  private sinceDraw = 9;
   /** Landing dip and air lift for the viewmodel. */
   private landK = 0;
   private wasGrounded = true;
@@ -184,10 +190,19 @@ export class Player extends Agent {
     this.switchT = 0.3;
     this.actCD = Math.max(this.actCD, 0.3);
     this.setWeaponModel();
+    if (h === 'knife') { this.flipSecs = this.vm.arms.playFlip('draw'); this.sinceDraw = 0; }
   }
 
+  /** The butterfly knife clicking open or shut. */
+  onClack(f: () => void) { this.vm.arms.onClack = f; }
+
   /** Knife finish (blade and handle textures). */
-  setKnifeSkin(skin: KnifeSkin) {
+  setKnifeSkin(skin: KnifeSkin, type: 'karambit' | 'butterfly') {
+    this.vm.arms.setKnife(type);
+    // the butterfly takes the finish's two colours: steel and scales
+    const sw = KNIFE_SKINS.find((k) => k.id === skin)?.sw ?? KNIFE_SKINS[0].sw, [bl, hd] = this.vm.arms.bali.mats;
+    bl.map = null; bl.color.set(sw[0]).lerp(_white, skin === 'standard' ? 0.55 : 0.3); hd.color.set(sw[1]).lerp(_white, 0.08);
+    bl.needsUpdate = true;
     const m = this.vm.knifeMats;
     if (!m) return;
     m[0].map = knifeTex(skin, 'blade');
@@ -200,7 +215,14 @@ export class Player extends Agent {
     for (const g of Object.keys(GUNS) as GunId[]) this.vm.arms.setSkin(g, items[g] ?? null);
     const m = this.vm.knifeMats;
     const k = items.knife;
-    if (!m || !k) return;
+    if (!k) return;
+    if (FIN[k.def].knife === 'butterfly') {
+      this.vm.arms.setKnife('butterfly');
+      dressButterfly(this.vm.arms.bali.mats, k);
+      return;
+    }
+    this.vm.arms.setKnife('karambit');
+    if (!m) return;
     const base = knifeTex(knifeSkin === 'standard' ? 'standard' : knifeSkin, 'blade');
     const apply = () => { m[0].map = knifeFinishTexture(k, base.image ?? null); m[0].needsUpdate = true; };
     if (base.image && (base.image as { width?: number }).width) apply();
@@ -266,6 +288,15 @@ export class Player extends Agent {
     const gun = this.hand === 'gun';
     // inspect: F turns the weapon over to look at it; anything else cancels it
     if (input.pressed.has('KeyF') && (gun || this.hand === 'knife') && w.reloading <= 0 && this.switchT <= 0 && !this.scoped) this.inspectT = 1;
+    if (this.inspectT === 1 && this.hand === 'knife') {
+      // the butterfly alternates between its two routines
+      const id: FlipId = (this.flipN = !this.flipN) ? 'roll' : 'fan';
+      const d = this.vm.arms.playFlip(id);
+      if (d) { this.inspectT = 0; this.flipSecs = d; }
+    }
+    this.flipSecs = Math.max(0, this.flipSecs - dt);
+    this.sinceDraw += dt;
+    if (input.mouseDown || input.pressed.has('Mouse2')) { this.vm.arms.stopFlip(); this.flipSecs = 0; }
     if (this.switchT > 0 || w.reloading > 0 || input.mouseDown || input.pressed.has('Mouse2')) this.inspectT = 0;
     this.inspectT = Math.max(0, this.inspectT - dt / 2.6);
     this.actCD = Math.max(0, this.actCD - dt);
