@@ -389,6 +389,7 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 .badge .pts{white-space:nowrap}
 @media(max-width:1560px){.rail nav{margin-left:18px}.tab{padding:0 10px;letter-spacing:.04em;font-size:14px}.badge .xp{min-width:100px}.badge{gap:8px}}
 @media(max-width:1280px){.badge .xp small{display:none}}
+@media(max-width:1180px){.rail .badge .xp{display:none}.rail nav{margin-left:10px}.tab{padding:0 7px;font-size:13px;letter-spacing:.02em}}
 .rail .foot{display:none}
 .badge{margin-left:auto;display:flex;align-items:center;gap:12px;font:600 13px Barlow,system-ui;color:#c9cfd6}
 .badge .lvl,.lvbar .lvl,.bigbadge>span{display:grid;place-items:center;width:34px;height:34px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:linear-gradient(#e8b85c,#a8762a);color:#0f1c2e;font:700 16px 'Chakra Petch'}
@@ -597,6 +598,41 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 #kcam b{display:block;font:700 13px 'Chakra Petch';letter-spacing:.2em;text-transform:uppercase;color:#ff7a6a}
 #kcam i{font-style:normal;font-weight:700}#kcam small{display:block;opacity:.6;font-size:12px}
 #hud.kc #cross,#hud.kc #killx,#hud.kc #ammobox,#hud.kc #slots,#hud.kc #hpbox,#hud.kc #dmg,#hud.kc #notice{visibility:hidden}
+/* ---- the tutorial: menu tour (dark with holes, a card beside them) and training (steps at the top) */
+.tourdim{position:fixed;inset:0;z-index:30;background:rgba(4,7,12,.74)}
+.tourring{position:fixed;z-index:31;pointer-events:none;border:2px solid var(--sun);border-radius:4px;animation:tourring 1.4s ease-in-out infinite}
+@keyframes tourring{50%{box-shadow:0 0 0 5px rgba(232,184,92,.28)}}
+@media(prefers-reduced-motion:reduce){.tourring{animation:none}}
+.tourcard{position:fixed;left:0;top:0;z-index:32;width:min(350px,calc(100vw - 24px));background:rgba(10,13,18,.97);border:1px solid rgba(255,255,255,.14);border-radius:3px;padding:16px 20px 18px;transition:transform .22s cubic-bezier(.2,.8,.2,1)}
+.tourcard small,#coach small{font:600 13px Barlow,system-ui;color:#b9c0ca}
+.tourbar{display:block;height:3px;margin:6px 0 12px;background:rgba(255,255,255,.14);border-radius:2px;overflow:hidden}
+.tourbar b{display:block;height:100%;background:var(--sun);transition:width .3s}
+.tourcard h2,#coach h2{font:700 22px/1.2 'Chakra Petch',sans-serif;margin:0 0 6px;color:#fff}
+.tourcard p{margin:0;color:#d6dae0;line-height:1.45}
+.tourcard p b{display:block;margin-top:12px;color:#fff;font-weight:600}
+.tourbtns{display:flex;flex-wrap:wrap;gap:8px}
+.tourbtns button{margin-top:16px}
+.tourbtns .sun{background:var(--sun);color:var(--harbour)}
+.tourbtns .quiet{background:none;color:#b9c0ca;font-size:14px;padding:12px 6px}.tourbtns .quiet:hover{color:#fff}
+#coach{position:absolute;left:50%;top:60px;transform:translateX(-50%);width:min(500px,60vw);padding:10px 18px 12px;background:rgba(10,13,18,.82);border-radius:3px;z-index:7}
+#coach .tourbar{margin:4px 0 8px}
+#coach p{margin:0;font-size:15px;line-height:1.4;color:#d6dae0}
+#coach ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:3px}
+#coach li{position:relative;padding-left:24px;font:600 16px/1.45 Barlow,system-ui;color:#aeb6c1}
+#coach li::before{content:'';position:absolute;left:0;top:4px;width:13px;height:13px;border:2px solid #8b94a1;border-radius:2px}
+#coach li.now{color:#fff}#coach li.now::before{border-color:var(--sun)}
+#coach li.ok{color:#9fe28a}#coach li.ok::before{background:#9fe28a;border-color:#9fe28a}
+#coach kbd{font:700 13px 'Chakra Petch';background:rgba(255,255,255,.16);border:0;color:#fff;border-radius:2px;padding:1px 7px}
+#coach .tip{margin-top:8px;color:#ffd27a}
+/* with the buy menu open only the step itself stays, across the very top */
+#coach.slim{top:4px;width:auto;max-width:94vw;padding:3px 14px;background:rgba(10,13,18,.95)}
+#coach.slim small,#coach.slim .tourbar,#coach.slim h2,#coach.slim .say,#coach.slim li:not(.now){display:none}
+#coach.slim ul{margin:0}#coach.slim .tip{margin:0}
+#coachgo{display:none;position:absolute;left:0;top:0;font:700 15px 'Chakra Petch';color:var(--harbour);background:var(--sun);padding:1px 9px;border-radius:2px;text-shadow:none;white-space:nowrap}
+#hud[data-teach=hud] :is(#radar,#money,#hpbox,#ammobox),#hud[data-teach=ammo] #ammobox,#hud[data-teach=rifle] #buy .card:is([data-id=ak47],[data-id=galil]),#hud[data-teach=armor] #buy .card[data-id=armorHelmet]{outline:3px solid var(--sun);outline-offset:2px;animation:teach 1.2s ease-in-out infinite}
+#hud[data-teach=hud] :is(#hpbox,#ammobox){outline-offset:-3px}
+@keyframes teach{50%{outline-color:rgba(232,184,92,.35)}}
+#quit[hidden]{display:none}
 #prac{display:none;position:absolute;left:16px;top:300px;background:rgba(10,13,18,.7);padding:10px 12px;font-size:13px;max-width:260px;border-left:3px solid #7fe0ff}
 #prac b{display:block;font:700 13px 'Chakra Petch';letter-spacing:.12em;text-transform:uppercase;color:#7fe0ff;margin-bottom:4px}
 #prac div{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:baseline;margin:3px 0}
@@ -786,8 +822,9 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
     </section>
     <section class="pane" id="tab-controls" role="tabpanel">
       <h2>Controls</h2>
-      <p class="lead">Change any key under Settings, Keyboard / mouse. Press Esc any time to pause.</p>
+      <p class="lead">Change any key under Settings, Keys. Press Esc any time to pause.</p>
       <div class="keys" id="keylist"></div>
+      <button id="tutagain" class="ghost" style="margin-top:20px">Play the tutorial again</button>
     </section>
   </main>
 </div>
@@ -810,6 +847,22 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
     <h2 id="aimaskT">What are you aiming with?</h2>
     <p>This sets a starting speed. In the match, press [ to turn slower and ] to turn faster.</p>
     <div class="btns two"><button data-p="mouse">Mouse</button><button data-p="trackpad">Trackpad</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="tutback" role="dialog" aria-labelledby="tutbackT">
+  <div class="mini">
+    <h2 id="tutbackT">Back to training</h2>
+    <p>You were part way through. It picks up at the same step.</p>
+    <div class="btns"><button id="tutgo">Continue training</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="tutdone" role="dialog" aria-labelledby="tutdoneT">
+  <div class="mini">
+    <h2 id="tutdoneT">You’re ready</h2>
+    <p>Your first match is Classic with easy bots: plant or defuse the charge, first team to 13. You can do the tutorial again from the Controls page.</p>
+    <div class="btns"><button id="tutplay">Play your first match</button><button class="ghost" id="tutfriend" hidden>Join your friend</button><button class="ghost" id="tutmenu">Go to the menu</button></div>
   </div>
 </div>
 

@@ -264,7 +264,7 @@ function codeFromCs(k: string): string | null {
 
 /** Display name for a key code in the settings list. */
 export function keyLabel(code: string) {
-  const n: Record<string, string> = { Mouse1: 'Mouse 1', Mouse2: 'Mouse 2', Mouse3: 'Mouse 3', Mouse4: 'Mouse 4', Mouse5: 'Mouse 5', WheelUp: 'Wheel up', WheelDown: 'Wheel down', Space: 'Space', ShiftLeft: 'Shift', ShiftRight: 'Right Shift', ControlLeft: 'Ctrl', ControlRight: 'Right Ctrl', AltLeft: 'Alt', Tab: 'Tab', CapsLock: 'Caps Lock' };
+  const n: Record<string, string> = { Mouse1: 'Mouse 1', Mouse2: 'Mouse 2', Mouse3: 'Mouse 3', Mouse4: 'Mouse 4', Mouse5: 'Mouse 5', WheelUp: 'Wheel up', WheelDown: 'Wheel down', Space: 'Space', ShiftLeft: 'Shift', ShiftRight: 'Right Shift', ControlLeft: 'Ctrl', ControlRight: 'Right Ctrl', AltLeft: 'Alt', Tab: 'Tab', CapsLock: 'Caps Lock', BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", Backquote: '`' };
   if (n[code]) return n[code];
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit\d$/.test(code)) return code.slice(5);

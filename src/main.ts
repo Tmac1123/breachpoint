@@ -30,6 +30,9 @@ import type { GunId } from './weapons';
 import type { ModeId } from './settings';
 import { Lobby, inviteCode } from './lobby';
 import type { MpSetup } from './mp';
+import { Tour } from './tour';
+import { Coach } from './coach';
+import { canRemember, loadProgress, saveProgress } from './tutorial';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -536,8 +539,10 @@ function showResults(m: Match, won: boolean) {
 }
 
 function pause() {
-  if (!match || match.state === 'over') return;
+  if (!match || match.state === 'over' || match.coach?.finished) return;
   paused = true;
+  // no way out of the first training, unless the browser won't give us the mouse
+  $('quit').hidden = !!match.coach && !tut.done && !lockFailed;
   $('pauseHint').textContent = mpNow ? 'Multiplayer: the match keeps running while you\u2019re here. Click Resume to grab the mouse again.' : 'Click Resume to grab the mouse again.';
   show('pause', true);
 }
@@ -545,10 +550,12 @@ function pause() {
 async function resume() {
   sfx.unlock();
   if (await input.lock()) {
+    lockFailed = false;
     goFull();
     paused = false;
     show('pause', false);
   } else {
+    if (++lockFails > 3) { lockFailed = true; $('quit').hidden = false; }
     $('pauseHint').textContent = 'The browser needs a second before it gives the mouse back. Try Resume again.';
   }
 }
@@ -567,6 +574,8 @@ function toMenu() {
 }
 
 function closeMatch() {
+  show('tutdone', false);
+  if (wasMap) { settings.map = wasMap; wasMap = ''; }
   input.unlock();
   sfx.stopAmbience();
   match?.dispose();
@@ -579,6 +588,72 @@ function closeMatch() {
   show('menu', true);
   applyGraphics(); // texture detail picked mid-match applies now
 }
+
+// ---- the tutorial: a tour of the menu, then training. Once, for new players, and it can't be skipped
+const tut = loadProgress(!!settings.pointer || profile.matches > 0 || profile.xp > 0);
+if (params.has('tutorial')) Object.assign(tut, { done: false, part: 'menu', step: 0 });
+let tour: Tour | null = null;
+/** The browser refused the mouse again and again: then training must have a way out. */
+let lockFailed = false, lockFails = 0;
+/** The map you had picked, while a replay of the training borrows Sunhold. */
+let wasMap = '';
+
+function startTour(from = 0) {
+  tour?.stop();
+  tour = new Tour({
+    settings, openTab, invited: !!inviteCode() && !tut.done,
+    pointer: (p) => { setPointer(settings, p); input.rawInput = settings.rawInput; saveSettings(settings); settingsUI.refresh(); },
+    reached: (i) => { if (!tut.done) { tut.part = 'menu'; tut.step = i; saveProgress(tut); } },
+    finish: () => { tour?.stop(); tour = null; startTraining(0); },
+    leave: tut.done ? { label: 'Leave the tutorial', go: () => { tour?.stop(); tour = null; } }
+      : canRemember ? null : { label: 'I\u2019ve played before', go: () => { tour?.stop(); tour = null; tut.done = true; } },
+  });
+  tour.start(from);
+}
+
+async function startTraining(from: number) {
+  sfx.unlock();
+  if (settings.map !== 'sunhold') { wasMap = settings.map; settings.map = 'sunhold'; }
+  mpNow = null;
+  if (loading) await loading;
+  await prepareWorld();
+  if (!map || !fx || !hud) return;
+  setLoading('Unpacking the guns', 0.95);
+  await gunsReady();
+  setLoading(null);
+  sfx.setVolume(settings.volume);
+  sfx.setEq(settings.eq);
+  sfx.setAmbience(settings.ambience);
+  match?.dispose();
+  const m = new Match(scene, map, hud, fx, sfx, { ...settings, mode: 'practice', killcam: false, botChat: false, loadout: structuredClone(DEFAULT_LOADOUT) }, innerWidth / innerHeight);
+  setUp(m);
+  m.hud.message('', '');
+  m.hud.practice(null);
+  m.coach = new Coach(m, from, (i) => { if (!tut.done) { tut.part = 'field'; tut.step = i; saveProgress(tut); } }, trainingDone);
+  show('menu', false);
+  hud.show(true);
+  paused = false;
+  if (await input.lock()) goFull();
+  else { pause(); $('pauseHint').textContent = 'Click Resume to start. The browser only hands over the mouse after a click.'; }
+}
+
+function trainingDone() {
+  tut.done = true;
+  saveProgress(tut);
+  paused = true;
+  $('tutfriend').hidden = !inviteCode();
+  show('tutdone', true);
+  input.unlock();
+}
+$('tutplay').addEventListener('click', () => {
+  closeMatch();
+  settings.mode = 'classic';
+  setRadio('difficulty', 'easy');
+  startMatch();
+});
+$('tutmenu').addEventListener('click', () => { closeMatch(); openTab('play'); });
+$('tutfriend').addEventListener('click', () => { closeMatch(); openTab('friends'); });
+$('tutagain').addEventListener('click', () => { openTab('play'); startTour(); });
 
 // the first match ever: ask what you aim with, so the first minute isn't spent dragging the view round
 $('play').addEventListener('click', () => { if (settings.pointer) startMatch(); else show('aimask', true); });
@@ -611,7 +686,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && $('menu').classList.contains('ingame') && !input.capture) closeGameSettings();
 });
 $('toMenu').addEventListener('click', toMenu);
-host.addEventListener('click', () => { if (match && paused) resume(); });
+host.addEventListener('click', () => { if (match && paused && !match.coach?.finished) resume(); });
 input.onLockChange = (locked) => {
   if (!locked && match && !paused && match.state !== 'over') pause();
 };
@@ -759,6 +834,11 @@ function frame() {
   input.endFrame();
 }
 frame();
+if (!tut.done) {
+  const go = () => { if (tut.part === 'field') show('tutback', true); else startTour(tut.step); };
+  (loading ?? Promise.resolve()).then(go, () => {});
+}
+$('tutgo').addEventListener('click', () => { show('tutback', false); startTraining(tut.step); });
 
 // handle for automated smoke tests and debugging in the console
-(window as unknown as Record<string, unknown>).__bp = { sfx, profile, openTab, makeSkin, FINISHES, settings, setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, lobby, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, HOLD, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };
+(window as unknown as Record<string, unknown>).__bp = { sfx, profile, openTab, makeSkin, FINISHES, settings, tut, setPlayerContrast, get shots() { return menuShots(mapDef()); }, set menuT(v: number) { menuT = v; }, get match() { return match; }, lobby, get ambient() { return ambient; }, input, get paused() { return paused; }, gfx, get fx() { return fx; }, THREE, HOLD, previewLoading: (f: number, text = 'Painting the town: 9 of 14 surfaces') => setLoading(text, f) };

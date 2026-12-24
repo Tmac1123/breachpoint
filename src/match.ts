@@ -23,6 +23,7 @@ import { buildSoldier, type SoldierModel } from './models';
 import { NetSync, Puppet, type MpSetup } from './mp';
 
 import type { Settings } from './settings';
+import type { Coach } from './coach';
 export type { Settings };
 
 const ROUND_TIME = 115; // CS2: 1:55
@@ -146,6 +147,8 @@ export class Match {
   private path: THREE.InstancedMesh;
   private pathBuf = new Float32Array(3 * 400);
   private landMark: THREE.Mesh;
+  /** First-time training, when it is running in this (practice) match. */
+  coach: Coach | null = null;
   /** Deathmatch: the gun you last picked keeps coming back on respawn. */
   dmPick: GunId | null = null;
   /** How the match ended, for the results screen. */
@@ -311,6 +314,8 @@ export class Match {
   }
 
   dispose() {
+    this.coach?.dispose();
+    this.coach = null;
     this.drops.clear();
     for (const b of this.bots) this.scene.remove(b.model.root);
     if (this.ghost) this.scene.remove(this.ghost.root);
@@ -499,7 +504,7 @@ export class Match {
       c.timer -= dt;
       let defuser: Agent | null = null;
       for (const a of this.agents) {
-        if (a.team !== 'defend' || !a.alive || !this.canReachCharge(a)) continue;
+        if (!(a.team === 'defend' || (a.isPlayer && this.coach?.canDefuse)) || !a.alive || !this.canReachCharge(a)) continue;
         const still = Math.hypot(a.vel.x, a.vel.z) < 1;
         const on = still && (a.isPlayer ? holdE : (a as Bot).onObjective && ((a as Bot).puppet !== null || a === this.defuseBot));
         if (on && (!defuser || a === c.worker)) defuser = a; // whoever started keeps going
@@ -512,7 +517,8 @@ export class Match {
           earn(defuser, REWARD.defuse);
           this.defuser = defuser;
           if (defuser.isPlayer) this.onEvent('defuse');
-          this.endRound('defend', 'Charge defused');
+          if (this.coach) this.sfx.roundEnd(true);
+          else this.endRound('defend', 'Charge defused');
         }
       } else { c.worker = null; c.progress = 0; }
       if (c.state === 'planted' && c.timer <= 0) this.detonate();
@@ -1188,7 +1194,7 @@ export class Match {
     this.tickChat(dt);
     this.footsteps(dt);
     this.updateNades(dt);
-    if (this.state === 'live' && !this.mode.respawn && this.mode.id !== 'practice') { if (this.net?.isClient) this.chargeView(dt); else this.updateCharge(dt, input); }
+    if (this.state === 'live' && !this.mode.respawn && (this.mode.id !== 'practice' || this.coach?.charge)) { if (this.net?.isClient) this.chargeView(dt); else this.updateCharge(dt, input); }
     else { this.hud.progress(null, 0); this.hud.hint(''); if (this.net?.isClient && !this.mode.respawn) this.chargeView(0); }
     if (this.buyOpen && !this.canShop()) this.buyOpen = false;
 
@@ -1302,27 +1308,49 @@ export class Match {
     if (!this.dummiesOn) { b.alive = false; b.model.root.visible = false; }
   }
 
+  /** Training: put a target at a spot, or take it away. */
+  standTarget(b: Bot, x: number, z: number, yaw: number) {
+    b.respawn(x, z, yaw);
+    b.model.reset();
+    this.stand(b);
+  }
+  hideTarget(b: Bot) { b.vanish(); }
+  /** Training: hand the player the charge, or put it down planted. */
+  giveCharge() {
+    const c = this.charge, p = this.player;
+    c.state = 'carried'; c.carrier = p; c.site = SITES[0]; c.progress = 0; c.worker = null;
+    p.carrying = true;
+  }
+  plantAt(x: number, z: number) {
+    const c = this.charge, p = this.player;
+    c.state = 'planted'; c.carrier = null; c.progress = 0; c.worker = null; c.beepT = 0; c.timer = CHARGE_TIME;
+    c.pos.set(x, floorAt(x, z), z);
+    p.carrying = false;
+  }
+
   private updatePractice(dt: number, input: Input) {
     const p = this.player;
     this.state = 'live';
-    p.money = 16000;
+    if (this.coach && p.alive) p.health = 100;
+    if (!this.coach) p.money = 16000;
     for (const w of Object.values(p.weapons)) w.reserve = w.def.reserve;
-    if (input.pressed.has('KeyN') && this.lastThrow && p.alive) {
+    if (!this.coach && input.pressed.has('KeyN') && this.lastThrow && p.alive) {
       const t = this.lastThrow;
       this.nades.throw(p, t.type, t.pos.clone(), t.vel.clone());
       this.sfx.throwNade();
     }
-    if (input.pressed.has('KeyJ')) {
+    if (!this.coach && input.pressed.has('KeyJ')) {
       this.dummiesOn = !this.dummiesOn;
       this.bots.forEach((b, i) => this.placeDummy(b, i));
       this.hud.notice(this.dummiesOn ? 'Target bots on' : 'Target bots off');
       this.hud.practice(this.practiceText());
     }
     this.bots.forEach((b, i) => {
-      if (b.alive || !this.dummiesOn) return;
+      if (b.alive || !this.dummiesOn || this.coach) return;
       b.respawnT -= dt;
       if (b.respawnT <= 0) this.placeDummy(b, i);
     });
+    this.coach?.update(dt, input);
     if (!p.alive) {
       p.respawnT -= dt;
       if (p.respawnT <= 0) { const [x, z] = SPAWNS.attack[0]; p.respawn(x, z, -Math.PI / 2); this.hud.damageReport(null); }
@@ -1656,6 +1684,7 @@ export class Match {
   private throwNade(a: Agent, type: NadeId, vel: THREE.Vector3) {
     if (a.nades[type] <= 0 || !a.alive) return;
     if (!(this.mode.id === 'practice' && a.isPlayer)) a.nades[type]--;
+    if (a.isPlayer) this.coach?.event('throw');
     a.eye(_o);
     a.forward(_d);
     _p.copy(_o).addScaledVector(_d, 0.45).add(_n.set(0, -0.15, 0));

@@ -169,6 +169,7 @@ export class SettingsUI {
     el.className = 'srow';
     const lab = document.createElement('div');
     lab.className = 'slab';
+    el.dataset.row = r.label;
     lab.innerHTML = `<span>${r.label}</span>${r.note ? `<small>${r.note}</small>` : ''}`;
     if (r.cs) lab.title = `CS2: ${r.cs}`;
     el.append(lab);
