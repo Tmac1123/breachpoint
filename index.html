@@ -626,13 +626,21 @@ svg.ico{width:21px;height:21px;fill:#f2f2f2;flex:none}
 #coach .tip{margin-top:8px;color:#ffd27a}
 /* with the buy menu open only the step itself stays, across the very top */
 #coach.slim{top:4px;width:auto;max-width:94vw;padding:3px 14px;background:rgba(10,13,18,.95)}
-#coach.slim small,#coach.slim .tourbar,#coach.slim h2,#coach.slim .say,#coach.slim li:not(.now){display:none}
+#coach.slim small,#coach.slim .tourbar,#coach.slim h2,#coach.slim .say,#coach.slim li:not(.now),#coach.slim .holdskip{display:none}
 #coach.slim ul{margin:0}#coach.slim .tip{margin:0}
 #coachgo{display:none;position:absolute;left:0;top:0;font:700 15px 'Chakra Petch';color:var(--harbour);background:var(--sun);padding:1px 9px;border-radius:2px;text-shadow:none;white-space:nowrap}
 #hud[data-teach=hud] :is(#radar,#money,#hpbox,#ammobox),#hud[data-teach=ammo] #ammobox,#hud[data-teach=rifle] #buy .card:is([data-id=ak47],[data-id=galil]),#hud[data-teach=armor] #buy .card[data-id=armorHelmet]{outline:3px solid var(--sun);outline-offset:2px;animation:teach 1.2s ease-in-out infinite}
 #hud[data-teach=hud] :is(#hpbox,#ammobox){outline-offset:-3px}
 @keyframes teach{50%{outline-color:rgba(232,184,92,.35)}}
-#quit[hidden]{display:none}
+#quit[hidden],.holdskip[hidden]{display:none}
+/* hold to skip: fills from the left while held (src/skip.ts drives --skip) */
+.holdskip{position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+button.holdskip{background:rgba(255,255,255,.08);color:#d6dae0;font-size:14px;padding:12px 14px}button.holdskip:hover{background:rgba(255,255,255,.14);color:#fff}
+.holdskip i{position:absolute;inset:0;background:var(--sun);opacity:.55;transform:scaleX(var(--skip,0));transform-origin:left;transition:transform .2s}.skipping .holdskip i{transition:none}
+.holdskip span{position:relative}
+.holdskip kbd{font:700 13px 'Chakra Petch';background:rgba(255,255,255,.16);border:0;color:#fff;border-radius:2px;padding:1px 7px}
+#coach .holdskip{width:max-content;margin:10px 0 0 auto;padding:2px 8px;border-radius:2px;font:600 13px/1.5 Barlow,system-ui;color:#b9c0ca}
+.skipping #coach .holdskip{color:#fff}
 #prac{display:none;position:absolute;left:16px;top:300px;background:rgba(10,13,18,.7);padding:10px 12px;font-size:13px;max-width:260px;border-left:3px solid #7fe0ff}
 #prac b{display:block;font:700 13px 'Chakra Petch';letter-spacing:.12em;text-transform:uppercase;color:#7fe0ff;margin-bottom:4px}
 #prac div{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:baseline;margin:3px 0}
@@ -854,7 +862,7 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
   <div class="mini">
     <h2 id="tutbackT">Back to training</h2>
     <p>You were part way through. It picks up at the same step.</p>
-    <div class="btns"><button id="tutgo">Continue training</button></div>
+    <div class="btns"><button id="tutgo">Continue training</button><button class="holdskip" id="tutbackskip"></button></div>
   </div>
 </div>
 
@@ -870,7 +878,7 @@ svg.ico{width:19px;height:19px;fill:#e9e9e9}
   <div class="mini">
     <h2>Paused</h2>
     <p id="pauseHint">Click Resume to grab the mouse again.</p>
-    <div class="btns"><button id="resume">Resume</button><button class="ghost" id="psettings">Settings</button><button class="ghost" id="quit">Quit to menu</button></div>
+    <div class="btns"><button id="resume">Resume</button><button class="ghost" id="psettings">Settings</button><button class="ghost" id="quit">Quit to menu</button><button class="holdskip" id="pauseskip" hidden></button></div>
   </div>
 </div>
 

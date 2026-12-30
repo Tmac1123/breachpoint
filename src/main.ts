@@ -32,6 +32,7 @@ import { Lobby, inviteCode } from './lobby';
 import type { MpSetup } from './mp';
 import { Tour } from './tour';
 import { Coach } from './coach';
+import { holdToSkip, skipLabel } from './skip';
 import { canRemember, loadProgress, saveProgress } from './tutorial';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -541,8 +542,10 @@ function showResults(m: Match, won: boolean) {
 function pause() {
   if (!match || match.state === 'over' || match.coach?.finished) return;
   paused = true;
-  // no way out of the first training, unless the browser won't give us the mouse
+  // the first training has hold to skip instead of Quit, unless the browser won't give us the mouse
   $('quit').hidden = !!match.coach && !tut.done && !lockFailed;
+  $('pauseskip').hidden = !$('quit').hidden;
+  $('pauseskip').innerHTML = skipLabel(settings.binds);
   $('pauseHint').textContent = mpNow ? 'Multiplayer: the match keeps running while you\u2019re here. Click Resume to grab the mouse again.' : 'Click Resume to grab the mouse again.';
   show('pause', true);
 }
@@ -555,7 +558,7 @@ async function resume() {
     paused = false;
     show('pause', false);
   } else {
-    if (++lockFails > 3) { lockFailed = true; $('quit').hidden = false; }
+    if (++lockFails > 3) { lockFailed = true; $('quit').hidden = false; $('pauseskip').hidden = true; }
     $('pauseHint').textContent = 'The browser needs a second before it gives the mouse back. Try Resume again.';
   }
 }
@@ -589,7 +592,7 @@ function closeMatch() {
   applyGraphics(); // texture detail picked mid-match applies now
 }
 
-// ---- the tutorial: a tour of the menu, then training. Once, for new players, and it can't be skipped
+// ---- the tutorial: a tour of the menu, then training. Once, for new players; holding a key skips it
 const tut = loadProgress(!!settings.pointer || profile.matches > 0 || profile.xp > 0);
 if (params.has('tutorial')) Object.assign(tut, { done: false, part: 'menu', step: 0 });
 let tour: Tour | null = null;
@@ -636,6 +639,22 @@ async function startTraining(from: number) {
   if (await input.lock()) goFull();
   else { pause(); $('pauseHint').textContent = 'Click Resume to start. The browser only hands over the mouse after a click.'; }
 }
+
+/** Out of the tutorial for good, from wherever you are in it. */
+function skipTutorial() {
+  tut.done = true;
+  saveProgress(tut);
+  tour?.stop();
+  tour = null;
+  show('tutback', false);
+  closeMatch(); // also lets go of the mouse, which the aim range may be holding
+  openTab(inviteCode() ? 'friends' : 'play');
+}
+holdToSkip({
+  binds: () => settings.binds,
+  active: () => !input.capture && (!!tour || $('tutback').classList.contains('on') || (!!match?.coach && !match.coach.finished)),
+  skip: skipTutorial,
+});
 
 function trainingDone() {
   tut.done = true;
@@ -835,7 +854,7 @@ function frame() {
 }
 frame();
 if (!tut.done) {
-  const go = () => { if (tut.part === 'field') show('tutback', true); else startTour(tut.step); };
+  const go = () => { if (tut.part === 'field') { $('tutbackskip').innerHTML = skipLabel(settings.binds); show('tutback', true); } else startTour(tut.step); };
   (loading ?? Promise.resolve()).then(go, () => {});
 }
 $('tutgo').addEventListener('click', () => { show('tutback', false); startTraining(tut.step); });
