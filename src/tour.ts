@@ -3,6 +3,7 @@
  * being explained, clicks land only there, and each step waits until it is done.
  */
 import type { Settings } from './settings';
+import { skipLabel } from './skip';
 
 interface Step {
   title: string;
@@ -30,7 +31,7 @@ export interface TourHooks {
   /** Called with each step reached, so a reload picks up there. */
   reached: (i: number) => void;
   finish: () => void;
-  /** Only on a replay, or when this browser can't remember that you've done it. */
+  /** Only on a replay, or when this browser can't remember that you've done it. Otherwise: hold to skip. */
   leave: { label: string; go: () => void } | null;
   invited: boolean;
 }
@@ -130,6 +131,7 @@ export class Tour {
     for (const [label, f] of s.pick ?? []) add(label, 'sun', () => { f(); this.go(this.i + 1); });
     if (s.next) add(s.next, 'sun', () => (this.i === this.last ? this.h.finish() : this.go(this.i + 1)));
     if (this.h.leave) add(this.h.leave.label, 'quiet', this.h.leave.go);
+    else { add('', 'holdskip', () => {}); box.lastElementChild!.innerHTML = skipLabel(this.h.settings.binds); }
     this.lit()[0]?.scrollIntoView({ block: 'nearest' });
     this.place();
     // a step that waits for a click puts the keyboard on what to press

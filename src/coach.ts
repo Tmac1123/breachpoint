@@ -7,6 +7,7 @@ import type { Input } from './input';
 import type { Match } from './match';
 import { SITES, SPAWNS } from './map';
 import { keyLabel, type ActionId } from './settings';
+import { skipLabel } from './skip';
 
 interface Tick { text: string; done: () => boolean }
 interface Step {
@@ -248,7 +249,7 @@ export class Coach {
     const next = this.got.findIndex((g) => !g);
     const rows = s.ticks.map((t, i) => `<li class="${this.got[i] ? 'ok' : i === next ? 'now' : ''}">${t.text}</li>`).join('');
     const tip = this.wait > 0 ? '' : this.t > PASS_AT ? '<p class="tip">Still stuck? Press <kbd>Enter</kbd> to move on.</p>' : this.t > TIP_AT && s.stuck ? `<p class="tip">${s.stuck}</p>` : '';
-    const html = `<small>Training, ${this.i + 1} of ${this.steps.length}</small><i class="tourbar"><b style="width:${((this.i + (this.wait > 0 ? 1 : 0)) / this.steps.length) * 100}%"></b></i><h2>${s.title}</h2><p class="say">${s.text}</p><ul>${rows}</ul>${tip}`;
+    const html = `<small>Training, ${this.i + 1} of ${this.steps.length}</small><i class="tourbar"><b style="width:${((this.i + (this.wait > 0 ? 1 : 0)) / this.steps.length) * 100}%"></b></i><h2>${s.title}</h2><p class="say">${s.text}</p><ul>${rows}</ul>${tip}<div class="holdskip">${skipLabel(this.m.settings.binds)}</div>`;
     if (html !== this.html) { this.html = html; this.el.innerHTML = html; }
   }
 
